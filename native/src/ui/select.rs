@@ -1,6 +1,6 @@
-//! Picking songs on an album or playlist page to act on them together (`selection.ts`,
-//! `TrackSelectButton.svelte`, `TrackSelectionBar.svelte`): the header's toggle, the rows' boxes,
-//! and the bar floating over the list.
+//! Picking songs on an album or playlist page, or in the queue, to act on them together
+//! (`selection.ts`, `TrackSelectButton.svelte`, `TrackSelectionBar.svelte`): the header's toggle,
+//! the rows' boxes, and the bar floating over the list.
 
 use std::collections::BTreeSet;
 
@@ -51,25 +51,25 @@ impl Selection {
         *self = Selection::default();
     }
 
+    /// The list changed: `to` says where each old place is now, or that its song is gone.
+    pub fn remap(&mut self, to: impl Fn(usize) -> Option<usize>) {
+        self.keys = self.keys.iter().filter_map(|&k| to(k)).collect();
+        self.anchor = self.anchor.and_then(to);
+    }
+
     /// The song at `at` left the list.
     pub fn removed(&mut self, at: usize) {
-        let shift = |k: usize| (k != at).then(|| if k > at { k - 1 } else { k });
-        self.keys = self.keys.iter().filter_map(|&k| shift(k)).collect();
-        self.anchor = self.anchor.and_then(shift);
+        self.remap(|k| (k != at).then(|| if k > at { k - 1 } else { k }));
     }
 
     /// A song came in at `at`.
     pub fn inserted(&mut self, at: usize) {
-        let shift = |k: usize| if k >= at { k + 1 } else { k };
-        self.keys = self.keys.iter().map(|&k| shift(k)).collect();
-        self.anchor = self.anchor.map(shift);
+        self.remap(|k| Some(if k >= at { k + 1 } else { k }));
     }
 
     /// The songs changed places: `new` says where each old place went.
     pub fn moved(&mut self, new: &[usize]) {
-        let to = |k: usize| new.get(k).copied();
-        self.keys = self.keys.iter().filter_map(|&k| to(k)).collect();
-        self.anchor = self.anchor.and_then(to);
+        self.remap(|k| new.get(k).copied());
     }
 
     /// How many ticked songs the filter hides.

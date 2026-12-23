@@ -3,13 +3,16 @@
 //! row of shuffle, repeat and autoplay, save to a playlist and clear; Back to; then the rows, the
 //! playing one on a card, autoplay's under a divider. Upcoming rows drag to a new place; a pill leads back
 //! to the playing row once it scrolls away. Opened, and handed another list of songs, it starts on
-//! its playing row.
+//! its playing row. In select mode the rows tick instead of playing, and the row of buttons acts on
+//! the ticked ones.
 // shortcut: no row arrive/leave/flip motion and no shuffle settle; rows snap into place. Add them
 // as the web's (`motion.rows`, `settle`) if the snap reads as abrupt.
 
 use std::collections::hash_map::DefaultHasher;
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -19,11 +22,12 @@ use gpui::{
     UniformListScrollHandle, Window,
 };
 use gpui_component::button::ButtonVariants as _;
-use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
+use gpui_component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _};
 use innertube::SongItem;
 use limusic_core::state::AppState;
 
 use super::hover::Look;
+use super::select::{self, Selection};
 use super::tracks::{self, From, Hi, RowOpts};
 use super::widgets::*;
 use super::{engine, motion, nav, Panels};
@@ -116,13 +120,6 @@ fn drop_slot(y: f32, rows: &[Row], current: usize, len: usize) -> usize {
     }
     .unwrap_or(len);
     slot.clamp(current + 1, len)
-}
-
-/// Where a row dragged from `from` and dropped in front of `slot` ends up, or None when it would
-/// not move (`moveTarget`).
-fn move_target(from: usize, slot: usize) -> Option<usize> {
-    let to = if slot > from { slot - 1 } else { slot };
-    (to != from).then_some(to)
 }
 
 /// A queue row being dragged, by its index.
@@ -325,6 +322,29 @@ fn another_list(list: u64, playing: Option<&str>, was: (u64, Option<&str>)) -> b
     list != was.0 && playing != was.1
 }
 
+/// Each row's song, as a number to compare.
+fn row_ids(items: &[SongItem]) -> Vec<u64> {
+    items.iter().map(|s| motion::hash((&s.video_id, &s.set_video_id))).collect()
+}
+
+/// Where each `old` row sits in `new`, None once it left: the rows no change reached from either
+/// end keep their song, and the ones between are found by it, a second copy as a second copy.
+fn places(old: &[u64], new: &[u64]) -> Vec<Option<usize>> {
+    let head = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    let ends = old[head..].iter().rev().zip(new[head..].iter().rev());
+    let tail = ends.take_while(|(a, b)| a == b).count();
+    let mut between: HashMap<u64, VecDeque<usize>> = HashMap::new();
+    for i in head..new.len() - tail {
+        between.entry(new[i]).or_default().push_back(i);
+    }
+    let place = |(i, id): (usize, &u64)| match i {
+        _ if i < head => Some(i),
+        _ if i >= old.len() - tail => Some(new.len() - (old.len() - i)),
+        _ => between.get_mut(id)?.pop_front(),
+    };
+    old.iter().enumerate().map(place).collect()
+}
+
 pub struct QueueList {
     state: Arc<AppState>,
     queue: Entity<Queue>,
@@ -346,9 +366,17 @@ pub struct QueueList {
     /// The panel had this list on screen at the last look. Cleared when it goes away, so the next
     /// draw puts the list back on the playing row.
     open: bool,
-    /// The row being dragged, and the queue index it would land in front of.
-    drag_from: Option<usize>,
+    /// The rows being dragged, and the queue index they would land in front of.
+    held: BTreeSet<usize>,
     drop_at: Option<usize>,
+    /// Select mode: a click ticks a row instead of playing it.
+    selecting: bool,
+    /// The ticked rows, by queue index, and [`row_ids`] as of the last queue event: a change to the
+    /// queue moves the ticks with their songs. Read only while selecting.
+    picked: Selection,
+    ids: Vec<u64>,
+    /// Remove waits for its second click.
+    confirm: bool,
     /// The pill's glide back to the playing row, run a frame at a time from `render`.
     glide: Option<Glide>,
     /// The list's rows as of the last queue event (`layout`), and where each queue row sits in
@@ -448,14 +476,20 @@ impl QueueList {
             if another_list(list, playing.as_deref(), (this.list, this.playing.as_deref())) {
                 this.current = q.current;
                 this.place(this.row_of(q.current));
-            } else if q.current != this.current {
-                this.follow(was, this.row_of(q.current));
-                this.current = q.current;
+                this.follow_ticks(&q.items, true);
+            } else {
+                if q.current != this.current {
+                    this.follow(was, this.row_of(q.current));
+                    this.current = q.current;
+                }
+                this.follow_ticks(&q.items, false);
             }
             (this.list, this.playing) = (list, playing);
             cx.notify();
         })
         .detach();
+        // A room's host takes the queue's controls from its guests, or hands them over.
+        cx.observe(&super::together::model(cx), |_, _, cx| cx.notify()).detach();
         // Only the end time follows playback, and only when it moved: never a redraw per tick.
         let follow = |this: &mut Self, cx: &mut Context<Self>| {
             let ends = ends_at(this.left, this.playback.read(cx));
@@ -470,6 +504,7 @@ impl QueueList {
         cx.observe(&panels, |this, panels, cx| {
             if !panels.read(cx).queue_open() {
                 this.open = false;
+                this.set_selecting(false, cx);
             }
         })
         .detach();
@@ -494,11 +529,102 @@ impl QueueList {
             list,
             playing,
             open: false,
-            drag_from: None,
+            held: BTreeSet::new(),
             drop_at: None,
+            selecting: false,
+            picked: Selection::default(),
+            ids: Vec::new(),
+            confirm: false,
             glide: None,
             rows,
             at,
+        }
+    }
+
+    /// Into or out of select mode, nothing ticked either way.
+    fn set_selecting(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.selecting != on {
+            self.selecting = on;
+            self.ids = if on { row_ids(&self.queue.read(cx).items) } else { Vec::new() };
+            self.untick(cx);
+        }
+    }
+
+    fn untick(&mut self, cx: &mut Context<Self>) {
+        self.picked.clear();
+        self.confirm = false;
+        cx.notify();
+    }
+
+    /// The queue changed under the ticks: each stays on its song, or goes with it. `another` queue
+    /// with none of the ticked songs in it ends select mode.
+    fn follow_ticks(&mut self, items: &[SongItem], another: bool) {
+        if !self.selecting {
+            return;
+        }
+        let ids = row_ids(items);
+        if ids != self.ids {
+            let to = places(&self.ids, &ids);
+            self.picked.remap(|k| to.get(k).copied().flatten());
+            self.confirm = false;
+            self.ids = ids;
+        }
+        self.selecting = !(another && self.picked.keys.is_empty());
+    }
+
+    /// A click on a row: it plays, or ticks in select mode (`range`: from the last one ticked).
+    fn click_row(&mut self, ix: usize, range: bool, cx: &mut Context<Self>) {
+        if !self.selecting {
+            return engine(&self.state, move |st| {
+                Box::pin(async move { st.play_index_at(ix, None).await })
+            });
+        }
+        let all: Vec<usize> = (0..self.queue.read(cx).items.len()).collect();
+        self.picked.toggle(ix, &all, range);
+        self.confirm = false;
+        cx.notify();
+    }
+
+    /// The ticked rows with their songs, in the queue's order.
+    fn ticked<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = (usize, &'a SongItem)> {
+        let items = &self.queue.read(cx).items;
+        self.picked.keys.iter().filter_map(|&i| Some((i, items.get(i)?)))
+    }
+
+    fn ticked_songs(&self, cx: &App) -> Vec<SongItem> {
+        self.ticked(cx).map(|(_, song)| song.clone()).collect()
+    }
+
+    /// The ticked rows still to play, the ones that can move.
+    fn ticked_next(&self, cx: &App) -> Vec<usize> {
+        let current = self.queue.read(cx).current;
+        self.picked.keys.iter().copied().filter(|&i| i > current).collect()
+    }
+
+    /// Play next: the ticked songs still to play go right behind the playing one, moved, where a
+    /// page's Play next would add a second copy. Their ticks go with them.
+    fn play_ticked_next(&mut self, cx: &mut Context<Self>) {
+        let (rows, first) = (self.ticked_next(cx), self.queue.read(cx).current + 1);
+        super::toast::success(cx, nav::queued_toast(rows.len(), true));
+        engine(&self.state, move |st| {
+            Box::pin(async move { st.move_many_in_queue(rows, first).await })
+        });
+    }
+
+    /// The second click on Remove: every ticked row goes at once. The playing one stays.
+    fn remove_ticked(&mut self, cx: &mut Context<Self>) {
+        let rows = self.ticked(cx).map(|(i, song)| (i, song.video_id.clone())).collect();
+        engine(&self.state, move |st| {
+            Box::pin(async move { st.remove_many_from_queue(rows).await })
+        });
+        self.untick(cx);
+    }
+
+    /// The rows a drag of row `ix` takes: every ticked one still to play when it is ticked.
+    fn lifted(&self, ix: usize, cx: &App) -> BTreeSet<usize> {
+        match self.picked.keys.contains(&ix) {
+            true => self.ticked_next(cx).into_iter().collect(),
+            false => BTreeSet::from([ix]),
         }
     }
 
@@ -575,34 +701,57 @@ impl QueueList {
         let q = self.queue.read(cx);
         let (len, song) = (q.items.len(), q.items[ix].clone());
         let current = ix == q.current;
-        // The playing row can't be taken out, and only upcoming rows move.
-        let from = if current { From::List } else { From::Queue(ix) };
-        let movable = ix > q.current;
-        let opts = RowOpts { index: Some(ix), active: current, queue: true, ..Default::default() };
-        let state = self.state.clone();
-        let id = ElementId::from(("queue", ix));
+        let ticked = self.picked.keys.contains(&ix);
         let (list, held) = (cx.entity().downgrade(), song.clone());
+        // A ticked row's menu saves every ticked song, not just its own.
+        let many = (ticked && self.picked.keys.len() > 1).then(|| {
+            let list = list.clone();
+            let songs = move |cx: &App| {
+                list.upgrade().map(|l| l.read(cx).ticked_songs(cx)).unwrap_or_default()
+            };
+            Rc::new(songs) as tracks::Many
+        });
+        // The playing row can't be taken out, and only upcoming rows move.
+        let from = match (current, many) {
+            (true, Some(many)) => From::Picked(many, None),
+            (true, None) => From::List,
+            (false, many) => From::Queue(ix, many),
+        };
+        let movable = ix > q.current;
+        let opts = RowOpts {
+            // The box takes the number's place: this column has no room for both.
+            index: (!self.selecting).then_some(ix),
+            active: current,
+            queue: true,
+            select: self.selecting.then_some(ticked),
+            ..Default::default()
+        };
+        let id = ElementId::from(("queue", ix));
         // The playing row sits on a card of its own, under the hover wash like any row.
         let card = current.then(|| cx.theme().muted.opacity(0.6));
         // A TrackRow like any other, faded in place: this list is a small view of its own, so a
         // hover frame redraws only it and the shell (D24).
         let face = motion::hovered(id.clone(), move |h, _, cx| {
             let look = Look { t: h.t, ..Look::REST };
+            let clicked = list.clone();
             let row = tracks::row_face(&id, &song, opts, look, true, card, cx)
-                .on_click(move |_, _, _| {
-                    engine(&state, move |st| {
-                        Box::pin(async move { st.play_index_at(ix, None).await })
-                    });
+                .on_click(move |ev, _, cx| {
+                    let range = ev.modifiers().shift;
+                    clicked.update(cx, |this, cx| this.click_row(ix, range, cx)).ok();
                 })
                 .when(movable, |r| {
                     r.on_drag(Dragged(ix), move |d, grab, _, cx| {
                         let from = d.0;
-                        list.update(cx, |this, cx| {
-                            this.drag_from = Some(from);
+                        let lifted = list.update(cx, |this, cx| {
+                            this.held = this.lifted(from, cx);
                             cx.notify();
-                        })
-                        .ok();
-                        cx.new(|_| Ghost { song: held.clone(), grab })
+                            this.held.len()
+                        });
+                        let mut song = held.clone();
+                        if let Ok(n @ 2..) = lifted {
+                            song.title = tf("selection.count", &[("count", &n.to_string())]);
+                        }
+                        cx.new(|_| Ghost { song, grab })
                     })
                 });
             h.track(row)
@@ -621,7 +770,7 @@ impl QueueList {
         div()
             .relative()
             .w_full()
-            .when(self.drag_from == Some(ix), |d| d.opacity(0.4))
+            .when(self.held.contains(&ix), |d| d.opacity(0.4))
             .child(face)
             .children(
                 bar.map(|b| b.absolute().left_2().right_2().h_0p5().rounded_full().bg(primary)),
@@ -661,11 +810,12 @@ impl QueueList {
         }
     }
 
-    /// The row lets go over the list: it moves where the bar was.
-    fn drop(&mut self, from: usize, cx: &mut Context<Self>) {
-        if let Some(to) = self.drop_at.and_then(|slot| move_target(from, slot)) {
+    /// The rows let go over the list: they move where the bar was.
+    fn drop(&mut self, cx: &mut Context<Self>) {
+        if let Some(slot) = self.drop_at {
+            let rows = self.held.iter().copied().collect();
             engine(&self.state, move |st| {
-                Box::pin(async move { st.move_in_queue(from, to).await })
+                Box::pin(async move { st.move_many_in_queue(rows, slot).await })
             });
         }
         self.end_drag(cx);
@@ -710,7 +860,7 @@ impl QueueList {
     }
 
     fn end_drag(&mut self, cx: &mut Context<Self>) {
-        if self.drag_from.take().is_some() | self.drop_at.take().is_some() {
+        if self.drop_at.take().is_some() | !std::mem::take(&mut self.held).is_empty() {
             cx.notify();
         }
     }
@@ -741,10 +891,10 @@ impl QueueList {
     }
 
     /// The header: the source's cover, where it plays from and what is left until when; the
-    /// queue's buttons; Back to while there is a queue to go back to.
-    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let (muted, primary) = (theme.muted_foreground, theme.primary);
+    /// queue's buttons, or select mode's in their place; Back to while there is a queue to go back
+    /// to.
+    fn header(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let muted = cx.theme().muted_foreground;
         let q = self.queue.read(cx);
         let (count, secs) = self.left;
         let repeating = q.repeat == "all" || q.repeat == "one";
@@ -807,6 +957,145 @@ impl QueueList {
                     }),
             );
 
+        // One row of buttons gives way to the other, in the same place.
+        let (dur, ease) = (motion::normal(cx), motion::enter(cx));
+        let shown = motion::arrive("queue-tools", self.selecting, dur, &ease, window, cx);
+        let tools = if self.selecting { self.select_tools(cx) } else { self.tools(cx) };
+        let back = self.back(cx);
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .child(top)
+            .child(tools.flex_none().px_2().pb_1().flex().items_center().gap_0p5().opacity(shown))
+            .children(back.map(|b| div().flex_none().flex().px_2().pb_1().child(b)))
+    }
+
+    /// Select mode's buttons, where [`Self::tools`] were: the box that ticks every row, over the
+    /// rows' own, what is ticked, what to do with it, and the way out. In the header and not in a
+    /// bar over the list, as a page's (`select::bar`): this column is too narrow for that one, and
+    /// a bar would cover the rows and the pill.
+    fn select_tools(&self, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme();
+        let (fg, muted) = (theme.foreground, theme.muted_foreground);
+        let q = self.queue.read(cx);
+        let (rows, count) = (q.items.len(), self.picked.keys.len());
+        let all = count == rows;
+        // The playing row stays whatever is ticked.
+        let removable = count - self.picked.keys.contains(&q.current) as usize;
+        let edits = super::together::model(cx).read(cx).edits_queue();
+        let act = |id: &'static str,
+                   name: &'static str,
+                   label: &str,
+                   off: bool,
+                   f: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+            let list = cx.entity().downgrade();
+            icon_button(id, name, 16., t(label), fg, cx, move |_, window, cx| {
+                list.update(cx, |this, cx| f(this, window, cx)).ok();
+            })
+            .disabled(off)
+            .when(off, |b| b.cursor_default())
+        };
+        let list = cx.entity().downgrade();
+        let every = super::widgets::button("queue-select-all")
+            .custom(ghost(fg, cx))
+            .size(px(32.))
+            .p_0()
+            .flex_none()
+            .tooltip(match all {
+                true => t("selection.clear"),
+                false => tf("selection.select_all", &[("count", &rows.to_string())]),
+            })
+            .child(select::check(all, cx))
+            .on_click(move |_, _, cx| {
+                list.update(cx, |this, cx| {
+                    this.untick(cx);
+                    if !all {
+                        this.picked.select_all(&(0..rows).collect::<Vec<_>>());
+                    }
+                })
+                .ok();
+            });
+        let status = div().flex_1().min_w_0().px_1().text_sm().truncate().map(|d| match count {
+            0 => d.text_color(muted).child(t("selection.hint")),
+            n => d
+                .font_weight(FontWeight::MEDIUM)
+                .child(tf("selection.count", &[("count", &n.to_string())])),
+        });
+        let row = div().child(every).child(status);
+        // Second click confirms, as on a playlist: there is no undo. The question has the row to
+        // itself, long in some languages, and the cross takes it back.
+        if self.confirm {
+            return row
+                .child(
+                    super::widgets::button("queue-select-confirm")
+                        .danger()
+                        .min_w_0()
+                        .flex_shrink(1.)
+                        .h(px(32.))
+                        .px_3()
+                        .label(tf("selection.remove_confirm", &[("count", &removable.to_string())]))
+                        .on_click(cx.listener(|this, _, _, cx| this.remove_ticked(cx))),
+                )
+                .child(act(
+                    "queue-select-cancel",
+                    "Cancel01Icon",
+                    "common.cancel",
+                    false,
+                    |this, _, cx| {
+                        this.confirm = false;
+                        cx.notify();
+                    },
+                ));
+        }
+        row.when(count > 0 && edits, |d| {
+            d.child(act(
+                "queue-select-next",
+                "ArrowUpNarrowWideIcon",
+                "player.play_next",
+                self.ticked_next(cx).is_empty(),
+                |this, _, cx| this.play_ticked_next(cx),
+            ))
+        })
+        .when(count > 0, |d| {
+            d.child(act(
+                "queue-select-add",
+                "PlayListAddIcon",
+                "player.add_to_playlist",
+                false,
+                |this, window, cx| {
+                    super::picker::open_many(this.ticked_songs(cx), false, window, cx)
+                },
+            ))
+        })
+        .when(count > 0 && edits, |d| {
+            let remove = act(
+                "queue-select-remove",
+                "PlayListRemoveIcon",
+                "player.remove_from_queue",
+                removable == 0,
+                |this, _, cx| {
+                    this.confirm = true;
+                    cx.notify();
+                },
+            );
+            d.child(remove.custom(super::widgets::danger_icon(fg, cx)))
+        })
+        .child(act(
+            "queue-select-exit",
+            "Cancel01Icon",
+            "selection.exit",
+            false,
+            |this, _, cx| this.set_selecting(false, cx),
+        ))
+    }
+
+    /// The queue's own buttons: shuffle, repeat and autoplay; select, save to a playlist and clear.
+    fn tools(&self, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme();
+        let (muted, primary) = (theme.muted_foreground, theme.primary);
+        let q = self.queue.read(cx);
+        let repeating = q.repeat == "all" || q.repeat == "one";
         // The modes light up when on, as in the player bar.
         let lit = |on: bool| if on { primary } else { muted };
         let (shuffle, dynamic, autoplay) = (q.shuffle, q.dynamic, q.autoplay);
@@ -814,13 +1103,8 @@ impl QueueList {
         let (st, queue, save) = (self.state.clone(), self.queue.clone(), self.queue.clone());
         let clear = self.queue.clone();
         let st_repeat = st.clone();
-        let tools = div()
-            .flex_none()
-            .px_2()
-            .pb_1()
-            .flex()
-            .items_center()
-            .gap_0p5()
+        let list = cx.entity().downgrade();
+        div()
             .child(icon_button(
                 "queue-shuffle",
                 if dynamic { "DynamicShuffleIcon" } else { "ShuffleIcon" },
@@ -867,6 +1151,17 @@ impl QueueList {
                 },
             ))
             .child(div().flex_1())
+            .child(icon_button(
+                "queue-select",
+                "CursorMagicSelection04Icon",
+                16.,
+                t("selection.enter"),
+                muted,
+                cx,
+                move |_, _, cx| {
+                    list.update(cx, |this, cx| this.set_selecting(true, cx)).ok();
+                },
+            ))
             // The queue as it plays, without what autoplay brought.
             .child(icon_button(
                 "queue-save",
@@ -913,16 +1208,7 @@ impl QueueList {
                             }),
                         )
                     }),
-            );
-
-        let back = self.back(cx);
-        div()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .child(top)
-            .child(tools)
-            .children(back.map(|b| div().flex_none().flex().px_2().pb_1().child(b)))
+            )
     }
 }
 
@@ -957,7 +1243,7 @@ impl Render for QueueList {
         }
         // The playing row is off screen: a pill offers the way back. Scrolling notifies this
         // view, so the arithmetic runs once a scroll frame.
-        let on = self.panels.read(cx).now_pill && self.drag_from.is_none();
+        let on = self.panels.read(cx).now_pill && self.held.is_empty();
         let away = {
             let handle = &self.scroll.0.borrow().base_handle;
             let (top, view) = (-handle.offset().y, handle.bounds().size.height);
@@ -973,9 +1259,9 @@ impl Render for QueueList {
             // Centred by a flex row, not a half-width shift: a half pixel blurs the text (#75).
             div().absolute().left_0().right_0().bottom_3().flex().justify_center().child(face)
         });
-        if !cx.has_active_drag() && self.drag_from.is_some() {
+        if !cx.has_active_drag() && !self.held.is_empty() {
             // A drag that ended anywhere this list did not hear about.
-            self.drag_from = None;
+            self.held.clear();
             self.drop_at = None;
         }
         // One empty row after the last, so at the end of the list the pill covers no row. Not
@@ -1001,7 +1287,7 @@ impl Render for QueueList {
             .size_full()
             .flex()
             .flex_col()
-            .child(self.header(cx))
+            .child(self.header(window, cx))
             .child(
                 div()
                     .id("queue-rows")
@@ -1012,7 +1298,7 @@ impl Render for QueueList {
                     .flex_col()
                     .child(list)
                     .on_drag_move(cx.listener(|this, ev, _, cx| this.drag_move(ev, cx)))
-                    .on_drop(cx.listener(|this, d: &Dragged, _, cx| this.drop(d.0, cx)))
+                    .on_drop(cx.listener(|this, _: &Dragged, _, cx| this.drop(cx)))
                     // Let go outside the list, or the drop went nowhere: the bar goes.
                     .on_mouse_up_out(
                         MouseButton::Left,
@@ -1113,9 +1399,20 @@ mod tests {
         assert_eq!(at(3. * ROW + half + 1.), 4, "lower half: after it");
         assert_eq!(at(4. * ROW + 1.), 4, "the divider: in front of autoplay's first");
         assert_eq!(at(99. * ROW), 6, "past the end: the end");
-        assert_eq!(move_target(3, 5), Some(4));
-        assert_eq!(move_target(4, 3), Some(3));
-        assert_eq!(move_target(3, 3), None);
-        assert_eq!(move_target(3, 4), None);
+    }
+
+    #[test]
+    fn ticks_stay_on_their_songs() {
+        let at = |old: &[u64], new: &[u64]| places(old, new);
+        let old = [1, 2, 3, 4, 5];
+        assert_eq!(at(&old, &[1, 2, 3, 4, 5, 6]), [0, 1, 2, 3, 4].map(Some), "autoplay's append");
+        assert_eq!(at(&old, &[2, 3, 4, 5]), [None, Some(0), Some(1), Some(2), Some(3)]);
+        assert_eq!(at(&old, &[1, 4, 2, 3, 5]), [0, 2, 3, 1, 4].map(Some), "a drag");
+        assert_eq!(at(&old, &[5, 9, 2]), [None, Some(2), None, None, Some(0)], "another queue");
+        assert_eq!(at(&old, &[]), [None; 5]);
+        // One of two copies leaves: the other keeps its tick, whichever side it was on.
+        assert_eq!(at(&[7, 1, 7, 2], &[1, 7, 2]), [None, Some(0), Some(1), Some(2)]);
+        assert_eq!(at(&[7, 1, 7, 2], &[7, 1, 2]), [Some(0), Some(1), None, Some(2)]);
+        assert_eq!(at(&[7, 7, 7], &[7, 7]), [Some(0), Some(1), None]);
     }
 }

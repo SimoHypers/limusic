@@ -36,19 +36,22 @@ impl IconNamed for Hi {
 #[derive(Clone)]
 pub enum From {
     List,
-    /// A queue row, by its index: the menu can take it out.
-    Queue(usize),
+    /// A queue row, by its index: the menu can take it out. Ticked while others are, it has them
+    /// too, as [`From::Picked`].
+    Queue(usize, Option<Many>),
     /// A row of a playlist you can edit: the menu can take it out or move it, through the page.
     Playlist(Yours),
     /// A ticked row while others are ticked with it: Save to playlist, a drag and a move take all of
     /// them (`TrackRow`'s `rowAdd`). The remove, if any, is still this row's own.
-    /// The songs are read when they are wanted, never each time the row draws.
-    Picked(Rc<dyn Fn(&App) -> Vec<SongItem>>, Option<Yours>),
+    Picked(Many, Option<Yours>),
     /// The player's ⋮ (`linksOnly`): the queue items are the bar's own.
     Bar,
     /// A row of Library ▸ Songs that can leave it: the menu takes it out through the page.
     Library(Rc<dyn Fn(&mut App)>),
 }
+
+/// The ticked songs, read when they are wanted, never each time a row draws.
+pub type Many = Rc<dyn Fn(&App) -> Vec<SongItem>>;
 
 /// What the menu of a row in your playlist does, and which of its moves would go somewhere.
 #[derive(Clone)]
@@ -84,7 +87,7 @@ pub fn track_menu(
     };
     // What Save and the playlist rows add: the ticked rows when opened from a selection.
     let songs = match &from {
-        From::Picked(many, _) => many(cx),
+        From::Picked(many, _) | From::Queue(_, Some(many)) => many(cx),
         _ => vec![song.clone()],
     };
     let mut menu = menu.min_w(px(240.));
@@ -119,7 +122,7 @@ pub fn track_menu(
     let card = super::home::song_card(song.clone());
     menu = super::shortcuts::menu_entry(menu, &card, cx);
     // A selection's menu files only this row: left out there rather than half-done.
-    if !matches!(from, From::Picked(..)) {
+    if !matches!(from, From::Picked(..) | From::Queue(_, Some(_))) {
         menu = super::folders::menu_entry(menu, &card, window, cx);
     }
     // The player's own menus (`linksOnly`) reach the effects and the sleep timer too, ticked while
@@ -198,7 +201,7 @@ pub fn track_menu(
                 }),
         );
     }
-    if let From::Queue(ix) = from {
+    if let From::Queue(ix, _) = from {
         menu = menu.item(
             item(
                 &t("player.remove_from_queue"),
