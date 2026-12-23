@@ -350,7 +350,7 @@ impl Out {
     /// screen for [`IDLE_GRACE`].
     fn pump(&mut self, s: &Arc<Shared>) {
         let mut drawn: Option<(u32, u32)> = None;
-        // A frame has gone out since the picture last came on screen.
+        // mpv has drawn a frame since the picture last came on screen.
         let mut have = false;
         loop {
             let (size, glow) = {
@@ -388,7 +388,7 @@ impl Out {
             let Some(size) = size.filter(|_| fresh || (resized && have)) else {
                 continue;
             };
-            // Nor is a redraw a frame while none has gone out: mpv has nothing to draw again yet.
+            // Nor is a redraw a frame while mpv has drawn none: it has nothing to draw again yet.
             if !have && take_redraw(ctx) {
                 continue;
             }
@@ -403,8 +403,9 @@ impl Out {
             };
             // No `report_swap`: once reported, mpv waits for a report after every frame, and a
             // readback that fails would stall it to its timeout.
+            // Drawn even if the readback failed: a redraw then brings the picture.
+            have = true;
             if let Some(frame) = frame {
-                have = true;
                 (s.on_frame)(frame);
             }
         }
