@@ -94,7 +94,7 @@ the pinned crate.
 | A card the engine names in English (On Repeat, a playlist on this machine: "12 songs") | `model::relabel` as it enters `Library` (`apply_playlists`, `set_local`), the way the web's `api.ts` rewords it; never at draw time (D108) |
 | A playlist file (`.m3u`, `.m3u8`) | `playlists::pick_file` / `import_file` (offline, the engine's `m3u`), `is_playlist_file` for a drop; export from the page's ⋮ (`playlists::owner_items`) (D108) |
 | A list's sort (`$lib/sort`) | `ui/sort.rs`: `sort::order` for what is ordered here, `persisted`/`stored_exactly` for what YouTube keeps; rows are `Row::Track(place in the list)` built in `order()`, so ticks and removes keep working under a sort |
-| Track selection (`trackSelection`, `TrackSelectButton`, `TrackSelectionBar`) | `select::Selection` (by the song's place in the page's list), `select::toggle_button`, `select::bar`; rows draw their box from `RowOpts.select`, and `on_play` gets the `ClickEvent` for Shift (album and playlist pages) |
+| Track selection (`trackSelection`, `TrackSelectButton`, `TrackSelectionBar`) | `select::Selection` (by the song's place in the page's list), `select::toggle_button`, `select::bar`; rows draw their box from `RowOpts.select`, and `on_play` gets the `ClickEvent` for Shift (album and playlist pages). In a narrow column (the queue, `QueueList::select_tools`) the actions take the place of the column's own row of buttons, never `select::bar`: at 320 px that one wraps into three rows over the list. A list that changes under its ticks moves them with `Selection::remap`, fades included. A row takes `Selection::tick(row, above, below, shown)`, which joins ticked neighbours into one shape. Remove is `select::remove_button` (the icon grows into its question), a row of buttons that comes and goes is `select::unfold` |
 | Cover `<img>` | `widgets::cover` / `cover_src(song, want_px)` (square art), `thumb(url, px)` for Google sizes, `covers::net_at(url, w, h)` for any other picture off the network (rule 13). Never `img(path)` or `img(url)` (D18, D51) |
 | A cover that changes with the song | `motion::crossfade`, never a bare `img` (D27) |
 | Picture filling a box | `detail::backdrop_img` (private to detail.rs: make it `pub(super)` to reuse) or a `room::wash` bake. Never `img().size_full()` with a percentage height (D40) |
@@ -829,6 +829,12 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   view calls `ListState::remeasure_items` over the moving rows each frame, then once more when they
   stop.** The list keeps the height it measured last: a row left at 98% stays 51 px. A row that
   folds away stays in the list until its fold ends (`sidebar/tree.rs`, D124).
+- **Rows of a `uniform_list` that change places: the ones that kept their order glide, the rest fade
+  in where they land** (`queue::in_order`, `Shift`). Every row gliding makes the ones that went past
+  others cross them, text over text. Set the scroll to where the new list ends before measuring how
+  far a row travels, or a shorter list jumps under the glide (queue, 2026-12-23).
+- **Look at a transition ten times slower before calling it done.** At speed, a tint fading on the
+  wrong row and icons cut in half as they slid open both passed for fine (queue, 2026-12-23).
 - **`motion::crossfade` only fades the new layer in, over the old one at full strength.** A
   picture switched off (`None`) drawn as an empty `div` leaves the old one up for the whole fade,
   then gone at once; draw the background colour there instead and it fades out (the player's

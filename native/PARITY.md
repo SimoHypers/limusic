@@ -408,6 +408,11 @@ Theater mode opens from the titlebar, as in the Tauri app.
       playlist, Clear queue as an icon, the playing row on a card, "until 5:00 PM" (ebea0a59)
 - [x] Past the Tauri app (D64): block headings, "Playing from" follows an added album, Clear
       added songs or the entire queue with Back to as its undo (9b5c4a62)
+- [x] Past the Tauri app: multi-select, in the side panel, the player's tab and theater: Shift
+      ranges, Select all, Play next, Add to playlist and Remove on the ticked rows, dragging one
+      moves them all, and the ticks follow their songs as the queue plays on or changes (bb9cee1e);
+      ticked neighbours are one shape, there and on album and playlist pages, an action ends the
+      selection, and rows glide to their new places (87940051)
 - [x] Pin to top (the sidebar's playlist pin, in the Tauri app): six, any kind (653883bb)
 - [x] Duplicate prevention (ab807289: `insert_queued` moves a copy waiting in the manual block;
       `prevent_duplicates` also drops copies elsewhere)
