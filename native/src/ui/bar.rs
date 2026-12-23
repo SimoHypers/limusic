@@ -1238,7 +1238,7 @@ impl Render for PlayerBar {
             .child(views);
 
         let sleep =
-            sleep_words.and_then(|words| super::sleep::pill("bar-sleep", words, window, cx));
+            sleep_words.and_then(|words| super::sleep::pill("bar-sleep", words, fg, window, cx));
         let mut center = div()
             .relative()
             .min_w_0()

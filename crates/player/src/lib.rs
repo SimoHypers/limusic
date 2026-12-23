@@ -931,6 +931,20 @@ impl Player {
         Ok(())
     }
 
+    /// [`Self::clear_playlist`] for a track that should be the last one heard. False when nothing
+    /// was dropped: mid-fade with nothing held back, the lookahead the app knows of can be the
+    /// very track fading in, whose `TrackEnded` it has not handled yet.
+    pub fn drop_next(&self) -> bool {
+        {
+            let mut pending = self.decks.pending.lock().unwrap();
+            if self.decks.fading.load(Ordering::Acquire) {
+                return pending.take().is_some();
+            }
+        }
+        let _ = self.clear_playlist();
+        true
+    }
+
     /// Stop playback outright and empty the playlist: mpv goes idle and stays there.
     ///
     /// Not [`Self::clear_playlist`], which keeps the entry mpv is on. This exists for the audio
@@ -1066,6 +1080,8 @@ impl Player {
     /// and as read; 1 lets go. A crossfade under way takes it at its next step.
     pub fn duck(&self, amp: f64) {
         self.decks.duck.store(amp.to_bits(), Ordering::Relaxed);
+        // Under the lock a fade ends under: either `finish_fade` reads this, or it is written here.
+        let _swap = self.decks.pending.lock().unwrap();
         if !self.is_crossfading() {
             // Not through `set_volume`, which would store back a level the listener just changed.
             let _ = self.mpv().set_property("volume", fade_volume(self.volume(), amp));
@@ -2092,7 +2108,7 @@ fn start_crossfade(decks: &Arc<Decks>, from: usize, t: Transition) {
         // Nothing is being heard, so there is nothing to ramp: get the old track off the output
         // and leave the new one paused at full level, where it was loaded.
         tracing::info!(from, "switching decks to a paused track");
-        if let Some(url) = finish_fade(decks, &out, &incoming, true) {
+        if let Some(url) = finish_fade(decks, &out, &incoming, None) {
             preload_pending(decks, url);
         }
         return;
@@ -2102,14 +2118,12 @@ fn start_crossfade(decks: &Arc<Decks>, from: usize, t: Transition) {
     let spawned = std::thread::Builder::new().name("mpv-crossfade".into()).spawn(move || {
         let (decks, out, incoming) = (ramp, fade_out, fade_in);
         let started = std::time::Instant::now();
-        let mut cancelled = false;
-        loop {
+        let full = loop {
             std::thread::sleep(FADE_STEP);
             // A pause, a seek or a skip landed. Stop writing volumes: by now one of these decks
             // is holding a track nobody asked for.
             if decks.fade_gen.load(Ordering::SeqCst) != gen {
-                cancelled = true;
-                break;
+                break None;
             }
             // How far along the fade should be by now, read off the clock rather than counted in
             // steps. A volume write can stall behind the deck's audio thread (400 ms measured,
@@ -2122,12 +2136,12 @@ fn start_crossfade(decks: &Arc<Decks>, from: usize, t: Transition) {
             let _ = out.set_property("volume", fade_volume(vol, turn.cos() * duck));
             let _ = incoming.set_property("volume", fade_volume(vol, turn.sin() * duck));
             if done >= 1.0 {
-                break;
+                break Some(duck);
             }
-        }
+        };
         // A lookahead that arrived mid-fade was held back rather than loaded over the track that
         // was still fading out. Now there is a free deck for it.
-        if let Some(url) = finish_fade(&decks, &out, &incoming, cancelled) {
+        if let Some(url) = finish_fade(&decks, &out, &incoming, full) {
             preload_pending(&decks, url);
         }
     });
@@ -2137,7 +2151,7 @@ fn start_crossfade(decks: &Arc<Decks>, from: usize, t: Transition) {
         // over instead of fading, rather than playing the rest of the song at the silence it was
         // preloaded with.
         tracing::warn!(error = %e, "couldn't spawn the crossfade thread");
-        if let Some(url) = finish_fade(decks, &out, &incoming, true) {
+        if let Some(url) = finish_fade(decks, &out, &incoming, None) {
             preload_pending(decks, url);
         }
     }
@@ -2159,9 +2173,10 @@ fn preload_pending(decks: &Arc<Decks>, url: String) {
 /// End a fade, however it ended. Stops the deck that was going out and puts its volume back where
 /// the user has it, so it is ready to be the next preload.
 ///
-/// A `cancelled` fade also has to bring the *incoming* deck up to full level: it was cut mid-ramp
-/// and it is the one the user is listening to. Without that, skipping one second into a five
-/// second fade leaves the new track at a third of its volume, swelling for the next four seconds.
+/// `full` is the [`Player::duck`] the ramp left the *incoming* deck at full level under, None for a
+/// fade cut short. That one has to be brought up here: it was cut mid-ramp and it is the one the
+/// user is listening to. Without that, skipping one second into a five second fade leaves the new
+/// track at a third of its volume, swelling for the next four seconds.
 ///
 /// Returns a lookahead that arrived mid-fade, if one did. Clearing `fading` and taking `pending`
 /// happen under the same lock that [`Player::enqueue`] reads `fading` under, so a URL can't slip
@@ -2170,15 +2185,16 @@ fn finish_fade(
     decks: &Decks,
     out: &Arc<Mpv>,
     incoming: &Arc<Mpv>,
-    cancelled: bool,
+    full: Option<f64>,
 ) -> Option<String> {
     let vol = decks.volume.load(Ordering::Relaxed);
     let _ = out.command("stop", &[]);
     let _ = out.set_property("volume", perceptual_to_mpv(vol));
-    if cancelled {
-        let _ = incoming.set_property("volume", fade_volume(vol, decks.ducked()));
-    }
     let mut pending = decks.pending.lock().unwrap();
+    let duck = decks.ducked();
+    if full != Some(duck) {
+        let _ = incoming.set_property("volume", fade_volume(vol, duck));
+    }
     decks.fading.store(false, Ordering::Release);
     pending.take()
 }
@@ -3085,6 +3101,33 @@ mod tests {
             assert_eq!(incoming.get_property::<f64>("speed").unwrap(), 1.2);
         }
         p.stop().unwrap();
+    }
+
+    #[test]
+    fn the_last_track_drops_what_waits_behind_a_fade_but_not_the_fade() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = super::Player::new(dir.path().to_str().unwrap()).unwrap();
+        assert!(p.drop_next());
+        p.decks.fading.store(true, super::Ordering::Release);
+        assert!(!p.drop_next(), "the lookahead may be the track fading in");
+        *p.decks.pending.lock().unwrap() = Some("next".into());
+        assert!(p.drop_next());
+        assert!(p.decks.pending.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_fade_that_ends_as_the_duck_lifts_leaves_the_new_track_at_full_level() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = super::Player::new(dir.path().to_str().unwrap()).unwrap();
+        p.set_volume(80).unwrap();
+        p.duck(0.5);
+        // The ramp's last step, then a duck lifted before the fade is over.
+        p.decks.fading.store(true, super::Ordering::Release);
+        p.duck(1.);
+        let live = p.mpv().clone();
+        super::finish_fade(&p.decks, &p.idle_mpv().unwrap(), &live, Some(0.5));
+        let heard = live.get_property::<f64>("volume").unwrap();
+        assert!((heard - perceptual_to_mpv(80)).abs() < 0.01);
     }
 
     #[test]

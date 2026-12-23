@@ -2935,6 +2935,7 @@ Artists and albums switched off are not asked of YouTube either.
 **Binds:** the arrangement is `sidebar/layout.rs` (`native_sidebar_order`, `native_sidebar_shown`,
 only what was changed from how it comes) and the hidden cards `native_sidebar_hidden`. A new link is a
 `Link`, a new section a `Part`, a new button a row of `TOOLS` drawn behind `arranged.shows(key)`.
+
 ### D145. The sleep timer lives in the ⋮ menu and shows in the bar only while it runs (2026-12-23, #1023)
 Refines D72.
 - **Where:** Sleep timer is an entry of the player's ⋮ menus (the bar, the player view, theater),
