@@ -8,8 +8,9 @@ app; once that is reached, the resource comparison runs again and we decide what
 same screen. One item per PR, opened into `feat/gpui-native`. Tick it in your PR with the commit.
 Ticked items carry the commit that built them; a bare tick predates the list.
 
-Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Shell and Settings › Appearance at
-the Customize sidebar merge, 2026-12-22; the album, playlist and
+Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Lyrics editor and Limusic Lyrics at
+the review fixes merge, 2026-12-23; Shell and Settings › Appearance at
+the app icon merge, 2026-12-23; the album, playlist and
 artist pages and the Now playing button's setting, at the row actions merge, 2026-12-22; memory under Engine, at the GPU memory merge, 2026-12-22; Arabic in the picker and right-aligned paragraphs, at the
 Arabic merge, 2026-12-22; text that reads from the right, everywhere, at the
 right-to-left merge, 2026-12-22; Settings › Appearance, the Player bar,
@@ -591,6 +592,12 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Review page: queue and submission side by side, filters with counts, numbered lines with an
       edit's changes marked in place, "Worth a look" checks, five seconds to undo a decision,
       combinable reject reasons, keys; opened from Contributing (D93; 4ea6d3cc)
+- [x] Review page: the queue stays where it was scrolled through decisions, polls and a fix; a
+      reported lyric opens again instead of saying another reviewer decided it (26f33117)
+- [x] Hindi, Marathi, Nepali, Punjabi, Gujarati, Bengali, Odia, Tamil, Telugu, Kannada and Malayalam
+      lyrics get a romanized line, for reviewers and in the player (`romanize/indic.rs`, 32139f8e)
+- [x] Contributing draws a skeleton until the service says who is signed in, never the signed-out
+      page (26f33117)
 - [ ] Review page: the blurred cover behind the header the web page has
 
 ### Discord and scrobbling
@@ -687,6 +694,9 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] New in the native app: a sleep timer in the player's ⋮ menus, up to two hours or to the end of
       the song, fading out before it pauses, with a pill counting down in the bar and theater while
       it runs (D145, #1023; macOS waiting on a tester)
+- [ ] While the bar shows another device, its song has no album, year or artist links: the link
+      sends an id, a title, the artist line, a cover and a length. A song a phone starts on this
+      computer has them, from YouTube's own row
 - [ ] Recent searches and the look shared with linked devices (`link-sync-searches`,
       `link-sync-theme`, Appearance's Match switch)
 - [x] Updater: preview releases on a channel of their own, signed, swapped in beside the binary

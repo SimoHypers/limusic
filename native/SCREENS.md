@@ -901,3 +901,8 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   shows until something else redraws (D147, 2026-12-23).
 - **A picture scaled with its alpha apart gets a dark outline**: clear pixels are mostly black, and
   the filter mixes them in. `appicon::fit` multiplies the colour by its alpha first (2026-12-23).
+- **`ListState::reset` is for a list that starts over.** It goes back to the top, so a queue reset for
+  each row that left threw its reader there on every decision. Tell the list what changed with
+  `splice`. When rows leave and come in at several places at once (a poll), splice each one: one
+  splice across all of them moves the reader to its start (`relist` in `review/model.rs`),
+  and a row put in at the very top needs a `scroll_to` back to 0 to be seen (2026-12-23).
