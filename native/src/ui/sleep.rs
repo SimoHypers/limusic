@@ -83,7 +83,8 @@ fn short(left: i64) -> String {
 
 /// How long [`short`] holds, and at most what the pill's fill takes to move a pixel or so.
 fn holds(left: i64) -> Duration {
-    Duration::from_millis(if left > 60_000 { (left - 60_000).min(20_000) as u64 } else { 1000 })
+    let minute = (left - 1).rem_euclid(60_000) + 1;
+    Duration::from_millis(if left > 60_000 { minute.min(20_000) as u64 } else { 1000 })
 }
 
 /// The minutes a slider at `v` stands for, 0 being off.
@@ -153,29 +154,29 @@ pub fn running(cx: &App) -> bool {
     model(cx).read(cx).timer != Timer::Off
 }
 
-/// Draw `timer`. The engine's own word for one just set here lands a few milliseconds off: the
-/// same timer, which goes on draining from where it was.
+/// Draw `timer`. The engine's own word for one just set here changes nothing.
 fn show(timer: Timer, cx: &mut App) {
-    model(cx).update(cx, |s, cx| match (s.timer, timer) {
-        (Timer::At(a), Timer::At(b)) if (a - b).abs() < 1000 => s.timer = timer,
-        (a, b) if a == b => {}
-        _ => s.set(timer, cx),
+    model(cx).update(cx, |s, cx| {
+        if s.timer != timer {
+            s.set(timer, cx);
+        }
     });
 }
 
 /// Shown at once; the engine's `sleep-timer` confirms it.
-fn set(timer: Timer, minutes: Option<u32>, cx: &mut App) {
+fn set(timer: Timer, cx: &mut App) {
     show(timer, cx);
-    let end = timer == Timer::EndOfTrack;
-    nav::run(cx, move |st| Box::pin(async move { st.set_sleep_timer(minutes, end).await }))
+    let (at, end) = match timer {
+        Timer::Off => (None, false),
+        Timer::At(at) => (Some(at as u64), false),
+        Timer::EndOfTrack => (None, true),
+    };
+    nav::run(cx, move |st| Box::pin(async move { st.set_sleep_timer(at, end).await }))
 }
 
 /// In `n` minutes, or off at 0.
 fn set_minutes(n: u32, cx: &mut App) {
-    match n {
-        0 => set(Timer::Off, None, cx),
-        n => set(Timer::At(now_ms() + i64::from(n) * 60_000), Some(n), cx),
-    }
+    set(if n == 0 { Timer::Off } else { Timer::At(now_ms() + i64::from(n) * 60_000) }, cx);
 }
 
 /// "Music stops at 11:42 PM", `left` milliseconds from now.
@@ -207,10 +208,12 @@ pub fn open(window: &mut Window, cx: &mut App) {
 }
 
 /// The countdown while a timer runs, its fill draining from the right, with the panel over it on a
-/// click: `words` for the time left beside the moon. None with no timer.
+/// click: `words` for the time left beside the moon, in `ink`, the text's colour where it is drawn.
+/// None with no timer.
 pub fn pill(
     id: &'static str,
     words: bool,
+    ink: Hsla,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
@@ -239,8 +242,8 @@ pub fn pill(
     }
     .clamp(0., 1.);
     let theme = cx.theme();
-    // In the text's colour over the accent's wash: a dark accent does not read at this size.
-    let ink = if on { theme.foreground } else { theme.muted_foreground };
+    // The ink over the accent's wash: a dark accent does not read at this size.
+    let ink = if on { ink } else { ink.opacity(0.7) };
     let wash = if on { theme.primary } else { ink };
     let (full, spent) = (wash.opacity(0.4), wash.opacity(0.14));
     let label = match timer {
@@ -552,7 +555,7 @@ fn song_row(timer: Timer, window: &mut Window, cx: &mut App) -> Option<AnyElemen
                 .cursor_pointer()
                 .on_click(move |_, _, cx| match on {
                     true => set_minutes(0, cx),
-                    false => set(Timer::EndOfTrack, None, cx),
+                    false => set(Timer::EndOfTrack, cx),
                 })
                 .child(cover(&song, 40., theme::radius_md(), 120, cx))
                 .child(
@@ -591,11 +594,14 @@ impl Render for Panel {
         let shown =
             motion::arrive("sleep-choices", on, motion::normal(cx), &Easing::Linear, window, cx);
         let choices = if on {
-            let more = matches!(timer, Timer::At(_)).then(|| {
-                let to = (timer.left(cx) as u64).div_ceil(60_000) as u32 + MORE;
-                let label = tf("player.left_minutes", &[("count", &MORE.to_string())]);
-                choice("sleep-more", format!("+{label}"), move |cx| set_minutes(to, cx), cx)
-            });
+            let more = match timer {
+                Timer::At(at) => {
+                    let label = tf("player.left_minutes", &[("count", &MORE.to_string())]);
+                    let to = Timer::At(at + i64::from(MORE) * 60_000);
+                    Some(choice("sleep-more", format!("+{label}"), move |cx| set(to, cx), cx))
+                }
+                _ => None,
+            };
             div().grid_cols(1 + u16::from(more.is_some())).children(more).child(choice(
                 "sleep-off",
                 t("player.sleep_timer_off"),
@@ -636,6 +642,8 @@ mod tests {
     fn the_pill_redraws_as_its_words_change() {
         // Mid-minute it waits for the minute's edge at most, then counts the last one's seconds.
         assert_eq!(holds(30 * 60_000), Duration::from_secs(20));
+        assert_eq!(holds(130_000), Duration::from_secs(10));
+        assert_eq!(holds(120_001), Duration::from_millis(1));
         assert_eq!(holds(65_000), Duration::from_secs(5));
         assert_eq!(holds(60_000), Duration::from_secs(1));
         assert_eq!(short(42_001), "0:43");

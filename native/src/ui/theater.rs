@@ -1383,7 +1383,7 @@ impl Render for Chrome {
         });
         let remote = super::devices::model(cx).read(cx).remote();
         let sleep =
-            if remote { None } else { super::sleep::pill("theater-sleep", g.wide, window, cx) };
+            if remote { None } else { super::sleep::pill("theater-sleep", g.wide, fg, window, cx) };
         let right = div()
             .flex_1()
             .min_w_0()

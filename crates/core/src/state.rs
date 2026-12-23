@@ -172,6 +172,8 @@ pub struct AppState {
     /// Bumped on every state change and settings change; a delayed action runs only if it is
     /// still the latest.
     auto_pause_gen: AtomicU64,
+    /// The `generation` the sleep timer last paused in: a start still on its way then stays paused.
+    slept: AtomicU64,
     /// The sleep timer, if one is set ([`Self::set_sleep_timer`]).
     sleep_timer: std::sync::Mutex<Option<SleepTimer>>,
     /// The UI shows another linked device's playback (`link_remote_refresh`): its track, position
@@ -869,6 +871,7 @@ impl AppState {
             external_audio: AtomicBool::new(false),
             auto_paused: AtomicBool::new(false),
             auto_pause_gen: AtomicU64::new(0),
+            slept: AtomicU64::new(u64::MAX),
             sleep_timer: std::sync::Mutex::new(None),
             remote_on: AtomicBool::new(false),
             remote_gen: AtomicU64::new(0),
@@ -2456,7 +2459,10 @@ impl AppState {
             // points at the next track, which Play loads (`resume_or_toggle` on an idle player).
             tracing::info!("sleep timer: stopped at the end of the track");
             {
-                let q = self.queue.lock().await;
+                let mut q = self.queue.lock().await;
+                // The ended track's. The next one's are its row's until it loads.
+                q.duration = 0.0;
+                q.live = false;
                 let _ = self.player.set_loop_file(self.loops_file(q.repeat));
             }
             // The next track starts from its beginning, now or after a restart.
@@ -2902,8 +2908,10 @@ impl AppState {
         let gain = self.track_gain(data.loudness_db);
         let in_place = seek.is_some()
             && self.queue.lock().await.starved.as_ref().is_some_and(|(id, _)| *id == item.video_id);
-        // The reload is the same play: a pause pressed while its link resolved stays a pause.
-        let resume = !(in_place && self.player.is_paused());
+        // The reload is the same play: a pause pressed while its link resolved stays a pause. So
+        // does the sleep timer's, on whatever was on its way.
+        let slept = self.slept.load(Ordering::SeqCst) == gen;
+        let resume = !((in_place || slept) && self.player.is_paused());
         let faded = match if in_place {
             self.player.load(&play_u, &data.headers, gain, seek, data.live).map(|()| false)
         } else {
@@ -4334,16 +4342,13 @@ impl AppState {
         }
     }
 
-    /// Set the sleep timer, replacing any running one: fade out and pause after `minutes`, or with
-    /// `end_of_track` when the playing track ends. Neither (or zero minutes) turns it off.
-    pub async fn set_sleep_timer(self: &Arc<Self>, minutes: Option<u32>, end_of_track: bool) {
+    /// Set the sleep timer, replacing any running one: fade out and pause `at` that Unix time in
+    /// milliseconds, or with `end_of_track` when the playing track ends. Neither turns it off.
+    pub async fn set_sleep_timer(self: &Arc<Self>, at: Option<u64>, end_of_track: bool) {
         // A guest's tracks end when the host's do, and the next one comes from there.
         let end_of_track = end_of_track && !self.lt.is_guest().await;
-        let timer = if end_of_track {
-            Some(SleepTimer::EndOfTrack)
-        } else {
-            minutes.filter(|m| *m > 0).map(|m| SleepTimer::At(unix_ms() + u64::from(m) * 60_000))
-        };
+        let timer =
+            if end_of_track { Some(SleepTimer::EndOfTrack) } else { at.map(SleepTimer::At) };
         let was = std::mem::replace(&mut *self.sleep_timer.lock().unwrap(), timer);
         let at_end = timer == Some(SleepTimer::EndOfTrack);
         if at_end != (was == Some(SleepTimer::EndOfTrack)) {
@@ -4352,10 +4357,9 @@ impl AppState {
             let _ = self.player.set_loop_file(self.loops_file(q.repeat));
             if at_end {
                 // Drop the primed next track, so mpv stops at the end of this one instead of
-                // moving on by itself. Not mid-crossfade: the next track is already playing then,
-                // and its track end is the one the timer waits for.
-                if !self.player.is_crossfading() {
-                    let _ = self.player.clear_playlist();
+                // moving on by itself. Mid-crossfade the track fading in plays on: its end is the
+                // one the timer waits for.
+                if self.player.drop_next() {
                     q.lookahead_loaded = None;
                 }
             } else {
@@ -4396,7 +4400,9 @@ impl AppState {
                 tracing::info!("sleep timer: pausing");
                 // Paused for another app's sound (`apply_external_audio`): it stays paused after.
                 me.auto_paused.store(false, Ordering::Relaxed);
-                if !me.player.is_idle() && !me.player.is_paused() {
+                // Idle too: between two songs the next one is on its way, and loads paused.
+                me.slept.store(me.generation.load(Ordering::SeqCst), Ordering::SeqCst);
+                if !me.player.is_paused() {
                     let _ = me.player.pause();
                 }
                 me.player.duck(1.);
