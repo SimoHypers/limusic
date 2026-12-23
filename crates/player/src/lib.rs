@@ -218,6 +218,8 @@ struct Decks {
     /// The volume slider's percent, so a fade can scale the user's own level instead of
     /// overwriting it.
     volume: AtomicI64,
+    /// How far [`Player::duck`] holds the sound under that level, as an amplitude (f64 bits).
+    duck: AtomicU64,
     /// A track is loaded and paused on the idle deck, waiting to be faded in. Published by the
     /// idle deck's own `FileLoaded`, never by `preload`: `loadfile` returns long before mpv has
     /// the stream open, and a fade into a deck that is still opening plays silence over the
@@ -290,6 +292,10 @@ impl Decks {
 
     fn idle_deck(&self) -> usize {
         1 - self.active.load(Ordering::SeqCst)
+    }
+
+    fn ducked(&self) -> f64 {
+        f64::from_bits(self.duck.load(Ordering::Relaxed))
     }
 
     fn crossfade_secs(&self) -> f64 {
@@ -517,6 +523,7 @@ impl Player {
             manual_fade_paused: AtomicBool::new(false),
             manual_fade_url: Mutex::new(None),
             volume: AtomicI64::new(100),
+            duck: AtomicU64::new(1f64.to_bits()),
             preloaded: AtomicBool::new(false),
             preload_gen: AtomicU64::new(0),
             preload_armed: AtomicU64::new(0),
@@ -1048,11 +1055,21 @@ impl Player {
     /// onto a 60 dB loudness range instead (see [`perceptual_to_mpv`]), so steps stay roughly
     /// the same size and the bottom of the slider is actually quiet rather than just near-floor.
     pub fn set_volume(&self, volume: i64) -> Result<(), Error> {
-        self.mpv().set_property("volume", perceptual_to_mpv(volume))?;
+        self.mpv().set_property("volume", fade_volume(volume, self.decks.ducked()))?;
         // Remembered because a crossfade scales it on both decks, and because the deck that
         // fades in is not the one this was last set on.
         self.decks.volume.store(volume, Ordering::Relaxed);
         Ok(())
+    }
+
+    /// Hold the sound at `amp` (0 to 1, an amplitude) of the listener's level, which stays as set
+    /// and as read; 1 lets go. A crossfade under way takes it at its next step.
+    pub fn duck(&self, amp: f64) {
+        self.decks.duck.store(amp.to_bits(), Ordering::Relaxed);
+        if !self.is_crossfading() {
+            // Not through `set_volume`, which would store back a level the listener just changed.
+            let _ = self.mpv().set_property("volume", fade_volume(self.volume(), amp));
+        }
     }
 
     /// Current volume level (0-100).
@@ -2101,8 +2118,9 @@ fn start_crossfade(decks: &Arc<Decks>, from: usize, t: Transition) {
             let done = ramp_progress(started.elapsed(), fade);
             let turn = done * std::f64::consts::FRAC_PI_2;
             let vol = decks.volume.load(Ordering::Relaxed);
-            let _ = out.set_property("volume", fade_volume(vol, turn.cos()));
-            let _ = incoming.set_property("volume", fade_volume(vol, turn.sin()));
+            let duck = decks.ducked();
+            let _ = out.set_property("volume", fade_volume(vol, turn.cos() * duck));
+            let _ = incoming.set_property("volume", fade_volume(vol, turn.sin() * duck));
             if done >= 1.0 {
                 break;
             }
@@ -2158,7 +2176,7 @@ fn finish_fade(
     let _ = out.command("stop", &[]);
     let _ = out.set_property("volume", perceptual_to_mpv(vol));
     if cancelled {
-        let _ = incoming.set_property("volume", perceptual_to_mpv(vol));
+        let _ = incoming.set_property("volume", fade_volume(vol, decks.ducked()));
     }
     let mut pending = decks.pending.lock().unwrap();
     decks.fading.store(false, Ordering::Release);
@@ -2277,7 +2295,8 @@ mod tests {
         }
     }
     use super::{
-        af_chain, is_ao_init_failed, loadfile_args, loop_wrapped, perceptual_to_mpv, quoted,
+        af_chain, fade_volume, is_ao_init_failed, loadfile_args, loop_wrapped, perceptual_to_mpv,
+        quoted,
     };
 
     #[test]
@@ -3066,6 +3085,22 @@ mod tests {
             assert_eq!(incoming.get_property::<f64>("speed").unwrap(), 1.2);
         }
         p.stop().unwrap();
+    }
+
+    #[test]
+    fn a_ducked_sound_keeps_the_listeners_level() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = super::Player::new(dir.path().to_str().unwrap()).unwrap();
+        let heard = || p.mpv().get_property::<f64>("volume").unwrap();
+        p.set_volume(80).unwrap();
+        p.duck(0.5);
+        assert!((heard() - fade_volume(80, 0.5)).abs() < 0.01);
+        // Changed on the way down: the new level, as far down as it was.
+        p.set_volume(40).unwrap();
+        assert!((heard() - fade_volume(40, 0.5)).abs() < 0.01);
+        p.duck(1.);
+        assert!((heard() - perceptual_to_mpv(40)).abs() < 0.01);
+        assert_eq!(p.volume(), 40);
     }
 
     #[test]

@@ -52,7 +52,7 @@ the pinned crate.
 | `<Input>` | Kit `Input` over an `Entity<InputState>`, one line sized `min_h`, never `h` (D41) |
 | Dialog, dropdown, switch, select, tooltip | `widgets::dialog` (centred fade-slide, every dialog, D49; the Ctrl+K palette alone sits a third of the way down, as the web's, `palette::toggle`), its Cancel and action as `widgets::dialog_footer`, `PopupMenu`, `Switch`, `.tooltip()` (D8). A dropdown or picker in a Settings row is a kit `Popover` (`Settings::select`). Look in the vendored kit before building anything |
 | Settings row | `settings::rows::Row` in a `Section`, plus its entry in `settings/search.rs` (a test enforces it, D49). State that outlives a draw (slider, field) is made in `Settings::new`. A block drawn in place of a card reports its place with `rows::place` so search can land on it; something over a card goes in `Section::above`. A control wider than a toggle (keys and buttons) adds `.wraps()`: it drops under the text once the text would get under 180 px (rule 18) |
-| Range input (seek, volume) | `widgets::range`; under Material You the bar, mini player and theater draw the seek as `ui::wave`, a cached view of its own (D130) |
+| Range input (seek, volume) | `widgets::range`; over a picture `range_in` with the colour it fills with there, white where the accent could match the picture; under Material You the bar, mini player and theater draw the seek as `ui::wave`, a cached view of its own (D130) |
 | shadcn `<Slider>` (Settings, effects, the editor's speed) | `widgets::slider`: the same as `range` until Material You draws its thicker track and pill thumb (D130) |
 | A setting of the native app's own (a `native_` key) | Named in core's `backup::NATIVE_KEYS` when it is a preference a backup should carry, `NATIVE_INTERNAL_KEYS` when it is where the app got to or a cache; a test fails on one in neither (D97) |
 | A lyric setting (`LyricsSourcesSettings`, whole lines, the cover line's reading) | How lyrics draw: a field of `lyrics::Prefs`, set with `cx.set_global` so every lyrics view and the cover line follow, its control in the footer's display popover (`Footer::display`: text size, Highlight `Fill`, accent, guessed timing), never a Settings row (D115); the player's layout (the cover line on or off): `Panels`. The sources list is `settings/sources.rs`. `EnhancedLyricsSettings` is not ported (D114) |
@@ -124,6 +124,7 @@ the pinned crate.
 | Starting or queueing songs from a page with a picture | `queue::remember_art(name, picture, cx)` beside `play_tracks`, `play_next` or `add_to_queue`, with the name it passes as `source_name` or `from` (D64) |
 | A repeat button | `bar::repeat_step(&repeat)`: icon, next mode, label (D64) |
 | A player bar control | Grouped by kind (D72): a mode that stays on is `bar::mode` (primary + dot), a view it opens is `bar::view_chip` in the views' well, anything with an app-wide key wraps in `bar::hint(id, label, Some(keys), el)` (the kit's key chip in the tooltip) |
+| Something that runs for a while and ends by itself (the sleep timer) | Its entry is in the ⋮ menu, ticked while it runs, and the bar shows a pill only then (`sleep::pill`), over the song's length and out of the flow; its panel is one view (`sleep::Panel`), in a dialog from the menu and in a popover from the pill (D145) |
 | The sidebar's width in a page's sums (240 before D73) | `sidebar::width(window)`, or `sidebar::width_in(w)` from a window width: 64 on the rail (D73) |
 | Something new in the sidebar: a link, a section, a button | A `Link` or a row of `TOOLS` in `sidebar/layout.rs`, or a `Part`, drawn only while `arranged.shows(key)`: Customize sidebar lists it by itself (D138) |
 | A dialog whose changes show in the window behind it | `Dialog::overlay_dim(0.35)` (a kit patch): the usual dim is 80% black (D138) |
@@ -339,6 +340,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   registered inside another one therefore runs after that frame has drawn (the cover sweep, D51).
 - **After freeing big buffers (frames, GL contexts), call `malloc_trim(0)` on glibc.** Without it
   the process grew about 40 MB per video and never shrank (D44).
+- **A menu entry with an icon never draws its tick on the left**, the kit's default side: the icon
+  takes the tick's place. A menu mixing the two calls `menu.check_side(Side::Right)` (the player's ⋮
+  menu, D145).
 - **`.dropdown_menu_with_anchor(..)` returns `DropdownMenuPopover<Button>`**, not `Button`: a
   helper returning it says `impl IntoElement` (2026-12-04).
 - **Settings keys are `native_snake_case`, never `a.b`.** A `"search.recent"` literal looks like a

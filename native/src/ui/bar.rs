@@ -118,12 +118,14 @@ fn slider_w(card_w: f32) -> Option<f32> {
     (w >= 48.).then_some(w)
 }
 
-/// The slider's width with the sleep timer's button (32 and its gap) right of it, the devices' button
-/// counted too: `None` in a card where the two do not fit, which leaves the timer out.
-fn slider_by_timer_w(card_w: f32) -> Option<f32> {
-    let side = (card_w - 24. - 32.) / 3.25;
-    let w = (side - 32. - 4. - 3. * 12. - 2. * 32. - 92.).min(100.).floor();
-    (w >= 48.).then_some(w)
+/// How the sleep timer's pill (`sleep.rs`) shows at the end of the transport's row, over the
+/// song's length: with its words (`true`), as its moon alone, or not at all where the transport
+/// (six buttons in an episode's 280 px, five in 192) leaves no room beside it. The ⋮ button wears
+/// a dot then, and its menu ticks the timer and opens it.
+fn pill_words(card_w: f32, episode: bool) -> Option<bool> {
+    let center = (card_w - 24. - 32.) * 1.25 / 3.25;
+    let side = (center - if episode { 280. } else { 192. }) / 2. - 12.;
+    (side >= 26.).then_some(side >= 84.)
 }
 
 /// What an episode's transport keeps in a card `card_w` wide: repeat, then previous and next. The
@@ -619,7 +621,7 @@ impl Render for SeekRow {
                     .cached(gpui::StyleRefinement::default().flex_1().min_w_0().h(px(16.)))
                     .into_any_element()
             } else {
-                range_in("seek", &self.seek, !can_seek, self.seeking, thumb, false, cx)
+                range_in("seek", &self.seek, !can_seek, self.seeking, thumb, None, cx)
             })
             .child(div().flex_none().min_w(px(40.)).child(clock(duration)))
     }
@@ -676,11 +678,16 @@ impl Render for PlayerBar {
         });
         // The card's width as the shell lays it out.
         let (_, card_w, _) = card_now(window, cx);
-        // A timer that is set keeps its button in any card, or it could not be turned off.
-        let by_timer = slider_by_timer_w(card_w);
-        let timer = by_timer.is_some() || super::sleep::running(cx);
         let (heart_room, slider, save_room) =
-            (card_w >= HEART_W, by_timer.or(slider_w(card_w)), card_w >= SAVE_W);
+            (card_w >= HEART_W, slider_w(card_w), card_w >= SAVE_W);
+
+        // The sleep timer pauses this computer, so nothing of it while the bar is another device's.
+        let remote = super::devices::model(cx).read(cx).remote();
+        let sleep_words = pill_words(card_w, episode).filter(|_| !remote);
+        let sleep_dot = match sleep_words.is_none() && !remote && super::sleep::running(cx) {
+            true => super::karaoke::Dot::On,
+            false => super::karaoke::Dot::Off,
+        };
 
         // The old cover stays until the new one has loaded, then fades over it.
         // Material You's `[data-player-art]` is 14px round (D130).
@@ -945,7 +952,12 @@ impl Render for PlayerBar {
                                 .size(px(NEAR)),
                             ))
                         })
-                        .child(more),
+                        .child(
+                            div()
+                                .relative()
+                                .child(more)
+                                .children(super::karaoke::dot_el(sleep_dot, cx)),
+                        ),
                 )
             });
 
@@ -1214,7 +1226,6 @@ impl Render for PlayerBar {
                 self.panels(|p| p.set_player(!p.player)),
             ));
         // While the bar shows another device, this computer's level is not the one heard there.
-        let remote = super::devices::model(cx).read(cx).remote();
         let right = div()
             .flex_1()
             .flex()
@@ -1222,13 +1233,14 @@ impl Render for PlayerBar {
             .justify_end()
             .gap_3()
             .when(!remote, |d| d.child(volume_group))
-            // It pauses this computer, so not while the bar is another device's.
-            .when(!remote && timer, |d| d.child(super::sleep::bar_button(cx)))
             // Right of the level, which hangs out to the left of the speaker.
             .child(super::devices::bar_button(cx))
             .child(views);
 
+        let sleep =
+            sleep_words.and_then(|words| super::sleep::pill("bar-sleep", words, window, cx));
         let mut center = div()
+            .relative()
             .min_w_0()
             .flex()
             .flex_col()
@@ -1239,7 +1251,20 @@ impl Render for PlayerBar {
             // riding up against the card's top edge.
             .pt(px(6.))
             .child(transport)
-            .child(seek_row);
+            .child(seek_row)
+            // Out of the flow, so the transport stays centred as it comes and goes: over the
+            // song's length, level with the play button.
+            .children(sleep.map(|pill| {
+                // Its words end where the length does.
+                div()
+                    .absolute()
+                    .right(px(7.))
+                    .top(px(6.))
+                    .h(px(PLAY))
+                    .flex()
+                    .items_center()
+                    .child(pill)
+            }));
         // The transport takes a quarter again what each side does: in a card narrower than the
         // window the title needs the room more than the seek row (the web's `flex-[1.5]`).
         center.style().flex_grow = Some(1.25);
@@ -1346,12 +1371,16 @@ mod tests {
     }
 
     #[test]
-    fn the_sleep_timer_takes_from_the_slider_and_leaves_before_it() {
-        use super::{slider_by_timer_w, slider_w};
-        assert_eq!(slider_by_timer_w(1120.), Some(99.));
-        assert_eq!(slider_by_timer_w(1000.), Some(62.));
-        // A middling card: the slider alone.
-        assert_eq!((slider_by_timer_w(753.), slider_w(753.)), (None, Some(62.)));
+    fn the_sleep_timers_pill_drops_its_words_before_it_leaves() {
+        use super::pill_words;
+        assert_eq!(pill_words(1120., false), Some(true));
+        assert_eq!(pill_words(854., false), Some(false));
+        // A 1270 px window's, beside the sidebar.
+        assert_eq!(pill_words(757., false), Some(false));
+        // An episode's transport is wider.
+        assert_eq!(pill_words(1120., true), Some(false));
+        // The 640 px window's card.
+        assert_eq!(pill_words(616., false), None);
     }
 
     #[test]

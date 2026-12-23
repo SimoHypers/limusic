@@ -650,10 +650,11 @@ pub(super) fn range(
     held: bool,
     cx: &App,
 ) -> AnyElement {
-    range_in(id, state, disabled, held, true, false, cx)
+    range_in(id, state, disabled, held, true, None, cx)
 }
 
-/// [`range`] over a picture when `art` (`.range.on-art`): the rest of the track is white at 35%.
+/// [`range`] over a picture with `art` (`.range.on-art`), the colour it fills with there: the rest of
+/// the track is white at 35%.
 /// Without `thumb` there is none to place, so a value that moves on its own (the seek on its clock)
 /// changes no layout, only the fill's paint.
 pub(super) fn range_in(
@@ -662,13 +663,13 @@ pub(super) fn range_in(
     disabled: bool,
     held: bool,
     thumb: bool,
-    art: bool,
+    art: Option<Hsla>,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
     let material = theme::extra(cx).material;
-    let fill = theme.primary;
-    let rest = if art {
+    let fill = art.unwrap_or(theme.primary);
+    let rest = if art.is_some() {
         gpui::white().opacity(0.35)
     } else if material {
         theme.secondary
@@ -694,7 +695,7 @@ pub(super) fn range_in(
         return body(id, state, disabled, 4., fill, rest, pct, knob).into_any_element();
     }
     // Over a picture the track keeps its 4px (`:not(.on-art)`); the thumb is Material's.
-    let track = if art { 4. } else { 6. };
+    let track = if art.is_some() { 4. } else { 6. };
     let ring = Hsla { a: 1., ..theme::extra(cx).card };
     let state = state.clone();
     motion::hovered(id, move |hover, window, cx| {

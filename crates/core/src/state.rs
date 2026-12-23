@@ -74,6 +74,15 @@ struct Listen {
     last_pos: Option<f64>,
 }
 
+/// How long the sleep timer takes to bring the music down before it pauses it, in milliseconds.
+const SLEEP_FADE_MS: u64 = 10_000;
+
+/// The sound's amplitude `left` milliseconds before the sleep timer pauses it: squared, so the ear
+/// hears it leave evenly instead of all at the end.
+fn sleep_gain(left: u64) -> f64 {
+    (left as f64 / SLEEP_FADE_MS as f64).min(1.).powi(2)
+}
+
 /// When the sleep timer pauses playback.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum SleepTimer {
@@ -4325,7 +4334,7 @@ impl AppState {
         }
     }
 
-    /// Set the sleep timer, replacing any running one: pause after `minutes`, or with
+    /// Set the sleep timer, replacing any running one: fade out and pause after `minutes`, or with
     /// `end_of_track` when the playing track ends. Neither (or zero minutes) turns it off.
     pub async fn set_sleep_timer(self: &Arc<Self>, minutes: Option<u32>, end_of_track: bool) {
         // A guest's tracks end when the host's do, and the next one comes from there.
@@ -4359,14 +4368,30 @@ impl AppState {
         if let Some(SleepTimer::At(at)) = timer {
             let me = self.clone();
             crate::rt::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(at.saturating_sub(unix_ms()))).await;
-                {
-                    // Checked and cleared under one lock: a timer set just now is not this one's.
+                let left = || at.saturating_sub(unix_ms());
+                tokio::time::sleep(Duration::from_millis(left().saturating_sub(SLEEP_FADE_MS)))
+                    .await;
+                let mut ducked = false;
+                while left() > 0 && *me.sleep_timer.lock().unwrap() == timer {
+                    me.player.duck(sleep_gain(left()));
+                    ducked = true;
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                // Checked and cleared under one lock: a timer set just now is not this one's.
+                let ours = {
                     let mut now = me.sleep_timer.lock().unwrap();
-                    if *now != timer {
-                        return;
+                    let ours = *now == timer;
+                    if ours {
+                        *now = None;
                     }
-                    *now = None;
+                    ours
+                };
+                if !ours {
+                    // Put off or turned off while the music was going down: back up.
+                    if ducked {
+                        me.player.duck(1.);
+                    }
+                    return;
                 }
                 tracing::info!("sleep timer: pausing");
                 // Paused for another app's sound (`apply_external_audio`): it stays paused after.
@@ -4374,6 +4399,7 @@ impl AppState {
                 if !me.player.is_idle() && !me.player.is_paused() {
                     let _ = me.player.pause();
                 }
+                me.player.duck(1.);
                 me.emit_sleep_timer();
             });
         }
@@ -8016,6 +8042,14 @@ mod tests {
         LOCAL_PLAYLIST_PREFIX, MAX_BOOST_DB, MAX_STARVE_RELOADS,
     };
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[test]
+    fn the_sleep_timer_fades_from_the_listeners_level_to_nothing() {
+        assert_eq!(super::sleep_gain(super::SLEEP_FADE_MS), 1.);
+        assert_eq!(super::sleep_gain(super::SLEEP_FADE_MS * 9), 1.);
+        assert_eq!(super::sleep_gain(super::SLEEP_FADE_MS / 2), 0.25);
+        assert_eq!(super::sleep_gain(0), 0.);
+    }
 
     /// Add account must not carry the signed-in account's channel onto the new one: forced through
     /// `account_menu` with the other account's cookie, YouTube answers 400. Its own choice, the
