@@ -128,8 +128,11 @@ pub fn sync(db: &Db) {
         return;
     }
     #[cfg(not(target_os = "macos"))]
-    shell::give(picked.as_deref(), stamp != worn);
-    if stamp != worn {
+    let given = shell::give(picked.as_deref(), stamp != worn);
+    #[cfg(target_os = "macos")]
+    let given = true;
+    // One that failed is tried again at the next launch.
+    if given && stamp != worn {
         db.set_setting(WORN_KEY, stamp);
     }
 }
@@ -283,12 +286,16 @@ fn remove(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// The file a launcher or shortcut points at, `app-icon-<stamp>.<ext>` beside the picked one, and
-/// every earlier one gone. The last step of `shell::give`: until then something points at those.
+/// The start of the name of a file a launcher or shortcut points at, `app-icon-<stamp>.<ext>`
+/// beside the picked one.
+#[cfg(not(target_os = "macos"))]
+const GIVEN: &str = "app-icon-";
+
+/// Every such file but `keep` gone. The last step of `shell::give`, once nothing points at them.
 #[cfg(not(target_os = "macos"))]
 fn drop_stale(keep: Option<&Path>) {
     for f in std::fs::read_dir(crate::data_dir()).into_iter().flatten().flatten() {
-        if f.file_name().to_string_lossy().starts_with("app-icon-") && Some(&*f.path()) != keep {
+        if f.file_name().to_string_lossy().starts_with(GIVEN) && Some(&*f.path()) != keep {
             let _ = std::fs::remove_file(f.path());
         }
     }
@@ -303,7 +310,7 @@ fn drop_stale(keep: Option<&Path>) {
 mod shell {
     use std::path::Path;
 
-    use super::{drop_stale, fit, png, remove, write, Picked};
+    use super::{drop_stale, fit, png, remove, write, Picked, GIVEN};
 
     /// The sizes the packages install (packaging/linux/packages.sh). All of them: a theme is
     /// searched for a size first and a folder second, so one left out would show the package's.
@@ -312,8 +319,10 @@ mod shell {
     /// The icon an entry named before ours, kept in the entry itself.
     const WAS: &str = "X-Limusic-Icon=";
 
-    pub fn give(picked: Option<&Picked>, changed: bool) {
-        let Some(data) = dirs::data_dir() else { return };
+    /// Whether all of it was given.
+    pub fn give(picked: Option<&Picked>, changed: bool) -> bool {
+        let Some(data) = dirs::data_dir() else { return true };
+        let mut given = true;
         if changed {
             let theme = data.join("icons/hicolor");
             for s in SIZES {
@@ -324,31 +333,38 @@ mod shell {
                 };
                 if let Err(e) = done {
                     tracing::warn!("app icon: {}: {e}", file.display());
+                    given = false;
                 }
             }
             // GTK (GNOME's shell, most bars) reads a theme again when its folder's time moves.
             let now = std::time::SystemTime::now();
             let _ = std::fs::File::open(&theme).and_then(|dir| dir.set_modified(now));
         }
-        let own = picked.map(|p| crate::data_dir().join(format!("app-icon-{}.png", p.stamp)));
+        let own = picked.map(|p| crate::data_dir().join(format!("{GIVEN}{}.png", p.stamp)));
         if let Some(appimage) = crate::update::installed() {
-            entries(&data.join("applications"), &appimage, picked, own.as_deref());
-            drop_stale(own.as_deref());
+            if entries(&data.join("applications"), &appimage, picked, own.as_deref()) {
+                drop_stale(own.as_deref());
+            } else {
+                given = false;
+            }
         }
         if changed {
             tell_plasma();
         }
+        given
     }
 
-    /// The launcher entries that start this AppImage.
-    fn entries(dir: &Path, appimage: &Path, picked: Option<&Picked>, own: Option<&Path>) {
+    /// The launcher entries that start this AppImage. Whether each has its icon.
+    fn entries(dir: &Path, appimage: &Path, picked: Option<&Picked>, own: Option<&Path>) -> bool {
         if let (Some(p), Some(own)) = (picked, own) {
             if !own.is_file() {
                 if let Err(e) = write(own, &png(&p.full)) {
-                    return tracing::warn!("app icon: {}: {e}", own.display());
+                    tracing::warn!("app icon: {}: {e}", own.display());
+                    return false;
                 }
             }
         }
+        let mut given = true;
         let own = own.map(|p| p.to_string_lossy());
         for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let path = f.path();
@@ -364,13 +380,22 @@ mod shell {
             if let Some(new) = with_icon(&text, own.as_deref()) {
                 if let Err(e) = write(&path, new.as_bytes()) {
                     tracing::warn!("app icon: {}: {e}", path.display());
+                    given = false;
                 }
             }
         }
+        given
     }
 
-    fn starts(entry: &str, program: &str) -> bool {
-        entry.lines().any(|l| l.strip_prefix("Exec=").is_some_and(|run| run.contains(program)))
+    /// Whole, bare or in quotes, wherever it stands: `env` or a wrapper may come before it.
+    pub(super) fn starts(entry: &str, program: &str) -> bool {
+        let edge = |c: Option<char>| c.is_none_or(|c| c.is_whitespace() || "\"'=".contains(c));
+        entry.lines().filter_map(|l| l.strip_prefix("Exec=")).any(|run| {
+            run.match_indices(program).any(|(at, _)| {
+                edge(run[..at].chars().next_back())
+                    && edge(run[at + program.len()..].chars().next())
+            })
+        })
     }
 
     /// The entry with `icon` for its icon, or with `None` the one it had. `None` when that changes
@@ -416,28 +441,31 @@ mod shell {
 mod shell {
     use std::path::{Path, PathBuf};
 
-    use windows::core::{Interface as _, Result, HSTRING, PCWSTR};
+    use windows::core::{Interface as _, Result, HSTRING};
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_ALL,
-        COINIT_APARTMENTTHREADED, STGM_READWRITE,
+        COINIT_APARTMENTTHREADED, STGM_READ,
     };
     use windows::Win32::UI::Shell::{
         IShellLinkW, SHChangeNotify, ShellLink, SHCNE_ASSOCCHANGED, SHCNE_UPDATEITEM, SHCNF_IDLIST,
         SHCNF_PATHW,
     };
 
-    use super::{drop_stale, ico, write, Picked};
+    use super::{drop_stale, ico, write, Picked, GIVEN};
 
-    pub fn give(picked: Option<&Picked>, _changed: bool) {
-        let own = picked.map(|p| crate::data_dir().join(format!("app-icon-{}.ico", p.stamp)));
+    /// Whether every shortcut was given it.
+    pub fn give(picked: Option<&Picked>, _changed: bool) -> bool {
+        let own = picked.map(|p| crate::data_dir().join(format!("{GIVEN}{}.ico", p.stamp)));
         if let (Some(p), Some(own)) = (picked, &own) {
             if !own.is_file() {
                 if let Err(e) = write(own, &ico(&p.full)) {
-                    return tracing::warn!("app icon: {}: {e}", own.display());
+                    tracing::warn!("app icon: {}: {e}", own.display());
+                    return false;
                 }
             }
         }
-        let Ok(exe) = std::env::current_exe() else { return };
+        let Ok(exe) = std::env::current_exe() else { return false };
+        let mut given = true;
         // SAFETY: COM for this worker thread alone, let go after its last object.
         unsafe {
             let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -445,7 +473,10 @@ mod shell {
             for link in links() {
                 match point(&link, &exe, own.as_deref()) {
                     Ok(did) => moved |= did,
-                    Err(e) => tracing::warn!("app icon: {}: {e}", link.display()),
+                    Err(e) => {
+                        tracing::warn!("app icon: {}: {e}", link.display());
+                        given = false;
+                    }
                 }
             }
             if moved {
@@ -456,24 +487,27 @@ mod shell {
                 CoUninitialize();
             }
         }
-        drop_stale(own.as_deref());
+        if given {
+            drop_stale(own.as_deref());
+        }
+        given
     }
 
-    /// The user's shortcuts where Windows shows them: Start, the desktop, pinned to the taskbar.
+    /// The user's shortcuts where Windows shows them: Start and its folders, the desktop, pinned to
+    /// the taskbar.
     fn links() -> Vec<PathBuf> {
+        let inside =
+            |dir: PathBuf| std::fs::read_dir(dir).into_iter().flatten().flatten().map(|f| f.path());
         let roaming = dirs::config_dir();
         let under = |p: &str| roaming.as_ref().map(|r| r.join(p));
-        [
-            under(r"Microsoft\Windows\Start Menu\Programs"),
-            under(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"),
-            dirs::desktop_dir(),
-        ]
-        .into_iter()
-        .flatten()
-        .flat_map(|dir| std::fs::read_dir(dir).into_iter().flatten().flatten())
-        .map(|f| f.path())
-        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")))
-        .collect()
+        let start = under(r"Microsoft\Windows\Start Menu\Programs");
+        let folders = start.clone().into_iter().flat_map(inside).filter(|p| p.is_dir());
+        let pins = under(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
+        folders
+            .chain([start, pins, dirs::desktop_dir()].into_iter().flatten())
+            .flat_map(inside)
+            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")))
+            .collect()
     }
 
     /// Point the shortcut at `icon`, or without one back at the exe's own, and say whether it
@@ -483,7 +517,10 @@ mod shell {
         let shell: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_ALL)?;
         let file: IPersistFile = shell.cast()?;
         let path = HSTRING::from(link);
-        file.Load(&path, STGM_READWRITE)?;
+        // One that cannot be read is no shortcut of ours.
+        if file.Load(&path, STGM_READ).is_err() {
+            return Ok(false);
+        }
         let mut buf = [0u16; 1024];
         shell.GetPath(&mut buf, std::ptr::null_mut(), 0)?;
         if !same(&text(&buf), exe) {
@@ -492,7 +529,9 @@ mod shell {
         let (mut buf, mut index) = ([0u16; 1024], 0);
         shell.GetIconLocation(&mut buf, &mut index)?;
         let now = text(&buf);
-        let ours = Path::new(&now).parent().is_some_and(|dir| same_path(dir, &crate::data_dir()));
+        let (dir, name) = (Path::new(&now).parent(), Path::new(&now).file_name());
+        let ours = dir.is_some_and(|d| same_path(d, &crate::data_dir()))
+            && name.is_some_and(|n| n.to_string_lossy().starts_with(GIVEN));
         let wanted = icon.map(|i| i.to_string_lossy().into_owned()).unwrap_or_default();
         if !(now.is_empty() || ours || same(&now, exe))
             || now.eq_ignore_ascii_case(&wanted)
@@ -501,7 +540,7 @@ mod shell {
             return Ok(false);
         }
         shell.SetIconLocation(&HSTRING::from(wanted), 0)?;
-        file.Save(PCWSTR::null(), true)?;
+        file.Save(&path, true)?;
         SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, Some(path.as_ptr().cast()), None);
         tracing::info!("app icon: {}", link.display());
         Ok(true)
@@ -662,5 +701,18 @@ mod tests {
         // An entry never given one is left alone, and so is one that names no icon.
         assert_eq!(with_icon(entry, None), None);
         assert_eq!(with_icon("[Desktop Entry]\nName=x\n", Some("/a.png")), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_entry_is_ours_by_the_whole_program_it_starts() {
+        use super::shell::starts;
+        let ours = |run: &str| starts(&format!("Name=x\nExec={run}\n"), "/my apps/l.AppImage");
+        assert!(ours("/my apps/l.AppImage"));
+        assert!(ours("\"/my apps/l.AppImage\" %U"));
+        assert!(ours("env A=1 '/my apps/l.AppImage' %U"));
+        assert!(!ours("/my apps/l.AppImage.backup %U"));
+        assert!(!ours("/old/my apps/l.AppImage"));
+        assert!(!ours("/usr/bin/other"));
     }
 }
