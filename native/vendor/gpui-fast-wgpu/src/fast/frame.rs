@@ -1091,7 +1091,7 @@ fn polychrome_bind_group(
         let view = target
             .dynamic_textures
             .view(id)
-            .or_else(|| crate::fast::dynamic_textures::uploaded_view(id))?;
+            .or_else(|| crate::fast::dynamic_textures::uploaded_view(id, target.device))?;
         return Some(texture_bind_group("dynamic_texture_bind_group", &view));
     }
     atlas_bind_group(target.atlas, texture_bind_group, texture_id)

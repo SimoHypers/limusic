@@ -66,9 +66,17 @@ pub(crate) fn upload_to(context: &WgpuContext) {
     }
 }
 
-/// LIMUSIC: what a sprite of an uploaded texture samples.
-pub(crate) fn uploaded_view(id: DynamicTextureId) -> Option<wgpu::TextureView> {
+/// LIMUSIC: what a sprite of an uploaded texture samples. `None` on another device: after a loss
+/// the windows get their new one in turn, and wgpu panics on a texture of the other. Compared by
+/// address: wgpu's `==` takes the first devices of two instances for the same one.
+pub(crate) fn uploaded_view(
+    id: DynamicTextureId,
+    device: &wgpu::Device,
+) -> Option<wgpu::TextureView> {
     let uploads = UPLOADS.get()?.0.lock();
+    if !std::ptr::eq(&*uploads.device, device) {
+        return None;
+    }
     uploads.textures.get(&id).map(|(_, view)| view.clone())
 }
 

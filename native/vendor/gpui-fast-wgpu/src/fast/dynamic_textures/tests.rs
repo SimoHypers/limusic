@@ -252,11 +252,13 @@ fn uploads_follow_the_device_the_windows_draw_with() {
     // Another window on the same device.
     super::upload_to(&first);
     platform.update_texture(id, all, &[0; 16]).unwrap();
-    assert!(super::uploaded_view(id).is_some());
+    assert!(super::uploaded_view(id, &first.device).is_some());
+    assert!(super::uploaded_view(id, &second.device).is_none());
 
     super::upload_to(&second);
-    assert!(super::uploaded_view(id).is_none());
+    assert!(super::uploaded_view(id, &second.device).is_none());
     assert!(platform.update_texture(id, all, &[0; 16]).is_err());
     platform.create_texture(id, size, &[0; 16]).unwrap();
-    assert!(super::uploaded_view(id).is_some());
+    assert!(super::uploaded_view(id, &second.device).is_some());
+    assert!(super::uploaded_view(id, &first.device).is_none());
 }

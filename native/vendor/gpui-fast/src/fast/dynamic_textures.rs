@@ -353,6 +353,8 @@ pub(crate) fn paint(
     window.invalidator.debug_assert_paint();
 
     let texture_size = live_size(texture.id)?;
+    // LIMUSIC: a texture of one or two texels a side keeps them.
+    let crop = crop.min((texture_size.width.0.min(texture_size.height.0) - 1) / 2);
 
     // Every consumer resolves a sprite of this texture through its atlas
     // texture id — the dynamic range the renderer checks first — and never
