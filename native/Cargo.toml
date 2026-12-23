@@ -102,6 +102,8 @@ windows-sys = { version = "0.61", features = [
 windows = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    # IShellLinkW::GetPath, for the shortcuts a picked app icon goes on (appicon.rs).
+    "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
@@ -111,6 +113,12 @@ windows = { version = "0.61", features = [
 # ksni (D55); without default features this pulls no GTK.
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 tray-icon = { version = "0.28", default-features = false }
+
+# The Dock's icon while the app runs (appicon.rs). Already built for GPUI's macOS backend.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData"] }
 
 # The exe's icon (build.rs). Already built for GPUI's own manifest, so nothing new.
 [target.'cfg(windows)'.build-dependencies]
@@ -162,8 +170,8 @@ gpui-base = { path = "vendor/gpui-base" }
 # probe loaded Mesa and LLVM for nothing, about 50 MB. Marked `LIMUSIC`; a GPUI bump re-vendors it.
 gpui-fast-wgpu = { path = "vendor/gpui-fast-wgpu" }
 # GPUI's Linux backend with fixed-size windows on Wayland (DECISIONS.md D92): a window that is not
-# resizable sends its size as its min and max, so tiling compositors float the mini player. Marked
-# `LIMUSIC`; a GPUI bump re-vendors it.
+# resizable sends its size as its min and max, so tiling compositors float the mini player. Also a
+# window's own icon, on X11 and Wayland (D147). Marked `LIMUSIC`; a GPUI bump re-vendors it.
 gpui-fast-linux = { path = "vendor/gpui-fast-linux" }
 # GPUI's Windows backend with a pen or a finger fed to GPUI's touch recognizer (DECISIONS.md D94):
 # left as mouse messages, a pen or finger drag scrolled nothing. Also right-to-left text laid out
@@ -172,6 +180,6 @@ gpui-fast-linux = { path = "vendor/gpui-fast-linux" }
 gpui-fast-windows = { path = "vendor/gpui-fast-windows" }
 # GPUI itself with a zoom (DECISIONS.md D103): `Window::set_zoom` multiplies the platform's scale
 # factor, so the whole window draws larger at the screen's resolution, and turns the platform's
-# pointer positions, window sizes and IME boxes into and out of the zoomed pixels. Marked
-# `LIMUSIC`; a GPUI bump re-vendors it.
+# pointer positions, window sizes and IME boxes into and out of the zoomed pixels. Also
+# `Window::set_icon` (D147). Marked `LIMUSIC`; a GPUI bump re-vendors it.
 gpui-fast = { path = "vendor/gpui-fast" }

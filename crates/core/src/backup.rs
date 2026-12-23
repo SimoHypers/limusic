@@ -157,9 +157,9 @@ pub const NATIVE_KEYS: [&str; 71] = [
 /// plays, the last playlist saved to, the queue's remembered pictures, the mood tiles' pictures,
 /// the version it last ran as, the sound output picked, which names this computer's hardware,
 /// which app takes the classic app's launches and from where (D119), a path on this computer, and
-/// when it took over the Tauri app's look on this profile (D120), and when the AI filter last
-/// checked its lists.
-pub const NATIVE_INTERNAL_KEYS: [&str; 11] = [
+/// when it took over the Tauri app's look on this profile (D120), when the AI filter last checked
+/// its lists, and which picked app icon this computer's shortcuts were given.
+pub const NATIVE_INTERNAL_KEYS: [&str; 12] = [
     "native_ai_checked_at",
     "native_front",
     "native_exe",
@@ -171,6 +171,7 @@ pub const NATIVE_INTERNAL_KEYS: [&str; 11] = [
     "native_last_version",
     "native_audio_device",
     "native_classic_carried",
+    "native_app_icon_worn",
 ];
 
 /// The five things the dialog offers, in its order. These strings cross the Tauri boundary, so the

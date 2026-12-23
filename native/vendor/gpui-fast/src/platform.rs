@@ -1412,6 +1412,8 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         Decorations::Server
     }
     fn set_app_id(&mut self, _app_id: &str) {}
+    /// LIMUSIC: see `Window::set_icon`.
+    fn set_icon(&self, _icon: Option<(u32, &[u8])>) {}
     fn map_window(&mut self) -> anyhow::Result<()> {
         Ok(())
     }

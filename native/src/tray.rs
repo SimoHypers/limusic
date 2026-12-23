@@ -44,12 +44,12 @@ pub fn relabel() {
     imp::refresh();
 }
 
-pub use imp::{init, sync};
+pub use imp::{init, redraw, sync};
 
 #[cfg(target_os = "linux")]
 mod imp {
     use std::sync::atomic::Ordering;
-    use std::sync::{Arc, LazyLock, OnceLock};
+    use std::sync::{Arc, OnceLock};
 
     use ksni::menu::{MenuItem, StandardItem};
     use ksni::{Handle, Icon, OfflineReason, Tray, TrayMethods};
@@ -62,21 +62,6 @@ mod imp {
     use crate::i18n::t;
 
     static HANDLE: OnceLock<Handle<LimusicTray>> = OnceLock::new();
-
-    /// The bundled 64 px icon, as StatusNotifierItem wants it: ARGB32 in network byte order.
-    static ICON: LazyLock<Vec<Icon>> = LazyLock::new(|| {
-        let png = include_bytes!("../../src-tauri/icons/64x64.png");
-        let Ok(img) = image::load_from_memory_with_format(png, image::ImageFormat::Png) else {
-            return Vec::new();
-        };
-        let img = img.to_rgba8();
-        let (width, height) = (img.width() as i32, img.height() as i32);
-        let mut data = img.into_raw();
-        for px in data.chunks_exact_mut(4) {
-            px.rotate_right(1); // [R,G,B,A] -> [A,R,G,B]
-        }
-        vec![Icon { width, height, data }]
-    });
 
     struct LimusicTray {
         state: Arc<AppState>,
@@ -98,8 +83,15 @@ mod imp {
             crate::APP_NAME.into()
         }
 
+        /// The app's icon as StatusNotifierItem wants it: ARGB32 in network byte order.
         fn icon_pixmap(&self) -> Vec<Icon> {
-            ICON.clone()
+            let img = crate::appicon::small();
+            let (width, height) = (img.width() as i32, img.height() as i32);
+            let mut data = img.into_raw();
+            for px in data.chunks_exact_mut(4) {
+                px.rotate_right(1); // [R,G,B,A] -> [A,R,G,B]
+            }
+            vec![Icon { width, height, data }]
         }
 
         fn watcher_online(&self) {
@@ -173,7 +165,12 @@ mod imp {
         });
     }
 
-    /// Build the menu again: ksni compares it with the last and sends what changed.
+    /// The icon again, after the user picked another.
+    pub fn redraw() {
+        refresh();
+    }
+
+    /// Build the menu and the icon again: ksni compares them with the last and sends what changed.
     pub fn refresh() {
         if let Some(handle) = HANDLE.get() {
             rt::spawn(async move {
@@ -207,7 +204,7 @@ mod imp {
     /// The icon and the items whose labels change, on the main thread: the crate's menus are
     /// neither `Send` nor usable from another thread on either system.
     struct Live {
-        _tray: TrayIcon,
+        tray: TrayIcon,
         show: MenuItem,
         play: MenuItem,
         next: MenuItem,
@@ -236,19 +233,16 @@ mod imp {
     /// state) to reach the menu on the main one.
     static TX: OnceLock<UnboundedSender<Msg>> = OnceLock::new();
 
-    /// The bundled 64 px icon. Windows draws the notification area at `SM_CXSMICON` and stretches
+    /// The app's icon. Windows draws the notification area at `SM_CXSMICON` and stretches
     /// anything else unfiltered (half of the Tauri app's #225), so it is resampled to that; macOS
     /// gets it at 16 pt, the size of the menu bar's own items, sharp on Retina.
     fn icon() -> Result<Icon, String> {
-        let png = include_bytes!("../../src-tauri/icons/64x64.png");
-        let img = image::load_from_memory_with_format(png, image::ImageFormat::Png)
-            .map_err(|e| e.to_string())?
-            .to_rgba8();
+        let img = crate::appicon::small();
         #[cfg(windows)]
         {
             use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
             let s = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16) as u32;
-            let img = image::imageops::resize(&img, s, s, image::imageops::FilterType::Lanczos3);
+            let img = crate::appicon::fit(&img, s);
             Icon::from_rgba(img.into_raw(), s, s).map_err(|e| e.to_string())
         }
         #[cfg(target_os = "macos")]
@@ -330,7 +324,7 @@ mod imp {
             .with_icon(icon()?)
             .build()
             .map_err(|e| e.to_string())?;
-        Ok(Live { _tray: tray, show, play, next, prev, restart, quit })
+        Ok(Live { tray, show, play, next, prev, restart, quit })
     }
 
     /// Ask the main thread to relabel the menu (`Msg::TrayMenu`, then [`sync`]).
@@ -345,6 +339,17 @@ mod imp {
         LIVE.with_borrow(|live| {
             if let Some(live) = live {
                 live.label();
+            }
+        });
+    }
+
+    /// On the main thread: the icon again, after the user picked another.
+    pub fn redraw() {
+        LIVE.with_borrow(|live| {
+            let Some(live) = live else { return };
+            let set = icon().and_then(|i| live.tray.set_icon(Some(i)).map_err(|e| e.to_string()));
+            if let Err(e) = set {
+                tracing::warn!("tray: the icon could not be changed: {e}");
             }
         });
     }

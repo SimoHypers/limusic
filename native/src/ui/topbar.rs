@@ -4,13 +4,13 @@
 //! and Last.fm, each only once it is switched on), the views (Listen Together, theater, mini
 //! player), then the account beside the window's buttons.
 
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::Focusable as _;
 use gpui::{
     anchored, deferred, div, img, prelude::*, px, Anchor, AnyElement, App, Context, Entity,
-    EventEmitter, FontWeight, Global, Hsla, ImageSource, MouseButton, Window,
+    EventEmitter, FontWeight, Global, Hsla, MouseButton, Window,
 };
 use gpui_base::ElementExt as _;
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -732,12 +732,6 @@ fn lastfm_card(_: &mut Window, cx: &mut App) -> AnyElement {
 
 impl Shell {
     pub(super) fn titlebar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        static ICON: LazyLock<Arc<gpui::Image>> = LazyLock::new(|| {
-            Arc::new(gpui::Image::from_bytes(
-                gpui::ImageFormat::Png,
-                include_bytes!("../../../src-tauri/icons/64x64.png").to_vec(),
-            ))
-        });
         let nav = self.nav.read(cx);
         let (can_back, can_forward) = (nav.can_back(), nav.can_forward());
         // Where there is no room for the field, a search button that opens the palette.
@@ -797,7 +791,7 @@ impl Shell {
                 .h_full()
                 .flex()
                 .items_center()
-                .child(img(ImageSource::Image(ICON.clone())).size_4().ml_1().mr_1().flex_none())
+                .child(img(crate::appicon::logo()).size_4().ml_1().mr_1().flex_none())
                 .child(plain(
                     "title-back",
                     "ArrowLeft01Icon",

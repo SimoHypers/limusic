@@ -210,6 +210,7 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
         &[
             ("settings.themes.roundness", Some("settings.themes.roundness_hint"), None),
             ("settings.themes.zoom", Some("settings.themes.zoom_hint"), None),
+            ("settings.themes.app_icon", Some(super::appearance::APP_ICON_HINT), None),
             (
                 "settings.themes.blur_playlist_header",
                 Some("settings.themes.blur_playlist_header_hint"),
