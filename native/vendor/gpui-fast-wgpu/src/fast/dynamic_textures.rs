@@ -5,10 +5,17 @@
 //! `WgpuDynamicTexture`. No GPU objects enter GPUI's process-wide upload
 //! backend, so browser handles stay on their browser thread too.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    sync::{Arc, OnceLock},
+};
 
-use anyhow::Result;
-use gpui::{Bounds, DevicePixels, DynamicTexture, DynamicTextureId, Pixels, Size, Window};
+use anyhow::{Context as _, Result};
+use gpui::{
+    Bounds, DevicePixels, DynamicTexture, DynamicTextureId, DynamicTexturePlatform, Pixels, Size,
+    Window, set_dynamic_texture_platform,
+};
 use parking_lot::Mutex;
 
 use crate::WgpuContext;
@@ -19,6 +26,138 @@ pub(crate) struct TextureStore(Arc<Mutex<HashMap<DynamicTextureId, wgpu::Texture
 impl TextureStore {
     pub(crate) fn view(&self, id: DynamicTextureId) -> Option<wgpu::TextureView> {
         self.0.lock().get(&id).cloned()
+    }
+}
+
+/// LIMUSIC: textures the app fills from the CPU (the frames of a music video), as the DirectX and
+/// Metal renderers have.
+struct Uploads {
+    device: Arc<wgpu::Device>,
+    queue: Arc<wgpu::Queue>,
+    format: wgpu::TextureFormat,
+    textures: HashMap<DynamicTextureId, (wgpu::Texture, wgpu::TextureView)>,
+}
+
+struct UploadPlatform(Mutex<Uploads>);
+
+static UPLOADS: OnceLock<Arc<UploadPlatform>> = OnceLock::new();
+
+/// LIMUSIC: uploads go to the device a window draws with. Called for each window's renderer, not
+/// for each context: a context can be made and turned down (software Vulkan, before GL is tried),
+/// and a lost device is replaced. Textures of another device go, and the app's next upload into one
+/// is refused, so it makes a new one.
+pub(crate) fn upload_to(context: &WgpuContext) {
+    let uploads = Uploads {
+        device: Arc::clone(&context.device),
+        queue: Arc::clone(&context.queue),
+        format: context.color_texture_format(),
+        textures: HashMap::new(),
+    };
+    if let Some(platform) = UPLOADS.get() {
+        let mut now = platform.0.lock();
+        if !Arc::ptr_eq(&now.device, &uploads.device) {
+            *now = uploads;
+        }
+        return;
+    }
+    let platform = Arc::new(UploadPlatform(Mutex::new(uploads)));
+    if UPLOADS.set(platform.clone()).is_ok() {
+        set_dynamic_texture_platform(platform);
+    }
+}
+
+/// LIMUSIC: what a sprite of an uploaded texture samples.
+pub(crate) fn uploaded_view(id: DynamicTextureId) -> Option<wgpu::TextureView> {
+    let uploads = UPLOADS.get()?.0.lock();
+    uploads.textures.get(&id).map(|(_, view)| view.clone())
+}
+
+impl Uploads {
+    fn write(&self, texture: &wgpu::Texture, bounds: Bounds<DevicePixels>, bytes: &[u8]) {
+        let mut data = Cow::Borrowed(bytes);
+        if self.format == wgpu::TextureFormat::Rgba8Unorm {
+            for pixel in data.to_mut().chunks_exact_mut(4) {
+                pixel.swap(0, 2);
+            }
+        }
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: bounds.origin.x.0 as u32,
+                    y: bounds.origin.y.0 as u32,
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            &data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(bounds.size.width.0 as u32 * 4),
+                rows_per_image: None,
+            },
+            wgpu::Extent3d {
+                width: bounds.size.width.0 as u32,
+                height: bounds.size.height.0 as u32,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+}
+
+impl DynamicTexturePlatform for UploadPlatform {
+    fn create_texture(
+        &self,
+        id: DynamicTextureId,
+        size: Size<DevicePixels>,
+        bytes: &[u8],
+    ) -> Result<()> {
+        let mut uploads = self.0.lock();
+        let limit = uploads.device.limits().max_texture_dimension_2d;
+        let (width, height) = (size.width.0 as u32, size.height.0 as u32);
+        anyhow::ensure!(
+            width <= limit && height <= limit,
+            "dynamic texture size must be within the device's {limit} pixel limit"
+        );
+        let texture = uploads.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dynamic_upload_texture"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: uploads.format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let all = Bounds {
+            origin: Default::default(),
+            size,
+        };
+        uploads.write(&texture, all, bytes);
+        let view = texture.create_view(&Default::default());
+        uploads.textures.insert(id, (texture, view));
+        Ok(())
+    }
+
+    fn update_texture(
+        &self,
+        id: DynamicTextureId,
+        bounds: Bounds<DevicePixels>,
+        bytes: &[u8],
+    ) -> Result<()> {
+        let uploads = self.0.lock();
+        let (texture, _) = uploads.textures.get(&id).context("unknown dynamic texture")?;
+        uploads.write(texture, bounds, bytes);
+        Ok(())
+    }
+
+    fn remove_texture(&self, id: DynamicTextureId) {
+        self.0.lock().textures.remove(&id);
     }
 }
 

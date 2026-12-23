@@ -531,6 +531,7 @@ impl WgpuRenderer {
             surface.configure(&context.device, &surface_config);
         }
 
+        crate::fast::dynamic_textures::upload_to(context);
         let surface_format = surface_config.format;
         let alpha_mode = surface_config.alpha_mode;
         let max_texture_size = context.device.limits().max_texture_dimension_2d;
