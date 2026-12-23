@@ -33,8 +33,8 @@ use crate::i18n::t;
 use crate::model::{Playback, Queue};
 use crate::theme;
 
-/// Frames arriving while nothing has painted the picture for this long mean the window is not
-/// drawing (minimized, hidden): mpv stops decoding until it paints again.
+/// Frames arriving for this long with none of them painted mean the window is not drawing (minimized,
+/// hidden): mpv stops decoding until it paints again.
 const UNSEEN: Duration = Duration::from_secs(1);
 
 /// What the player view knows about the video, beside the playback model.
@@ -226,6 +226,14 @@ pub fn on_event(videos: &Entity<Videos>, name: &str, id: Option<&str>, cx: &mut 
     }
 }
 
+/// A frame came: whether frames have come for [`UNSEEN`] with none painted. Counted from the first of
+/// them, not from the last paint: a paused picture is not painted either.
+fn overdue(unseen: &Cell<Option<Instant>>) -> bool {
+    let since = unseen.get().unwrap_or_else(Instant::now);
+    unseen.set(Some(since));
+    since.elapsed() > UNSEEN
+}
+
 /// A frame as GPUI's picture (GPUI keeps pictures as BGRA, which is what mpv's thread hands over).
 fn picture(f: VideoFrame) -> Option<Arc<RenderImage>> {
     let img = image::RgbaImage::from_raw(f.width, f.height, f.bgra)?;
@@ -248,7 +256,8 @@ pub struct Picture {
     /// last laid out; `None` while there is no box.
     pub stage_at: At,
     pub full_at: At,
-    painted: Rc<Cell<Instant>>,
+    /// When the first of the frames nothing has painted came.
+    unseen: Rc<Cell<Option<Instant>>>,
     /// The room, which bakes its light from the frames while a video plays.
     pub room: gpui::WeakEntity<room::Room>,
     queue: Entity<Queue>,
@@ -284,7 +293,7 @@ impl Picture {
             showing,
             stage_at: Rc::default(),
             full_at: Rc::default(),
-            painted: Rc::new(Cell::new(Instant::now())),
+            unseen: Rc::default(),
             room: gpui::WeakEntity::new_invalid(),
             queue,
             level: None,
@@ -313,8 +322,7 @@ impl Picture {
     }
 
     fn arrived(&mut self, frame: Arc<RenderImage>, cx: &mut Context<Self>) {
-        // Nothing has painted the picture for a while: the window is not drawing.
-        if self.painted.get().elapsed() > UNSEEN {
+        if overdue(&self.unseen) {
             self.frames.show(None);
         }
         match self.frame.replace(frame) {
@@ -356,7 +364,7 @@ impl Render for Picture {
             window.request_animation_frame();
         }
         let (stage, full) = (self.stage_at.clone(), self.full_at.clone());
-        let (frames, painted) = (self.frames.clone(), self.painted.clone());
+        let (frames, unseen) = (self.frames.clone(), self.unseen.clone());
         let layer = |art: Option<(Arc<RenderImage>, f32)>| {
             let (stage, full) = (stage.clone(), full.clone());
             art.filter(|(_, a)| *a > 0.).map(move |(art, a)| {
@@ -411,7 +419,7 @@ impl Render for Picture {
                 canvas(
                     |_, _, _| {},
                     move |_, _, window, _| {
-                        painted.set(Instant::now());
+                        unseen.set(None);
                         let sf = window.scale_factor();
                         frames.show(place(&stage, &full).map(|(b, _)| {
                             let s = b.size.scale(sf);
@@ -538,4 +546,23 @@ pub fn plate_button(
                 .text_color(gpui::white().opacity(0.7))
                 .group_hover(id, |s| s.text_color(gpui::white())),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_frames_nobody_painted_count_as_unseen() {
+        let unseen = Cell::new(None);
+        // The first frame after a pause of any length, then one painted soon enough.
+        assert!(!overdue(&unseen));
+        assert!(!overdue(&unseen));
+        // Frames for a while, none painted: the window is not drawing.
+        unseen.set(Instant::now().checked_sub(UNSEEN * 2));
+        assert!(overdue(&unseen));
+        // Painted again.
+        unseen.set(None);
+        assert!(!overdue(&unseen));
+    }
 }

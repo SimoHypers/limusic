@@ -221,6 +221,37 @@ fn param(type_: sys::mpv_render_param_type, data: *const c_void) -> sys::mpv_ren
 
 const END: sys::mpv_render_param = sys::mpv_render_param { type_: 0, data: std::ptr::null_mut() };
 
+/// Whether what mpv wants drawn is its last picture again, not a new one. If so it is taken without
+/// being drawn: left there, mpv's video thread would wait 200 ms for it.
+fn take_redraw(ctx: *mut sys::mpv_render_context) -> bool {
+    let mut info = sys::mpv_render_frame_info { flags: 0, target_time: 0 };
+    let ask = param(
+        sys::mpv_render_param_type_MPV_RENDER_PARAM_NEXT_FRAME_INFO,
+        &mut info as *mut _ as *const c_void,
+    );
+    // SAFETY: a live context, on its thread; `info` is what this parameter fills in.
+    let known = unsafe { sys::mpv_render_context_get_info(ctx, ask) } >= 0;
+    let redraw = sys::mpv_render_frame_info_flag_MPV_RENDER_FRAME_INFO_REDRAW as u64;
+    if !known || info.flags & redraw == 0 {
+        return false;
+    }
+    let (skip, block): (i32, i32) = (1, 0);
+    let mut params = [
+        param(
+            sys::mpv_render_param_type_MPV_RENDER_PARAM_SKIP_RENDERING,
+            &skip as *const i32 as *const c_void,
+        ),
+        param(
+            sys::mpv_render_param_type_MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME,
+            &block as *const i32 as *const c_void,
+        ),
+        END,
+    ];
+    // SAFETY: as above; nothing is drawn, so no target is needed.
+    unsafe { sys::mpv_render_context_render(ctx, params.as_mut_ptr()) };
+    true
+}
+
 /// A video's size and the deck it was read on.
 type VideoSize = ((u32, u32), usize);
 
@@ -357,6 +388,10 @@ impl Out {
             let Some(size) = size.filter(|_| fresh || (resized && have)) else {
                 continue;
             };
+            // Nor is a redraw a frame while none has gone out: mpv has nothing to draw again yet.
+            if !have && take_redraw(ctx) {
+                continue;
+            }
             let target = target(size, self.video_size(s, deck));
             let glow = glow && self.last_glow.is_none_or(|t| t.elapsed() >= GLOW_EVERY);
             if glow {
