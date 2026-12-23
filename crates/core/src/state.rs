@@ -557,6 +557,10 @@ impl QueueState {
         self.shuffle_orig.is_some() || self.room_shuffle
     }
 
+    fn knows_album(&self) -> bool {
+        self.items.get(self.current).is_some_and(|i| i.album.is_some())
+    }
+
     /// Take one row out of the queue, and its copy out of the pre-shuffle snapshot, or turning
     /// shuffle off rebuilds the queue with it back in. Matched whole, so of two copies of a song
     /// (two playlist rows, different `set_video_id`) the right one goes. Never by video id alone:
@@ -1769,7 +1773,7 @@ impl AppState {
                 // be in the radio page too, and it should stay where the user put it.
                 let mut seen: HashSet<String> =
                     q.items.iter().map(|i| i.video_id.clone()).collect();
-                let had_album = q.items.get(q.current).is_some_and(|i| i.album.is_some());
+                let had_album = q.knows_album();
                 for item in next.items {
                     if seen.insert(item.video_id.clone()) {
                         q.items.push(item);
@@ -1781,29 +1785,12 @@ impl AppState {
                         // "Save to library" toggle: a search row comes from an anonymous request
                         // and has no account to carry one for (#680).
                         adopt_twin(have, &item);
-                        adopt_year(have, &item);
-                        have.album = have.album.take().or(item.album);
-                        // The album name without its id shows as text, not a link to the album.
-                        have.album_id = have.album_id.take().or(item.album_id);
+                        adopt_details(have, &item);
                         have.library = have.library.take().or(item.library);
                     }
                 }
-                // The seed is already playing and Last.fm, Discord and the OS media widget were
-                // told it has no album. Sent under the queue lock, so it can't overtake the next
-                // track's `set_track` / `set_metadata`.
-                if let Some(album) = q
-                    .items
-                    .get(q.current)
-                    .filter(|i| !had_album && i.video_id == video_id)
-                    .and_then(|i| i.album.as_deref())
-                {
-                    if let Some(m) = &self.media {
-                        m.set_album(album);
-                    }
-                    if let Some(d) = &self.discord {
-                        d.set_album(&video_id, album);
-                    }
-                    self.lastfm.set_album(&video_id, album);
+                if !had_album {
+                    self.announce_album(&q, &video_id);
                 }
                 // Shuffle on → the radio hydration is part of the queue: snapshot it as the
                 // "original" order, then shuffle the upcoming tracks. (Runs before the lookahead
@@ -3889,8 +3876,10 @@ impl AppState {
     /// answer (`generation`), and so does a rating the user set meanwhile (`rate_epoch`).
     ///
     /// The same reply carries the track's Song/Video twin on accounts YouTube pairs them for, so
-    /// it fills that in too, at no extra request (#520). A queue played from a playlist also asks
-    /// the playlist, which can pair the track differently ([`Self::refresh_playlist_twins`]).
+    /// it fills that in too, at no extra request (#520), and the album and artist links a song
+    /// started from a linked phone comes without ([`adopt_details`]). A queue played from a
+    /// playlist also asks the playlist, which can pair the track differently
+    /// ([`Self::refresh_playlist_twins`]).
     fn refresh_from_next(self: &std::sync::Arc<Self>, video_id: &str, gen: u64) {
         // Signed out there is no rating to be wrong about and no twin to learn (signed-out `/next`
         // never wraps a row), and a local file is not a videoId YouTube has ever heard of.
@@ -3920,10 +3909,14 @@ impl AppState {
                     let mut q = me.queue.lock().await;
                     let q = &mut *q;
                     let mut learned = false;
+                    let had_album = q.knows_album();
                     let rows = q.items.iter_mut().chain(q.shuffle_orig.iter_mut().flatten());
                     for item in rows.filter(|i| i.video_id == video_id) {
                         learned |= adopt_twin(item, seed);
-                        learned |= adopt_year(item, seed);
+                        learned |= adopt_details(item, seed);
+                    }
+                    if !had_album {
+                        me.announce_album(q, &video_id);
                     }
                     learned
                 };
@@ -4003,7 +3996,7 @@ impl AppState {
                 let rows = q.items.iter_mut().chain(q.shuffle_orig.iter_mut().flatten());
                 let twins = adopt_playlist_twins(rows, &next.items);
                 // Playlist rows carry no year; this reply's rows do, for the window it covers (#664).
-                // A row holding the video twin takes its song's year; its own id still wins.
+                // A row holding the video twin takes its song's details; its own id still wins.
                 let mut by_id: std::collections::HashMap<&str, &SongItem> =
                     next.items.iter().map(|i| (i.video_id.as_str(), i)).collect();
                 for i in &next.items {
@@ -4011,16 +4004,20 @@ impl AppState {
                         by_id.entry(twin.as_str()).or_insert(i);
                     }
                 }
-                let mut years = false;
+                let mut details = false;
+                let had_album = q.knows_album();
                 for row in q.items.iter_mut().chain(q.shuffle_orig.iter_mut().flatten()) {
                     if let Some(from) = by_id.get(row.video_id.as_str()) {
-                        years |= adopt_year(row, from);
+                        details |= adopt_details(row, from);
                     }
                 }
-                (twins, years)
+                if !had_album {
+                    me.announce_album(q, &video_id);
+                }
+                (twins, details)
             };
-            let (learned, years) = learned;
-            if !learned && !years {
+            let (learned, details) = learned;
+            if !learned && !details {
                 return;
             }
             // Rows still to come take the version "Play the video first" picks, as album rows do.
@@ -4032,6 +4029,21 @@ impl AppState {
                 me.emit_queue().await;
             }
         });
+    }
+
+    /// The playing track learned its album after Last.fm, Discord and the OS media widget were
+    /// told it has none. Takes the locked queue, so it can't overtake the next track's `set_track`
+    /// / `set_metadata`.
+    fn announce_album(&self, q: &QueueState, video_id: &str) {
+        let playing = q.items.get(q.current).filter(|i| i.video_id == video_id);
+        let Some(album) = playing.and_then(|i| i.album.as_deref()) else { return };
+        if let Some(m) = &self.media {
+            m.set_album(album);
+        }
+        if let Some(d) = &self.discord {
+            d.set_album(video_id, album);
+        }
+        self.lastfm.set_album(video_id, album);
     }
 
     fn emit_now_playing(&self, item: &SongItem, stream_client: &str, live: bool) {
@@ -7523,14 +7535,28 @@ fn adopt_playlist_twins<'a>(
     changed
 }
 
-/// Take `from`'s release year when `into` has none: search, Home and playlist rows carry no year,
-/// a `/next` row for the same track does (#664). True when it changed.
-fn adopt_year(into: &mut SongItem, from: &SongItem) -> bool {
-    if into.year.is_some() || from.year.is_none() {
-        return false;
+/// Fill in the release year, the album and the artist links `into` lacks from `from`, a `/next`
+/// row for the same track: search, Home and playlist rows carry no year (#664), and a song started
+/// from a linked phone comes with none of them ([`track_to_song`]). True when anything changed.
+fn adopt_details(into: &mut SongItem, from: &SongItem) -> bool {
+    let mut learned = false;
+    for (have, new) in [
+        (&mut into.year, &from.year),
+        (&mut into.album, &from.album),
+        // The album name without its id shows as text, not a link to the album.
+        (&mut into.album_id, &from.album_id),
+        (&mut into.artist_id, &from.artist_id),
+    ] {
+        if have.is_none() && new.is_some() {
+            have.clone_from(new);
+            learned = true;
+        }
     }
-    into.year = from.year.clone();
-    true
+    if into.artist_runs.is_empty() && !from.artist_runs.is_empty() {
+        into.artist_runs.clone_from(&from.artist_runs);
+        learned = true;
+    }
+    learned
 }
 
 /// Take `from`'s twin, with its art and segments, when `into` has none, or fill in what `into`
@@ -7858,15 +7884,15 @@ fn resolve_turn(
 #[cfg(test)]
 mod tests {
     use super::{
-        adopt_playlist_twins, adopt_twin, append_page, backfill_metadata, cache_horizon,
-        drop_duplicates, drop_manual_copies, enqueue_at, format_duration, freshen, get_url,
-        guest_insert_index, guest_row, history_threshold, interleave_suggestions, is_mix,
+        adopt_details, adopt_playlist_twins, adopt_twin, append_page, backfill_metadata,
+        cache_horizon, drop_duplicates, drop_manual_copies, enqueue_at, format_duration, freshen,
+        get_url, guest_insert_index, guest_row, history_threshold, interleave_suggestions, is_mix,
         karaoke_prepare_request, link_status, loading_current, loudness_gain, merge_radio,
         next_index, parse_duration_ms, persist_fingerprint, playlist_context, prefer_version,
         prev_track_title, put_url, queue_fingerprint, radio_seed_for, remote_list,
         remote_queue_json, retain_upcoming, shuffle_new_queue, shuffle_upcoming, splice_radio_into,
-        suggestion_anchor, swap_version, trim_played, twin_position, unshuffled, upcoming_queued,
-        LoadInFlight, QueueState, RepeatMode, Shuffle, VideoUrls, KEEP_PLAYED,
+        suggestion_anchor, swap_version, track_to_song, trim_played, twin_position, unshuffled,
+        upcoming_queued, LoadInFlight, QueueState, RepeatMode, Shuffle, VideoUrls, KEEP_PLAYED,
         LOCAL_PLAYLIST_PREFIX, MAX_BOOST_DB, MAX_STARVE_RELOADS,
     };
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -7965,6 +7991,46 @@ mod tests {
         assert_eq!(twin_position(10.0, &video), 0.0); // the intro: the song's start
         assert_eq!(twin_position(115.0, &video), 86.439); // the break: where the song picks up
         assert_eq!(twin_position(265.5, &video), 227.5); // the outro: the song's end
+    }
+
+    // A song a linked phone starts crosses as id, title, artist and cover (`listen_protocol::Track`),
+    // so the player had no album line and nothing to click. The `/next` row gives them back.
+    #[test]
+    fn a_song_from_a_linked_phone_gets_its_album_and_links() {
+        let text = |s: &str| Some(s.to_owned());
+        let from = innertube::SongItem {
+            video_id: "wTR_tymnbac".into(),
+            artists: "R. City".into(),
+            artist_id: text("UC6Ilv4j2Gbnz5LXmn3QgzGA"),
+            artist_runs: vec![innertube::models::metadata::ArtistRun {
+                text: "R. City".into(),
+                id: text("UC6Ilv4j2Gbnz5LXmn3QgzGA"),
+            }],
+            album: text("What Dreams Are Made Of"),
+            album_id: text("MPREb_ZXGTJbnoFA2"),
+            year: text("2015"),
+            ..Default::default()
+        };
+        let mut row = track_to_song(&listen_protocol::Track {
+            id: "wTR_tymnbac".into(),
+            title: "Locked Away".into(),
+            artist: "R. City".into(),
+            thumbnail: None,
+            duration_ms: 0,
+            queued_by: None,
+        });
+        assert!(adopt_details(&mut row, &from));
+        assert_eq!(
+            (&row.album, &row.album_id, &row.year),
+            (&from.album, &from.album_id, &from.year)
+        );
+        assert_eq!(row.artist_id, from.artist_id);
+        assert_eq!(row.artist_runs, from.artist_runs);
+        assert!(!adopt_details(&mut row, &from), "nothing left to learn");
+        // What a row already knows stays: a re-release answers with another album.
+        let other = innertube::SongItem { album: text("Other"), ..Default::default() };
+        assert!(!adopt_details(&mut row, &other));
+        assert_eq!(row.album, from.album);
     }
 
     #[test]

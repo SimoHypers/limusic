@@ -686,6 +686,9 @@ Windows and macOS are under [Platforms](#platforms).
       between devices, the bar as another device's remote, history shared, the share question;
       beyond the web, a computer can enter a code so several computers and phones share one link,
       and an offline device says when it was last seen (D99, 4cde8649)
+- [ ] While the bar shows another device, its song has no album, year or artist links: the link
+      sends an id, a title, the artist line, a cover and a length. A song a phone starts on this
+      computer has them, from YouTube's own row
 - [ ] Recent searches and the look shared with linked devices (`link-sync-searches`,
       `link-sync-theme`, Appearance's Match switch)
 - [x] Updater: preview releases on a channel of their own, signed, swapped in beside the binary
