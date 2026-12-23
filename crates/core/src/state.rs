@@ -633,6 +633,13 @@ impl QueueState {
         (!gone.is_empty()).then(|| primed.is_some() && self.lookahead_loaded.is_none())
     }
 
+    /// [`move_steps`] for the rows still to play. Playback may have moved on since they were
+    /// picked: the slot is never before the next song, or the first of them stays behind the rest.
+    fn steps_to(&self, mut rows: Vec<usize>, slot: usize) -> Vec<(usize, usize)> {
+        rows.retain(|&r| r > self.current);
+        move_steps(rows, slot.max(self.current + 1))
+    }
+
     /// Move upcoming rows one at a time (`from`, then `to`); one that names the playing row, the
     /// history or no row is left out. Whether anything moved.
     fn move_rows(&mut self, steps: &[(usize, usize)]) -> bool {
@@ -6330,8 +6337,10 @@ impl AppState {
         let rows: BTreeMap<usize, String> = rows.into_iter().collect();
         // The last first: a row taken out leaves the places before it as they were.
         if self.link_route(|v| {
-            for (index, id) in rows.keys().rev().filter_map(|&i| remote_row(v, i)) {
-                self.link.remote(RemoteAction::Remove { index, id }, None);
+            for (&i, id) in rows.iter().rev() {
+                if let Some((index, id)) = remote_row(v, i).filter(|(_, now)| now == id) {
+                    self.link.remote(RemoteAction::Remove { index, id }, None);
+                }
             }
             None
         }) {
@@ -6450,33 +6459,36 @@ impl AppState {
             }
             return;
         }
-        self.move_rows_local(&[(from, to)]).await;
+        self.move_rows_local(|_| vec![(from, to)]).await;
     }
 
     /// Take several upcoming rows and put them, in their order, in front of the row at `slot` (the
     /// queue panel's selection: a ticked row dragged, or Play next). A linked phone or a room's
     /// host gets them as one [`RemoteAction::Move`] each.
     pub async fn move_many_in_queue(self: &std::sync::Arc<Self>, rows: Vec<usize>, slot: usize) {
-        let steps = move_steps(rows, slot);
         if self.showing_remote() || self.lt.is_guest().await {
-            for (from, to) in steps.into_iter().filter(|(from, to)| from != to) {
+            for (from, to) in move_steps(rows, slot).into_iter().filter(|(from, to)| from != to) {
                 self.move_in_queue(from, to).await;
             }
             return;
         }
-        self.move_rows_local(&steps).await;
+        self.move_rows_local(|q| q.steps_to(rows, slot)).await;
     }
 
     /// Move rows of this desktop's own queue ([`QueueState::move_rows`]), in one change.
-    async fn move_rows_local(self: &std::sync::Arc<Self>, steps: &[(usize, usize)]) {
-        if steps.iter().all(|(from, to)| from == to) {
-            return;
-        }
+    async fn move_rows_local(
+        self: &std::sync::Arc<Self>,
+        steps: impl FnOnce(&QueueState) -> Vec<(usize, usize)>,
+    ) {
         let stale_lookahead = {
             let mut q = self.queue.lock().await;
+            let steps = steps(&q);
+            if steps.iter().all(|(from, to)| from == to) {
+                return;
+            }
             let first = q.current + 1;
             let before = q.items.get(first).map(|i| i.video_id.clone());
-            if !q.move_rows(steps) {
+            if !q.move_rows(&steps) {
                 return;
             }
             // Only what plays *next* can invalidate the primed gapless slot; a move deeper in the
@@ -8132,8 +8144,8 @@ mod tests {
         drop_duplicates, drop_manual_copies, enqueue_at, format_duration, freshen, get_url,
         guest_insert_index, guest_row, history_threshold, interleave_suggestions, is_mix,
         karaoke_prepare_request, link_status, loading_current, loudness_gain, merge_radio,
-        move_steps, next_index, parse_duration_ms, persist_fingerprint, playlist_context,
-        prefer_version, prev_track_title, put_url, queue_fingerprint, radio_seed_for, remote_list,
+        next_index, parse_duration_ms, persist_fingerprint, playlist_context, prefer_version,
+        prev_track_title, put_url, queue_fingerprint, radio_seed_for, remote_list,
         remote_queue_json, retain_upcoming, shuffle_new_queue, shuffle_upcoming, splice_radio_into,
         suggestion_anchor, swap_version, trim_played, twin_position, unshuffled, upcoming_queued,
         LoadInFlight, QueueState, RepeatMode, Shuffle, VideoUrls, KEEP_PLAYED,
@@ -9155,17 +9167,18 @@ mod tests {
     /// come from; the playing row and what played before it never move.
     #[test]
     fn moving_several_rows_brings_them_together_in_order() {
-        let moved = |rows: &[usize], slot| {
+        let moved_at = |current, rows: &[usize], slot| {
             let mut q = QueueState {
                 items: (b'a'..=b'h').map(|c| song(&(c as char).to_string(), None)).collect(),
-                current: 1,
+                current,
                 ..Default::default()
             };
             q.items[7].autoplay = true;
-            let any = q.move_rows(&move_steps(rows.to_vec(), slot));
+            let any = q.move_rows(&q.steps_to(rows.to_vec(), slot));
             let ids = q.items.iter().map(|i| i.video_id.as_str()).collect::<String>();
             (ids, any, q.items.iter().any(|i| i.autoplay))
         };
+        let moved = |rows: &[usize], slot| moved_at(1, rows, slot);
         // From both sides of the slot, autoplay's own row adopted on the way.
         assert_eq!(moved(&[7, 4, 3], 6), ("abcfdehg".into(), true, false));
         assert_eq!(moved(&[5, 3, 6], 2), ("abdfgceh".into(), true, true));
@@ -9175,6 +9188,10 @@ mod tests {
         // To the end, and rows that may not move left out.
         assert_eq!(moved(&[2, 3], 8), ("abefghcd".into(), true, true));
         assert_eq!(moved(&[0, 1], 5), ("abcdefgh".into(), false, true));
+        // Play next, and the next song came on before it ran: right behind that one, still in order.
+        assert_eq!(moved_at(2, &[4, 5], 2), ("abcefdgh".into(), true, true));
+        assert_eq!(moved_at(2, &[3, 4], 2), ("abcdefgh".into(), false, true));
+        assert_eq!(moved_at(2, &[2, 4], 2), ("abcedfgh".into(), true, true));
     }
 
     #[test]

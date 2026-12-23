@@ -322,10 +322,14 @@ fn another_list(list: u64, playing: Option<&str>, was: (u64, Option<&str>)) -> b
     list != was.0 && playing != was.1
 }
 
-/// What each list row shows, as a number to compare: its song, or the block it heads.
+/// What each list row shows, as a number to compare: its song and who put it there (a playlist's
+/// song and its Play next copy are two), or the block it heads.
 fn row_ids(rows: &[Row], items: &[SongItem]) -> Vec<u64> {
+    let song = |s: &SongItem| {
+        motion::hash((&s.video_id, &s.set_video_id, s.queued, s.queued_end, &s.queued_from))
+    };
     let id = |row: &Row| match row {
-        Row::Song(i) => motion::hash((&items[*i].video_id, &items[*i].set_video_id)),
+        Row::Song(i) => song(&items[*i]),
         Row::From(i) => match block(&items[*i]) {
             Block::Own => motion::hash("own"),
             Block::Added(name) => motion::hash(("added", name)),
@@ -1578,6 +1582,16 @@ mod tests {
         assert_eq!(at(&[7, 1, 7, 2], &[1, 7, 2]), [None, Some(0), Some(1), Some(2)]);
         assert_eq!(at(&[7, 1, 7, 2], &[7, 1, 2]), [Some(0), Some(1), None, Some(2)]);
         assert_eq!(at(&[7, 7, 7], &[7, 7]), [Some(0), Some(1), None]);
+    }
+
+    #[test]
+    fn a_songs_play_next_copy_is_a_row_of_its_own() {
+        let own = SongItem { video_id: "a".into(), ..Default::default() };
+        let copy = SongItem { queued: true, ..own.clone() };
+        let ids = |items: &[SongItem]| row_ids(&[Row::Song(0), Row::Song(1)], items);
+        // The copy dragged past the playlist's own: a tick on it goes along.
+        let to = places(&ids(&[copy.clone(), own.clone()]), &ids(&[own, copy]));
+        assert_eq!(to, [Some(1), Some(0)]);
     }
 
     #[test]
