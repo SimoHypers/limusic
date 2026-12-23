@@ -8,8 +8,9 @@
 //! The box is 16:9 (`aspect-video`) whenever the playing track is a video the user wants shown,
 //! with the cover inside it until the first frame; the frames fade in over it, and a new song's
 //! fade back out over its cover. A video that never comes (`video-failed`) gives the cover its
-//! own layout back. So there is never a black box (D39), where the web shows one until mpv's
-//! first frame.
+//! own layout back for that attempt, and the next one (a replay, or the engine's retry after a
+//! fresh resolve) asks for the picture again. So there is never a black box (D39), where the web
+//! shows one until mpv's first frame.
 
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -46,7 +47,11 @@ pub struct Videos {
     pub want: bool,
     /// The side just picked, held while the other version is fetched (a second or two).
     pub switching: Option<bool>,
-    /// Videos the engine gave up on: their track is drawn as a song.
+    /// The videos the engine gave up on, per id, for the attempt that is standing. A `video-ready`
+    /// for one takes its entry away, which is the next attempt (a replay, or the engine's retry
+    /// after a fresh resolve), the way the web's own error handler forgets the URL it just failed.
+    /// Keyed rather than one slot because the failure is recorded whatever the stage believes is
+    /// playing: core resolves the picture before it announces the track.
     failed: HashSet<String>,
     /// Theater's cinema: the picture fills the screen, the strip and the dock over it.
     pub cinema: bool,
@@ -56,14 +61,42 @@ pub struct Videos {
 impl Videos {
     /// The stage lays out the video's box for `now`.
     pub fn on_stage(&self, now: Option<&SongItem>) -> bool {
-        self.music_videos
-            && self.want
-            && now.is_some_and(|s| s.is_video && !self.failed.contains(&s.video_id))
+        stage_picture(self.music_videos, self.want, now, &self.failed)
     }
 
     /// Which side of Song/Video is lit: the user's choice, not what is on screen yet.
     pub fn side(&self, now: Option<&SongItem>) -> bool {
         self.switching.unwrap_or_else(|| now.is_some_and(|s| s.is_video) && self.want)
+    }
+}
+
+/// Whether the stage lays out the picture's box for `now`: music videos on, the user asking for
+/// the picture, and this attempt's video not one the engine gave up on. A refused picture keeps
+/// the cover's own layout and hands the offscreen render path no box, which is what asking it for
+/// a picture on every paint would cost; only a fresh attempt asks again.
+fn stage_picture(
+    music_videos: bool,
+    want: bool,
+    now: Option<&SongItem>,
+    failed: &HashSet<String>,
+) -> bool {
+    music_videos && want && now.is_some_and(|s| s.is_video && !failed.contains(&s.video_id))
+}
+
+/// The engine's picture events: `video-failed` refuses that video until the next attempt,
+/// `video-ready` (a replay, or the retry after a fresh resolve) starts that next attempt and
+/// hands the picture back. `true` when an entry went in or came out, so the window redraws.
+///
+/// Every failure is recorded, whatever the stage believes is playing. Core resolves the picture
+/// before it announces the track (`attach_video` ahead of `emit_now_playing`), and a resolve with
+/// every stream client off fails with no round trip, so the failure can arrive first. An entry for
+/// a video that is not on stage is inert: `stage_picture` matches the id on stage, so a resolve
+/// that outlived its track cannot lift the refusal of the one playing.
+fn picture_event(failed: &mut HashSet<String>, name: &str, id: &str) -> bool {
+    match name {
+        "video-failed" => failed.insert(id.to_owned()),
+        "video-ready" => failed.remove(id),
+        _ => false,
     }
 }
 
@@ -216,14 +249,12 @@ pub fn init(
 
 /// The engine's video events.
 pub fn on_event(videos: &Entity<Videos>, name: &str, id: Option<&str>, cx: &mut App) {
-    if name == "video-failed" {
-        if let Some(id) = id {
-            videos.update(cx, |v, cx| {
-                v.failed.insert(id.to_owned());
-                cx.notify();
-            });
+    let Some(id) = id else { return };
+    videos.update(cx, |v, cx| {
+        if picture_event(&mut v.failed, name, id) {
+            cx.notify();
         }
-    }
+    });
 }
 
 /// A frame came: whether frames have come for [`UNSEEN`] with none painted. Counted from the first of
@@ -574,6 +605,56 @@ pub fn plate_button(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn track(id: &str) -> SongItem {
+        SongItem { video_id: id.into(), is_video: true, ..Default::default() }
+    }
+
+    #[test]
+    fn a_failed_picture_is_refused_for_that_attempt_and_tried_again_on_the_next() {
+        let now = track("abc");
+        let mut failed = HashSet::new();
+        // Nothing has given up yet: the stage leaves the picture its box.
+        assert!(stage_picture(true, true, Some(&now), &failed));
+        assert!(picture_event(&mut failed, "video-failed", "abc"));
+        // Refused for as long as this attempt stands, however often the stage asks: the box is
+        // what would ask the offscreen render path for a picture that is not coming, every frame.
+        assert!(!stage_picture(true, true, Some(&now), &failed));
+        assert!(!stage_picture(true, true, Some(&now), &failed));
+        // A replay, or the engine's retry after a fresh resolve, hands mpv a URL for the same
+        // video: that is the next attempt, and it gets the picture back.
+        assert!(picture_event(&mut failed, "video-ready", "abc"));
+        assert!(stage_picture(true, true, Some(&now), &failed));
+    }
+
+    #[test]
+    fn a_failure_that_beats_the_now_playing_still_refuses_the_picture() {
+        let now = track("abc");
+        let mut failed = HashSet::new();
+        // Core resolves the picture before it announces the track (`attach_video` runs ahead of
+        // `emit_now_playing` in `start_current`), and a resolve with every stream client off
+        // fails with no round trip at all. So the failure can reach the UI before anything names
+        // the track it belongs to, and it still has to land.
+        picture_event(&mut failed, "video-failed", "abc");
+        assert!(!stage_picture(true, true, Some(&now), &failed));
+    }
+
+    #[test]
+    fn a_failure_for_another_track_leaves_the_one_on_stage_alone() {
+        let now = track("abc");
+        let mut failed = HashSet::new();
+        assert!(picture_event(&mut failed, "video-failed", "abc"));
+        assert!(!stage_picture(true, true, Some(&now), &failed));
+        // A resolve that outlived its track fails after the skip: it must not lift the refusal of
+        // the one that is playing.
+        assert!(picture_event(&mut failed, "video-failed", "xyz"));
+        assert!(!stage_picture(true, true, Some(&now), &failed));
+        // Another video's ready never clears this one's failure; its own does.
+        assert!(!picture_event(&mut failed, "video-ready", "def"));
+        assert!(failed.contains("abc"));
+        assert!(picture_event(&mut failed, "video-ready", "abc"));
+        assert!(stage_picture(true, true, Some(&now), &failed));
+    }
 
     #[test]
     fn only_frames_nobody_painted_count_as_unseen() {
