@@ -3016,6 +3016,7 @@ dependencies = [
  "csv",
  "deno_core",
  "discord-rich-presence",
+ "flate2",
  "futures-util",
  "gethostname",
  "http",

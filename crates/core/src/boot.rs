@@ -218,6 +218,8 @@ pub fn build(
         lastfm,
     ));
     front.manage(state.clone());
+    // Before the first track, and off this thread: it checks mpv's filters on a player of its own.
+    state.apply_equalizer();
 
     state.set_auto_pause_enabled(
         state.db.get_setting("auto_pause_other_audio").as_deref() == Some("true"),
