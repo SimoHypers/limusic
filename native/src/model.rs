@@ -13,6 +13,12 @@ use serde_json::Value;
 
 use crate::i18n::{t, tf};
 
+/// What the library's own queues are called. English in every language: the engine saves the name
+/// with the queue and sends it to linked devices. [`Queue::source_label`] is what the window shows.
+pub const YOUR_SONGS: &str = "Your songs";
+pub const YOUR_UPLOADS: &str = "Your uploads";
+pub const LOCAL_MUSIC: &str = "Local music";
+
 pub struct Playback {
     pub now: Option<SongItem>,
     /// A broadcast on air: no length, nothing to seek.
@@ -218,6 +224,15 @@ impl Queue {
         if v.get("prevTrack").is_some() {
             self.prev_track = v["prevTrack"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
         }
+    }
+
+    /// `source_name` in the window's language: a name made here is reworded, a title is not.
+    pub fn source_label(&self) -> Option<String> {
+        let name = self.source_name.as_deref()?;
+        Some(match own_name(name, self.source_id.as_deref()) {
+            Some((key, seed)) => tf(key, &[("name", seed)]),
+            None => name.to_owned(),
+        })
     }
 
     /// Upcoming rows added by hand (Play next, Add to queue): what Clear queue takes out.
@@ -614,6 +629,21 @@ pub fn local_playlists(state: &Arc<limusic_core::state::AppState>) -> Vec<innert
         .collect()
 }
 
+/// The catalog key for a queue name made here (the library's own, or "<song> Radio" and its song).
+/// A source with a page of its own carries its title, whatever that says.
+fn own_name<'a>(name: &'a str, id: Option<&str>) -> Option<(&'static str, &'a str)> {
+    // A radio's id is a YouTube mix, and the radio behind a single song has none.
+    if id.is_some_and(|id| !id.starts_with("RD")) {
+        return None;
+    }
+    match name {
+        YOUR_SONGS => Some(("library.your_songs", "")),
+        YOUR_UPLOADS => Some(("library.your_uploads", "")),
+        LOCAL_MUSIC => Some(("library.local_music", "")),
+        _ => name.strip_suffix(" Radio").map(|seed| ("artist.radio_of", seed)),
+    }
+}
+
 /// On Repeat and this machine's playlists in the UI's words. The engine never learns the language,
 /// so it names them in English ("On Repeat", "12 songs"); reworded as they come in (`api.ts`'s
 /// `relabelLocal`), every list that draws them (sidebar, Library, the pickers) reads them right.
@@ -801,6 +831,26 @@ mod tests {
     }
 
     #[test]
+    fn only_names_made_here_are_reworded() {
+        for (name, key) in [
+            (YOUR_SONGS, "library.your_songs"),
+            (YOUR_UPLOADS, "library.your_uploads"),
+            (LOCAL_MUSIC, "library.local_music"),
+        ] {
+            assert_eq!(own_name(name, None), Some((key, "")));
+            // The engine's name and the English string are the same words.
+            assert_eq!(crate::i18n::t_en(key), name);
+        }
+        let radio = Some(("artist.radio_of", "Nova Sky"));
+        assert_eq!(own_name("Nova Sky Radio", None), radio);
+        assert_eq!(own_name("Nova Sky Radio", Some("RDAMVMx")), radio);
+        // Playlists somebody named that way.
+        assert_eq!(own_name("Nova Sky Radio", Some("VLPLx")), None);
+        assert_eq!(own_name(YOUR_SONGS, Some("PLx")), None);
+        assert_eq!(own_name("Mix", None), None);
+    }
+
+    #[test]
     fn queue_follows_changed_index_and_appended() {
         let row = |id: &str| json!({ "video_id": id, "title": id, "artists": "a" });
         let mut q = Queue::default();
@@ -829,6 +879,7 @@ mod tests {
         assert_eq!(q.autoplay_from(), Some(3));
         assert_eq!(q.left(), (2, 150.));
         assert_eq!(q.source_name.as_deref(), Some("Mix"));
+        assert_eq!(q.source_label().as_deref(), Some("Mix"));
         assert_eq!(clock_secs("1:02:03"), Some(3723.));
         assert_eq!(clock_secs("3:5"), Some(185.));
         assert_eq!(clock_secs("abc"), None);

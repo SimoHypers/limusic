@@ -4920,6 +4920,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "player",
  "raw-window-handle",
+ "rust-i18n",
  "semver 1.0.28",
  "serde_json",
  "tar",

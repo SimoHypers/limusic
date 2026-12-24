@@ -980,7 +980,7 @@ impl Render for Chrome {
         });
         let (shuffle, repeat) = (q.shuffle, q.repeat.clone());
         let dynamic = shuffle && q.dynamic;
-        let source = q.source_name.clone();
+        let source = q.source_label();
 
         // The last seconds of a track say what comes after it, so a screen nobody is touching
         // still answers "what's next". Not with the queue on screen, nor on repeat-one.

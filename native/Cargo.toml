@@ -17,6 +17,8 @@ publish = false
 # IntoElement impl kit 0.9.1 cannot build on; same gpui-pre 0.3.12 base, so only gpui-fast differs.
 gpui = { package = "gpui-fast", version = "=0.1.15" }
 gpui-component = { version = "=0.9.1", features = ["gpui-fast"] }
+# What the kit reads its own words through, so `i18n.rs` can answer it from our catalogs.
+rust-i18n = "4.2"
 # gpui-component's unstyled primitives (the slider's track and thumb), drawn in the app's look.
 gpui-base = { version = "=0.9.1", features = ["gpui-fast"] }
 # GPUI's HTTP client trait, implemented over the engine's reqwest client (front.rs).

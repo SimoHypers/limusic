@@ -2,6 +2,7 @@
 //! anything the active catalog lacks or leaves blank, `{name}` interpolation. New keys go in
 //! `en.json` only; the other catalogs belong to Weblate.
 
+use std::borrow::Cow;
 use std::sync::RwLock;
 
 use serde_json::Value;
@@ -168,9 +169,59 @@ pub fn tf(key: &str, params: &[(&str, &str)]) -> String {
     s
 }
 
+/// The words the kit draws by itself (a text field's right-click menu), out of our catalogs: its
+/// own has five of our languages. A key not listed here stays the kit's.
+struct KitWords;
+
+impl rust_i18n::Backend for KitWords {
+    fn available_locales(&self) -> Vec<Cow<'_, str>> {
+        Vec::new()
+    }
+
+    fn translate(&self, _locale: &str, key: &str) -> Option<Cow<'_, str>> {
+        let ours = match key.strip_prefix("gpui_component.Input.")? {
+            "Cut" => "common.cut",
+            "Copy" => "settings.about.copy",
+            "Paste" => "common.paste",
+            "Select All" => "import.select_all",
+            "Clear" => "selection.clear",
+            _ => return None,
+        };
+        Some(t(ours).into())
+    }
+
+    fn messages_for_locale(&self, _locale: &str) -> Option<Vec<(Cow<'_, str>, Cow<'_, str>)>> {
+        None
+    }
+}
+
+/// Once, at startup: the kit refuses a second one. A language picked later needs nothing, each word
+/// is looked up as it is drawn.
+pub fn translate_kit() {
+    // What `rust_i18n::extend!` expands to, without a second catalog of its own.
+    gpui_component::_rust_i18n_extend(&KitWords, "gpui_component");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The kit asks by its own keys, so a kit bump that renames one would bring English back.
+    #[test]
+    fn the_kit_asks_for_the_words_we_answer() {
+        use rust_i18n::Backend;
+        let kit = include_str!("../vendor/gpui-component/src/input/input.rs");
+        for word in ["Cut", "Copy", "Paste", "Select All"] {
+            assert!(kit.contains(&format!("t!(\"Input.{word}\")")), "{word}");
+            let ours = KitWords.translate("en", &format!("gpui_component.Input.{word}")).unwrap();
+            assert_eq!(ours.to_lowercase(), word.to_lowercase());
+        }
+        assert_eq!(KitWords.translate("en", "gpui_component.Dialog.ok"), None);
+        // And the kit does take ours: its own says "Select All".
+        translate_kit();
+        assert_eq!(gpui_component::_rust_i18n_translate("en", "Input.Select All"), "Select all");
+        assert_eq!(gpui_component::_rust_i18n_translate("en", "Dialog.ok"), "OK");
+    }
 
     #[test]
     fn falls_back_and_interpolates() {
