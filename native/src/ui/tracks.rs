@@ -137,8 +137,8 @@ pub fn track_menu(
     if !matches!(from, From::Picked(..) | From::Queue(_, Some(_))) {
         menu = super::folders::menu_entry(menu, &card, window, cx);
     }
-    // The player's own menus (`linksOnly`) reach the effects and the sleep timer too, ticked while
-    // on: the bar has no button of its own for them (D72).
+    // The player's own menus (`linksOnly`) reach the effects, the equalizer and the sleep timer too,
+    // ticked while on: the bar has no button of its own for them (D72).
     if matches!(from, From::Bar) {
         let on = super::effects::effects_on(cx.global::<nav::Ui>().playback.read(cx));
         // On the right: a row with an icon has no room for a tick on the left, and drew none.
@@ -150,16 +150,25 @@ pub fn track_menu(
                     super::effects::open(window, cx)
                 }),
         );
-        // It pauses this computer, so not while the bar is another device's.
+        // They shape and pause this computer's sound, so not while the bar is another device's.
         if !super::devices::model(cx).read(cx).remote() {
-            menu = menu.item(
-                PopupMenuItem::new(t("player.sleep_timer"))
-                    .icon(Icon::new(Hi("Moon02Icon")))
-                    .checked(super::sleep::running(cx))
-                    .on_click(|_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                        super::sleep::open(window, cx)
-                    }),
-            );
+            menu = menu
+                .item(
+                    PopupMenuItem::new(t("dialogs.equalizer.title"))
+                        .icon(Icon::new(Hi("AudioLinesIcon")))
+                        .checked(super::equalizer::on(cx))
+                        .on_click(|_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                            super::equalizer::open(window, cx)
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(t("player.sleep_timer"))
+                        .icon(Icon::new(Hi("Moon02Icon")))
+                        .checked(super::sleep::running(cx))
+                        .on_click(|_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                            super::sleep::open(window, cx)
+                        }),
+                );
         }
     }
     menu = artist_rows(menu.separator(), song, window, cx);
