@@ -21,6 +21,9 @@ pub use frames::{VideoFrame, VideoFrames};
 mod decode;
 pub use decode::decode_to_wav;
 
+mod eq;
+pub use eq::{spectrum_hz, Band, BandKind, EqCurve, SPECTRUM_BANDS};
+
 mod starve;
 
 #[derive(Debug, thiserror::Error)]
@@ -34,6 +37,8 @@ pub enum Error {
     NoPitchFilter,
     #[error("Reverb isn't available: {0}")]
     Reverb(String),
+    #[error("The equalizer isn't available: {0}")]
+    Equalizer(String),
     #[error("Invalid playback effect values")]
     InvalidParams,
 }
@@ -136,6 +141,10 @@ struct AudioFilters {
     speed: f64,
     semitones: i32,
     reverb: Reverb,
+    /// The equalizer's filters (`eq.rs`), whose values are not part of the chain's text.
+    eq: eq::Slots,
+    /// The spectrum's entry, for a song of this many channels; 0 for none.
+    meter: u8,
 }
 
 /// Session reverb controls. Dry and wet are independent signal levels, not a crossfade.
@@ -197,6 +206,10 @@ const REVERB_PRESETS: [(&str, &[u8]); 6] = [
 /// one it always was (the lookahead goes into mpv's own playlist, gaplessly).
 struct Decks {
     af: Mutex<AudioFilters>,
+    /// Where the equalizer stands. Taken after `af` when both are.
+    eq: Mutex<eq::Eq>,
+    /// The spectrum is wanted ([`Player::set_spectrum`]).
+    metering: AtomicBool,
     /// Last committed tempo as f64 bits; the event pump must not wait on effect updates.
     speed_bits: AtomicU64,
     a: Arc<Mpv>,
@@ -512,7 +525,11 @@ impl Player {
                 speed: 1.0,
                 semitones: 0,
                 reverb: Reverb::default(),
+                eq: eq::Slots::default(),
+                meter: 0,
             }),
+            eq: Mutex::default(),
+            metering: AtomicBool::new(false),
             speed_bits: AtomicU64::new(1.0_f64.to_bits()),
             a: a.clone(),
             b: OnceLock::new(),
@@ -1296,6 +1313,12 @@ fn ensure_reverb_asset(decks: &Decks, preset: u8) -> Result<std::path::PathBuf, 
 fn apply_filters(decks: &Decks, deck: usize, af: &AudioFilters) -> Result<(), Error> {
     let Some(mpv) = decks.mpv(deck) else { return Ok(()) };
     let mut chain = af_chain(af.gain[deck], 0, 1.0);
+    if !af.eq.is_empty() {
+        if !chain.is_empty() {
+            chain.push(',');
+        }
+        chain.push_str(&eq::entries(decks, af.eq));
+    }
     if af.reverb.enabled {
         if !chain.is_empty() {
             chain.push(',');
@@ -1339,6 +1362,12 @@ fn apply_filters(decks: &Decks, deck: usize, af: &AudioFilters) -> Result<(), Er
             chain.push(',');
         }
         chain.push_str(&stretch);
+    }
+    if af.meter != 0 {
+        if !chain.is_empty() {
+            chain.push(',');
+        }
+        chain.push_str(&eq::meter_entry(af.meter));
     }
     set_filter_chain(mpv, &chain).map_err(|e| {
         if af.reverb.enabled {
@@ -1392,6 +1421,18 @@ fn validate_lavfi(chain: &str) -> Result<(), libmpv2::Error> {
     probe.command("af", &["set", &quoted(chain)])
 }
 
+/// A path as a filter's option inside a graph. Two parsers read it, the option's and then the
+/// graph's: escaped for both, Windows drive letters included, and folders whose names hold
+/// apostrophes, spaces or the graph's own delimiters.
+fn lavfi_path(path: &std::path::Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "/")
+        .chars()
+        .flat_map(|c| if "\\': ".contains(c) { vec!['\\', c] } else { vec![c] })
+        .flat_map(|c| if "\\'[],;".contains(c) { vec!['\\', c] } else { vec![c] })
+        .collect()
+}
+
 fn reverb_filter(
     path: &std::path::Path,
     reverb: Reverb,
@@ -1399,15 +1440,7 @@ fn reverb_filter(
     speed: f64,
     semitones: i32,
 ) -> String {
-    // Two parsers: amovie's option value, then lavfi's graph. Escape both, including Windows
-    // drive letters and cache directories containing apostrophes, spaces, or graph delimiters.
-    let filename: String = path
-        .to_string_lossy()
-        .replace('\\', "/")
-        .chars()
-        .flat_map(|c| if "\\': ".contains(c) { vec!['\\', c] } else { vec![c] })
-        .flat_map(|c| if "\\'[],;".contains(c) { vec!['\\', c] } else { vec![c] })
-        .collect();
+    let filename = lavfi_path(path);
     // afir's dry/wet options are input/output gain, NOT a dry/wet blend. Mix explicitly.
     // Keep the song at unity gain and add reflections at an independent wet level.
     // Changing presets, seeking, or skipping rebuilds the room and resets its tail.
