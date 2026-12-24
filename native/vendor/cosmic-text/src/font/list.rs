@@ -97,11 +97,14 @@ fn roots() -> Vec<PathBuf> {
 /// `roots` and every folder below them.
 fn watch(roots: &[PathBuf]) -> BTreeSet<PathBuf> {
     let mut all = BTreeSet::new();
+    // Each folder is read once, whatever links lead to it: they can go in circles.
+    let mut read = BTreeSet::new();
     let mut todo = roots.to_vec();
     while let Some(path) = todo.pop() {
-        // The set also ends a loop of links, once the path is too long to open.
-        if let Ok(entries) = std::fs::read_dir(&path) {
-            todo.extend(entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()));
+        if path.canonicalize().is_ok_and(|real| read.insert(real)) {
+            if let Ok(entries) = std::fs::read_dir(&path) {
+                todo.extend(entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()));
+            }
         }
         all.insert(path);
     }
@@ -273,6 +276,10 @@ mod tests {
     fn a_font_list_holds_until_a_folder_changes() {
         let dir = std::env::temp_dir().join(format!("limusic-fonts-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("sub")).unwrap();
+        // Two links back up: followed, they double at each level.
+        for link in ["sub/x", "sub/y"] {
+            std::os::unix::fs::symlink(&dir, dir.join(link)).unwrap();
+        }
         let roots = [dir.clone(), dir.join("absent")];
         let face = FaceInfo {
             id: ID::dummy(),
