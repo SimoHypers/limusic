@@ -100,12 +100,12 @@ the pinned crate.
 | Picture filling a box | `detail::backdrop_img` (private to detail.rs: make it `pub(super)` to reuse) or a `room::wash` bake. Never `img().size_full()` with a percentage height (D40) |
 | Three-stop gradient | Two two-stop `linear_gradient`s (`detail::fade`); GPUI takes two stops |
 | `{#each}` over many items | `list(ListState, ..)` or `uniform_list`; every row's root sets `w_full()` (D20) |
-| `<SomeIcon />` (HugeIcons) | `widgets::icon("SomeIcon").size(px(16.)).text_color(c)`; always a colour, an svg inherits none (D40). In kit widgets: `Icon::new(Hi("SomeIcon"))`. Missing: `cd ui && node ../native/icons.mjs SomeIcon` (after `pnpm install` in `ui/`), add the name to `icons!` in `front.rs`, commit the svg. A name used but never exported draws an empty box with no error; `cargo test` (`every_named_icon_is_exported`) now fails on it. YouTube's explicit mark is not a HugeIcon: `widgets::explicit_mark(px, colour)` draws `icons/ExplicitIcon.svg`, the web's own `ExplicitIcon.svelte`; `DiscordIcon.svg` is the web's filled `DiscordIcon.svelte` too, never re-exported by `icons.mjs` (D77) |
+| `<SomeIcon />` (HugeIcons) | `widgets::icon("SomeIcon").size(px(16.)).text_color(c)`; always a colour, an svg inherits none (D40). In kit widgets: `Icon::new(Hi("SomeIcon"))`. Missing: `cd native && node icons.mjs SomeIcon` (after `pnpm install` there), add the name to `icons!` in `front.rs`, commit the svg. A name used but never exported draws an empty box with no error; `cargo test` (`every_named_icon_is_exported`) now fails on it. YouTube's explicit mark is not a HugeIcon: `widgets::explicit_mark(px, colour)` draws `icons/ExplicitIcon.svg`, the web's own `ExplicitIcon.svelte`; `DiscordIcon.svg` is the web's filled `DiscordIcon.svelte` too, never re-exported by `icons.mjs` (D77) |
 | `focus-visible:ring-*` (a focus ring) | Nothing to add: the kit's controls tint a field's border and show a 1 px line on keyboard focus; no halo, ever (D74) |
 | A keyboard shortcut | A `Shortcut` variant in `ui/keys.rs` and its row in the list, never another key listener (D46) |
 | A system-wide key (`hotkeys.svelte.ts`, `GlobalHotkeysSettings.svelte`) | A `ui::hotkeys::Action`: `fire` runs it through the in-app shortcut's code and the card (`osd.rs`) says what it did; its key lives in `native_hotkeys` unless core's `HotkeyAction` already names it, which never grows (D104) |
 | The app's own logo in the app, or a new window | `img(crate::appicon::logo())`, never the bundled picture: the listener may have picked their own (D147). A window that opens calls `crate::appicon::dress(window)` and takes `crate::APP_ID` as its `app_id` |
-| `t('key')` | `use crate::i18n::t;` `t("key")` (`tf` for arguments). New keys go in `locales/en.json`; a test holds native to it |
+| `t('key')` | `use crate::i18n::t;` `t("key")` (`tf` for arguments). New keys go in `locales/en.json`; a test holds native to it. A word the kit draws by itself (a field's right-click menu) is an arm in `i18n::KitWords`, not a patch; a name the engine stores in English is reworded where it is drawn (`Queue::source_label`) |
 | The app's name where it says which app this is (a window title, About, the tray, a notification) | `crate::APP_NAME`; never a literal, never `t()`. The sidebar's wordmark is the brand and stays Limusic (D121) |
 | `Intl.DateTimeFormat`, `toLocaleDateString` | `stats::Dates`: chrono's `format_localized` in the app's language, each language's order from a table (D53) |
 | `transition-colors` hover on a card or row | The hover layer (rule 3): a card through `cards::surface` (`hover::report_card`, 320 ms light, 700 ms zoom, D69), a row through `hover::report` (150 ms) |
@@ -489,8 +489,7 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   `gpui::App::notify(cx, id)`** (deref coercion does the rest). `room::Room` notifies the stage
   that draws its glow this way (D48).
 - **`cargo fmt -- <file>` follows that file's `mod` lines.** Formatting `ui/mod.rs` rewrites every
-  child module, and `queue.rs` on `feat/gpui-native` is not rustfmt-clean: `git checkout` what you
-  did not touch before committing (2026-12-04).
+  child module: `git checkout` what you did not touch before committing (2026-12-04).
 - **A text effect GPUI lacks (a sweep, a letter that grows, a text shadow) is painted over one
   `StyledText`, never built from split spans.** Lay the text out once; a canvas reads its
   `TextLayout` (`line_layouts()`, glyph positions) and calls `paint_glyph` at the same pen
@@ -924,3 +923,6 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   `splice`. When rows leave and come in at several places at once (a poll), splice each one: one
   splice across all of them moves the reader to its start (`relist` in `review/model.rs`),
   and a row put in at the very top needs a `scroll_to` back to 0 to be seen (2026-12-23).
+- **Time a start with nothing cached.** The second start of the day hid 2.5 s of font reading. Drop the
+  files from the page cache first (`posix_fadvise` with `DONTNEED` on the binary, its libraries and
+  the fonts), keep the binary off a RAM disk, and read `window up ms=` in the log (D149, 2026-12-24).

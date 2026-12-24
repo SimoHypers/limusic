@@ -8,20 +8,8 @@ same screen. One item per PR, opened into `dev`. Tick it in your PR with the com
 touches this list needs no issue.
 Ticked items carry the commit that built them; a bare tick predates the list.
 
-Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Lyrics editor and Limusic Lyrics at
-the review fixes merge, 2026-12-23; Shell and Settings › Appearance at
-the app icon merge, 2026-12-23; the album, playlist and
-artist pages and the Now playing button's setting, at the row actions merge, 2026-12-22; memory under Engine, at the GPU memory merge, 2026-12-22; Arabic in the picker and right-aligned paragraphs, at the
-Arabic merge, 2026-12-22; text that reads from the right, everywhere, at the
-right-to-left merge, 2026-12-22; Settings › Appearance, the Player bar,
-mini player and Theater mode's seek and volume at the Material You merge, 2026-12-22; Keyboard shortcuts,
-Settings and System integration rechecked at the global hotkeys merge, 2026-12-18; Shell, Keyboard
-shortcuts and Settings › Appearance at the zoom merge, 2026-12-18; Home and History rechecked at
-the Edit Home merge, 2026-12-18; Home, Search and the detail pages at the See all merge,
-2026-12-18; the album, playlist and artist pages at the suggestions merge, 2026-12-18; Library, the album, playlist and artist pages and Settings at the classic carry merge, 2026-12-19; Test builds at the switch-back and Limusic Beta merges, 2026-12-19; Shell, Settings and System integration at the startup and window merge, 2026-12-19; Shell, Settings and System integration at the changelog and notifications merge, 2026-12-19; Lyrics and Settings › Playback at the lyric styling merge, 2026-12-19; Settings and the Now playing view at the lyric settings merge, 2026-12-18; Player bar and Theater mode at the output device merge,
-2026-12-18; System integration and Settings at the device link merge, 2026-12-18; Lyrics editor and Limusic Lyrics at the review page merge, 2026-12-16; Platforms rechecked; Shell,
-Settings and System integration at the updater merge the same day; Library as of 2026-12-14; the
-rest as of 2026-12-12, 38e4b1e4).
+Every area was last checked against the Tauri app between 2026-12-12 and 2026-12-23, as its work
+merged. A ticked item's commit says when.
 
 ## Overview
 

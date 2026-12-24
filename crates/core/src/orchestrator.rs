@@ -151,7 +151,7 @@ pub struct Orchestrator {
 const WEB_REMIX_BLACKLIST_TTL: Duration = Duration::from_secs(30 * 60);
 
 /// How often the off-hot-path self-heal may run. It deletes the session PoToken, the cached
-/// `player.js` and the cipher webview, so re-running it per failed probe is expensive; and the
+/// `player.js` and the cipher's isolate, so re-running it per failed probe is expensive; and the
 /// probe it reacts to cannot tell a stale signature from a video whose URL googlevideo simply caps
 /// (see `validate_stream` and KNOWN-ISSUES KI-11), so most of what used to trigger it was not
 /// evidence about the cipher at all. Matches `cipher::config`'s own registry cooldown.
@@ -257,7 +257,7 @@ impl Orchestrator {
         let sts = self.cipher.signature_timestamp().await;
 
         // 2. Session PoToken for the main web client's /player body (context/04). Cached in Rust
-        // with its TTL, so this is usually free; may be None (timeout / broken webview) —
+        // with its TTL, so this is usually free; may be None (timeout / broken BotGuard):
         // degrade gracefully.
         let main_client = self.clients.get(MAIN_CLIENT);
         // The token belongs to the *session*, not to WEB_REMIX. Gating the mint on the main
@@ -475,7 +475,7 @@ impl Orchestrator {
             }
 
             // Resolve the URL: direct, else decipher (context/05). A ciphered format with no
-            // working cipher webview lands here, and for an upload that is fatal: every client on
+            // working cipher lands here, and for an upload that is fatal: every client on
             // its chain is a web client, so the whole chain produces nothing and the user sees
             // "sign-in needed" for what is really a broken extraction runtime. Issues #71/#128.
             let Some(mut url) = self.find_url(format, video_id).await else {

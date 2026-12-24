@@ -201,6 +201,13 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
         wait_for_tray(cx);
     } else {
         let window = main_window(models, bounds, video, cx).expect("could not open the window");
+        // In every log, for a report that says the app is slow to open.
+        let _ = window.update(cx, |_, window, _| {
+            window.on_next_frame(|_, _| {
+                let ms = crate::uptime().map(|t| t.as_millis() as u64);
+                tracing::info!(ms, "window up");
+            })
+        });
         first_shown(window, cx);
     }
 

@@ -35,7 +35,7 @@ use super::widgets::{
 };
 use super::{cards, motion, rating, room, skeleton, toast};
 use crate::i18n::{t, tf};
-use crate::model::{hidden, Library};
+use crate::model::{hidden, Library, LOCAL_MUSIC, YOUR_SONGS, YOUR_UPLOADS};
 use crate::theme;
 
 /// YouTube's own Library ▸ Songs (despite the name) and Uploads ▸ Songs. Both browse like a
@@ -942,16 +942,14 @@ impl LibraryPage {
         self.rescan(cx);
     }
 
-    /// What the tab's play buttons play. The names are the words the web UI hands the engine, which
-    /// "Playing from" shows; the queue is shared between the two apps.
-    // shortcut: those names are English in both apps; translate them once, engine side.
+    /// What the tab's play buttons play, and the name the engine keeps for it.
     fn source(&self) -> Source {
         match self.tab {
-            Tab::Local => (self.local.songs.clone(), None, "Local music".into(), None),
+            Tab::Local => (self.local.songs.clone(), None, LOCAL_MUSIC.into(), None),
             Tab::Uploads => {
-                (self.uploads.items.clone(), None, "Your uploads".into(), self.uploads.more.clone())
+                (self.uploads.items.clone(), None, YOUR_UPLOADS.into(), self.uploads.more.clone())
             }
-            _ => (self.songs.items.clone(), None, "Your songs".into(), self.songs.more.clone()),
+            _ => (self.songs.items.clone(), None, YOUR_SONGS.into(), self.songs.more.clone()),
         }
     }
 

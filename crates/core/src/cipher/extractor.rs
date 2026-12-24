@@ -1,11 +1,11 @@
 //! `FunctionNameExtractor` (context/05 §2) — find, inside a fetched `player.js`, the
 //! signature-timestamp and the *names* of the signature-decipher and `n`-transform functions.
 //!
-//! Because the cipher webview runs YouTube's OWN `player.js`, we only need to NAME the entry
+//! Because the cipher's isolate runs YouTube's OWN `player.js`, we only need to NAME the entry
 //! functions, not reimplement their bodies. Modern (2025+) player.js is Q-array obfuscated, so
 //! regex name-finding is best-effort and can false-match in ~2.8 MB of code (context/05). The
 //! reliable path is the config table ([`super::config`], `isHardcoded`); regex is the fallback,
-//! and a webview brute-force ([`build_injection`] + the harness discovery script) is the net for
+//! and a brute-force search inside it ([`build_injection`] + the harness discovery script) is the net for
 //! the `n` function. STS extraction, by contrast, is a simple and reliable literal search.
 
 use regex::Regex;

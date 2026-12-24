@@ -405,10 +405,9 @@ impl Engine {
         // covers any normal song, so continuous playback keeps one isolate, and the memory still
         // comes back ten minutes after the user stops listening.
         //
-        // The cipher webview rides the same tick, for the same reason: it is a whole
-        // `WebKitWebProcess` (91 MiB PSS / 234 MiB RSS measured on Fedora) held for two functions
-        // that run once per track resolve. Not on Windows, where rebuilding it freezes the app:
-        // see `CipherDeobfuscator::teardown_if_idle` (issue #288).
+        // The cipher's isolate rides the same tick, for the same reason: it is held for two
+        // functions that run once per track resolve. Windows is skipped, a leftover: see
+        // `CipherDeobfuscator::teardown_if_idle`.
         rt::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_secs(30)).await;

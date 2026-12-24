@@ -124,6 +124,9 @@ fn main() {
     STARTED.get_or_init(std::time::Instant::now);
     init_logging(&data_dir);
     tracing::info!("limusic-native {}", version());
+    // First of the slow things, so it is done by the time the window asks for a font.
+    #[cfg(target_os = "linux")]
+    cosmic_text::FontSystem::preload(data_dir.join("system-fonts.list"));
     // `limusic-native <link>` opens it once the window is up (#348), through the same channel a
     // second launch and a `limusic://` open use. Skipped in the copy an update starts: that one
     // replays the old argv, and the link it was opened with has already played.
@@ -198,6 +201,7 @@ fn main() {
     }
     app.run(move |cx| {
         gpui_component::init(cx);
+        i18n::translate_kit();
         cx.set_http_client(Arc::new(front::Http));
         theme::load_fonts(cx);
         theme::load_user_fonts(cx);
