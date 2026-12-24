@@ -1354,7 +1354,8 @@
 		"remove": "Quitar de esta playlist",
 		"remove_confirm": "¿Quitar {count}?",
 		"playlists_partial": "Añadido a {done} de {total} playlists. {error}",
-		"play_on_repeat": "Reproducir solo la selección, en bucle"
+		"play_on_repeat": "Reproducir solo la selección, en bucle",
+		"unlike_max": "Las canciones con me gusta se quitan una a la vez, así que elige hasta {count}."
 	},
 	"errors": {
 		"unreachable": "No se pudo conectar con YouTube Music. Comprueba tu conexión.",
