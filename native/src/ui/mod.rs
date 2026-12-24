@@ -555,6 +555,8 @@ pub(crate) fn show_main(cx: &mut App) {
 fn open_link_args(args: Vec<String>, cx: &mut App) {
     show_main(cx);
     let Some(window) = cx.global::<Main>().window else { return };
+    // Not the typed handle: its `update` holds the kit's `Root`, which opening a dialog needs.
+    let window = gpui::AnyWindowHandle::from(window);
     let _ = window.update(cx, |_, window, cx| match palette::launch(&args) {
         palette::Launch::Open(link) => palette::open_link(link, window, cx),
         palette::Launch::Invalid => toast::error(cx, t("dialogs.link.invalid_link")),
