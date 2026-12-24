@@ -182,6 +182,13 @@ pub fn track_menu(
     if !local {
         menu = super::share::copy_entry(menu, super::share::ShareItem::from(song));
     }
+    // The line of artists whole, then each one of several.
+    let linked = song.artist_runs.iter().filter(|r| r.id.is_some()).map(|r| r.text.clone());
+    let names = [song.title.clone(), song.artists.clone()]
+        .into_iter()
+        .chain(linked)
+        .chain(song.album.clone());
+    menu = super::share::copy_names(menu, names, window, cx);
     // Where it sits in your playlist, for a list too long to drag across.
     if let From::Playlist(yours) | From::Picked(_, Some(yours)) = &from {
         let moves = [

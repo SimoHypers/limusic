@@ -13,8 +13,9 @@ use gpui::{
     Corners, Div, Entity, Font, FontFeatures, FontStyle, FontWeight, Hsla, ImageCacheError,
     ImageSource, MouseButton, ObjectFit, Pixels, RenderImage, SharedString, TextRun, Window,
 };
-use gpui_base::{Slider, SliderIndicator, SliderThumb, SliderTrack};
+use gpui_base::{SelectableText, Slider, SliderIndicator, SliderThumb, SliderTrack, TextSelection};
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui_component::menu::{ContextMenu, ContextMenuExt as _};
 use gpui_component::slider::SliderState;
 use gpui_component::tab::Tab;
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
@@ -95,10 +96,41 @@ pub(super) fn clock(secs: f64) -> String {
     }
 }
 
+/// Text the listener can mark and copy (D154), in the style around it: a drag, a double click, then
+/// Ctrl+C or the right-click's Copy, which takes all of it when nothing is marked. In a link, put
+/// `.cursor_pointer()` on it and leave the click alone when it was a [`dragged`].
+pub(super) fn selectable(
+    id: impl Into<gpui::ElementId>,
+    text: impl Into<SharedString>,
+) -> ContextMenu<gpui::Stateful<Div>> {
+    let text = text.into();
+    copyable(id, text.clone(), SelectableText::new("text", text))
+}
+
+/// `inner`, a [`SelectableText`] over `text`, under the I-beam and its right-click's Copy.
+pub(super) fn copyable(
+    id: impl Into<gpui::ElementId>,
+    text: SharedString,
+    inner: SelectableText,
+) -> ContextMenu<gpui::Stateful<Div>> {
+    div().id(id).min_w_0().cursor_text().child(inner).context_menu(move |menu, window, cx| {
+        // Read now: the click on the entry lets go of the selection.
+        let marked = TextSelection::selected_text(window, cx).trim().to_owned();
+        let copy = if marked.is_empty() { text.to_string() } else { marked };
+        menu.item(super::share::copy_text_item(t("settings.about.copy"), copy))
+    })
+}
+
+/// Whether a click was a drag over a link's words, to mark them, and must not follow it.
+pub(super) fn dragged(ev: &ClickEvent) -> bool {
+    matches!(ev, ClickEvent::Mouse(m) if (m.up.position - m.down.position).magnitude() > 3.)
+}
+
 /// The artist line (`ArtistLine.svelte`): each artist with a channel links to its page (lit and
 /// underlined under the pointer), the rest is plain text; with no linked runs, `song.artists`. A
 /// line too long for its box is cut at the end. `fade`: the line's colour, from which a link
-/// fades to the foreground under the pointer, not underlined (the player bar, D72).
+/// fades to the foreground under the pointer, not underlined (the player bar, D72). Without one
+/// the names can be marked and copied; the bar's cannot, its line scrolls and its menu copies.
 pub(super) fn artist_line(id: &'static str, song: &SongItem, fade: Option<Hsla>, cx: &App) -> Div {
     div()
         .min_w_0()
@@ -122,19 +154,29 @@ pub(super) fn artist_copy(
     if !live {
         return line.child(song.artists.clone());
     }
+    let words = |i: usize, link: bool, text: String| match fade {
+        Some(_) => text.into_any_element(),
+        None => selectable((id, i), text).when(link, |d| d.cursor_pointer()).into_any_element(),
+    };
     if !runs.iter().any(|r| r.id.is_some()) {
-        return line.child(div().min_w_0().truncate().child(song.artists.clone()));
+        return line.child(div().min_w_0().truncate().child(words(0, false, song.artists.clone())));
     }
     let fg = cx.theme().foreground;
     line.children(runs.iter().enumerate().map(|(i, r)| {
-        let d = div().id((id, i)).child(r.text.clone());
+        let link = r.id.is_some();
+        let d = div().id((id, i)).child(words(i, link, r.text.clone()));
         let d = if i + 1 == runs.len() { d.min_w_0().truncate() } else { d.flex_none() };
         let Some(artist) = r.id.clone() else { return d.into_any_element() };
         let d = d
             .cursor_pointer()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_, _, cx| {
+            .when(fade.is_some(), |d| {
+                d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            })
+            .on_click(move |ev, _, cx| {
                 cx.stop_propagation();
+                if dragged(ev) {
+                    return;
+                }
                 super::nav::go(super::nav::Page::Artist(artist.clone()), cx)
             });
         match fade {
@@ -145,6 +187,23 @@ pub(super) fn artist_copy(
             None => d.hover(move |s| s.text_color(fg).underline()).into_any_element(),
         }
     }))
+}
+
+/// The album beside the artist line (the player view, theater), a link where it has a page.
+pub(super) fn album_link(
+    id: &'static str,
+    album: String,
+    album_id: Option<String>,
+    fg: Hsla,
+) -> gpui::Stateful<Div> {
+    let words = selectable("words", album).when(album_id.is_some(), |d| d.cursor_pointer());
+    div().id(id).min_w_0().truncate().child(words).when_some(album_id, |d, id| {
+        d.hover(move |s| s.text_color(fg).underline()).on_click(move |ev, _, cx| {
+            if !dragged(ev) {
+                super::nav::go(super::nav::Page::Album(id.clone()), cx)
+            }
+        })
+    })
 }
 
 /// Blank space between a scrolling line and the copy chasing it, in px (`Marquee.svelte`'s GAP).
@@ -450,6 +509,7 @@ pub(super) fn error_state(
     retry: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Div {
     let theme = cx.theme();
+    let id = id.into();
     let offline = super::toast::is_unreachable(msg);
     let (title, body) = if offline {
         (t("errors.offline_title"), t("errors.offline_body"))
@@ -476,8 +536,13 @@ pub(super) fn error_state(
                 .items_start()
                 .gap_1()
                 .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
+                // What went wrong can be copied into a report.
                 .child(
-                    div().max_w(px(448.)).text_sm().text_color(theme.muted_foreground).child(body),
+                    div()
+                        .max_w(px(448.))
+                        .text_sm()
+                        .text_color(theme.muted_foreground)
+                        .child(selectable((id.clone(), "text"), body)),
                 )
                 .child(
                     button(id)

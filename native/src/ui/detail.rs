@@ -2493,7 +2493,7 @@ impl DetailPage {
                         .text_sm()
                         .text_color(fg.opacity(0.8))
                         .when(!open, |d| d.line_clamp(lines).text_ellipsis())
-                        .child(text),
+                        .child(super::widgets::selectable("description", text)),
                 )
                 .when(toggle, |d| {
                     d.child(
@@ -3039,7 +3039,7 @@ pub(super) fn title(text: String, size: f32) -> Div {
         .line_height(px(line))
         .line_clamp(2)
         .text_ellipsis()
-        .child(text)
+        .child(super::widgets::selectable("page-title", text))
 }
 
 /// From this page width the cover sits beside everything; under it, beside the title alone.
@@ -3378,6 +3378,7 @@ pub(super) fn badge(
     cx: &App,
 ) -> AnyElement {
     let (fg, bg) = (cx.theme().foreground, cx.theme().background);
+    let label = label.into();
     div()
         .flex()
         .flex_none()
@@ -3393,7 +3394,7 @@ pub(super) fn badge(
         .font_weight(FontWeight::MEDIUM)
         .text_color(fg.opacity(0.9))
         .child(icon(icon_name).size(px(13.)).text_color(fg.opacity(0.7)))
-        .child(label.into())
+        .child(super::widgets::selectable(label.clone(), label))
         .into_any_element()
 }
 

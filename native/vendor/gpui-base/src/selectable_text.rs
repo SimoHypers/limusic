@@ -1,11 +1,12 @@
 use std::ops::Range;
 
 use gpui::{
-    App, BorderStyle, Bounds, Corners, Edges, Element, ElementId, GlobalElementId, Hitbox,
-    HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId, PaintQuad, Pixels, Point,
-    SharedString, StyledText, TextStyleRefinement, Window, transparent_black,
+    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla,
+    InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, Pixels, SharedString,
+    StyledText, TextLayout, TextStyleRefinement, Window,
 };
 
+use crate::text_selection::press_on_text;
 use crate::{TextSelectionHandle, TextSelectionRegistration, TextSelectionRun};
 
 /// Plain text that participates in the window-scoped [`TextSelection`](crate::TextSelection).
@@ -21,6 +22,8 @@ pub struct SelectableText {
     handle: Option<TextSelectionHandle>,
     text: SharedString,
     styled_text: StyledText,
+    /// LIMUSIC: what draws the text instead of `styled_text`, and its layout.
+    inner: Option<(AnyElement, TextLayout)>,
     document_order: u64,
     text_style: Option<TextStyleRefinement>,
     selection_color: Option<Hsla>,
@@ -47,10 +50,24 @@ impl SelectableText {
             handle,
             styled_text: StyledText::new(text.clone()),
             text,
+            inner: None,
             document_order: 0,
             text_style: None,
             selection_color: None,
         }
+    }
+
+    /// LIMUSIC: `text` drawn by an element of its own, one with links in it say (an
+    /// `InteractiveText`), whose glyphs are `layout`'s.
+    pub fn over(
+        id: impl Into<ElementId>,
+        text: impl Into<SharedString>,
+        layout: TextLayout,
+        inner: impl IntoElement,
+    ) -> Self {
+        let mut this = Self::new(id, text);
+        this.inner = Some((inner.into_any_element(), layout));
+        this
     }
 
     /// Places this run in reading order among the others sharing its handle.
@@ -78,53 +95,14 @@ impl SelectableText {
         color: Hsla,
         window: &mut Window,
     ) {
-        let (Some(start), Some(end)) = (
-            layout.position_for_index(range.start),
-            layout.position_for_index(range.end),
-        ) else {
-            return;
-        };
-        for bounds in selection_quad_bounds(start, end, layout.bounds(), layout.line_height()) {
-            window.paint_quad(PaintQuad {
-                bounds,
-                background: color.into(),
-                corner_radii: Corners::default(),
-                border_widths: Edges::default(),
-                border_color: transparent_black(),
-                border_style: BorderStyle::default(),
-            });
-        }
+        // LIMUSIC: drawn as `TextView` draws it. From the start's place to the end's, right-to-left text
+        // showed nothing (its end is on the left).
+        let align = window.text_style().text_align;
+        let clip = window.content_mask().bounds;
+        crate::text::paint_selected(layout, align, range, clip, |rect| {
+            window.paint_quad(gpui::fill(rect, color))
+        });
     }
-}
-
-fn selection_quad_bounds(
-    start: Point<Pixels>,
-    end: Point<Pixels>,
-    bounds: Bounds<Pixels>,
-    line_height: Pixels,
-) -> Vec<Bounds<Pixels>> {
-    if start.y == end.y {
-        return vec![Bounds::from_corners(
-            start,
-            Point::new(end.x, end.y + line_height),
-        )];
-    }
-
-    let mut quads = vec![Bounds::from_corners(
-        start,
-        Point::new(bounds.right(), start.y + line_height),
-    )];
-    if end.y > start.y + line_height {
-        quads.push(Bounds::from_corners(
-            Point::new(bounds.left(), start.y + line_height),
-            Point::new(bounds.right(), end.y),
-        ));
-    }
-    quads.push(Bounds::from_corners(
-        Point::new(bounds.left(), end.y),
-        Point::new(end.x, end.y + line_height),
-    ));
-    quads
 }
 
 impl IntoElement for SelectableText {
@@ -158,12 +136,26 @@ impl Element for SelectableText {
             window.with_element_state(
                 global_id.expect("SelectableText must have a stable element id"),
                 |retained: Option<TextSelectionHandle>, _| {
-                    let handle =
-                        retained.unwrap_or_else(|| TextSelectionHandle::new(self.text.clone(), cx));
+                    let handle = retained.unwrap_or_else(|| {
+                        let handle = TextSelectionHandle::new(self.text.clone(), cx);
+                        // LIMUSIC: a field that keeps the focus keeps Ctrl+C for itself.
+                        handle.focus_with(
+                            |window, cx| {
+                                if window.context_stack().iter().any(|c| c.contains("Input")) {
+                                    window.blur(cx);
+                                }
+                            },
+                            cx,
+                        );
+                        handle
+                    });
                     (handle.clone(), handle)
                 },
             )
         });
+        if let Some((inner, _)) = &mut self.inner {
+            return (inner.request_layout(window, cx), handle);
+        }
         let (layout_id, ()) = if let Some(style) = self.text_style.clone() {
             window.with_text_style(Some(style), |window| {
                 self.styled_text
@@ -185,11 +177,21 @@ impl Element for SelectableText {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        self.styled_text
-            .prepaint(global_id, inspector_id, bounds, &mut (), window, cx);
+        // LIMUSIC: the hitbox goes under an inner element's own, so its links keep their pointer.
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+        match &mut self.inner {
+            Some((inner, _)) => {
+                inner.prepaint(window, cx);
+            }
+            None => {
+                self.styled_text
+                    .prepaint(global_id, inspector_id, bounds, &mut (), window, cx)
+            }
+        }
+        // LIMUSIC: in paint order, as a `TextView`: with no order of its own, every text in the
+        // window joined a selection across two of them.
         let registration = TextSelectionRegistration::new(hitbox.clone(), bounds)
-            .with_document_order(self.document_order)
+            .in_paint_order()
             .with_text_bounds(vec![bounds])
             .with_rendered_element(handle, window, cx);
         handle.register(registration, window, cx);
@@ -202,27 +204,44 @@ impl Element for SelectableText {
         inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         handle: &mut Self::RequestLayoutState,
-        _: &mut Self::PrepaintState,
+        hitbox: &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let layout = self.styled_text.layout().clone();
+        let layout = match &self.inner {
+            Some((_, layout)) => layout.clone(),
+            None => self.styled_text.layout().clone(),
+        };
+        // LIMUSIC: text cut to its box is selected as it is drawn.
+        let run = if layout.len() == self.text.len() {
+            TextSelectionRun::new(self.text.clone(), layout.clone(), bounds)
+        } else {
+            TextSelectionRun::new(layout.text(), layout.clone(), bounds).cut_from(self.text.clone())
+        };
         let copy_text_before = handle.projected_copy_text(cx);
         let projection = handle.update_runs(
-            &[
-                TextSelectionRun::new(self.text.clone(), layout.clone(), bounds)
-                    .with_document_order(self.document_order),
-            ],
+            &[run.with_document_order(self.document_order)],
             cx,
         );
         if copy_text_before != handle.projected_copy_text(cx) {
             window.refresh();
         }
+        // LIMUSIC: see `press_on_text`.
+        let hitbox = hitbox.clone();
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+            if phase.bubble() && event.button == MouseButton::Left && hitbox.is_hovered(window) {
+                press_on_text(event, window, cx);
+            }
+        });
         let color = self
             .selection_color
             .unwrap_or_else(|| crate::Theme::global(cx).tokens.colors.selection);
         for range in projection.ranges().iter().flatten().cloned() {
             Self::paint_selection(&layout, range, color, window);
+        }
+        if let Some((inner, _)) = &mut self.inner {
+            inner.paint(window, cx);
+            return;
         }
         self.styled_text.paint(
             global_id,
@@ -242,7 +261,7 @@ mod tests {
 
     use gpui::{
         Bounds, Context, IntoElement, Modifiers, MouseButton, ParentElement as _, Render,
-        Styled as _, TestAppContext, Window, div, point, px, size,
+        Styled as _, TestAppContext, Window, div, point, px,
     };
 
     use super::SelectableText;
@@ -297,6 +316,62 @@ mod tests {
         });
     }
 
+    /// LIMUSIC: names side by side, a title too long for its box, and blank room under them.
+    struct NamesTestView;
+
+    impl Render for NamesTestView {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let inner = gpui::StyledText::new("body");
+            let layout = inner.layout().clone();
+            div()
+                .size_full()
+                .child(TextSelectionLayer)
+                .child(
+                    div()
+                        .flex()
+                        .h(px(30.))
+                        .child(div().flex_none().child(SelectableText::new("a", "Mara")))
+                        .child(div().flex_none().child(SelectableText::new("and", " & ")))
+                        .child(div().flex_none().child(SelectableText::new("b", "Tobin"))),
+                )
+                .child(
+                    div()
+                        .w(px(80.))
+                        .h(px(30.))
+                        .truncate()
+                        .child(SelectableText::new("long", "A title far too long for its box")),
+                )
+                .child(
+                    div()
+                        .h(px(30.))
+                        .child(SelectableText::over("over", "body", layout, inner)),
+                )
+        }
+    }
+
+    #[gpui::test]
+    fn names_cut_text_and_inner_elements_copy_whole(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| NamesTestView);
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+        let mut drag = |from: (f32, f32), to: (f32, f32)| {
+            let at = |p: (f32, f32)| gpui::point(px(p.0), px(p.1));
+            let held = Some(MouseButton::Left);
+            cx.simulate_mouse_down(at(from), MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_move(at(to), held, Modifiers::default());
+            cx.simulate_mouse_up(at(to), MouseButton::Left, Modifiers::default());
+            cx.update(|window, cx| {
+                let _ = window.draw(cx);
+                TextSelection::selected_text(window, cx)
+            })
+        };
+        assert_eq!(drag((1., 10.), (600., 10.)), "Mara & Tobin");
+        assert_eq!(drag((1., 40.), (79., 40.)), "A title far too long for its box");
+        assert_eq!(drag((1., 70.), (300., 70.)), "body");
+        assert_eq!(drag((1., 200.), (300., 10.)), "", "a press off the text");
+    }
+
     struct CopyCallbackTestView {
         handle: TextSelectionHandle,
     }
@@ -342,25 +417,5 @@ mod tests {
         });
 
         assert_eq!(copies.get(), 0);
-    }
-
-    #[test]
-    fn wrapped_selection_paints_full_width_middle_lines() {
-        let bounds = Bounds::new(point(px(10.), px(20.)), size(px(100.), px(100.)));
-        let quads = super::selection_quad_bounds(
-            point(px(40.), px(20.)),
-            point(px(30.), px(80.)),
-            bounds,
-            px(20.),
-        );
-
-        assert_eq!(
-            quads,
-            vec![
-                Bounds::from_corners(point(px(40.), px(20.)), point(px(110.), px(40.))),
-                Bounds::from_corners(point(px(10.), px(40.)), point(px(110.), px(80.))),
-                Bounds::from_corners(point(px(10.), px(80.)), point(px(30.), px(100.))),
-            ]
-        );
     }
 }
