@@ -14,7 +14,6 @@ export interface RepoInfo {
   rpm: string | null
   appimage: string | null
   exe: string | null
-  msi: string | null
   dmg: string | null
   androidVersion: string | null
   apk: string | null
@@ -29,7 +28,6 @@ const empty: RepoInfo = {
   rpm: null,
   appimage: null,
   exe: null,
-  msi: null,
   dmg: null,
   androidVersion: null,
   apk: null,
@@ -56,7 +54,6 @@ export function useGitHub(): RepoInfo {
           rpm: find(d.assets, n => n.endsWith('.rpm')),
           appimage: find(d.assets, n => n.endsWith('.AppImage')),
           exe: find(d.assets, n => n.endsWith('.exe')),
-          msi: find(d.assets, n => n.endsWith('.msi')),
           dmg: find(d.assets, n => n.endsWith('.dmg')),
         })),
       )
