@@ -32,6 +32,7 @@ use limusic_core::import::{
 use limusic_core::spotify::{self, ListKind};
 
 use super::nav::{self, Page};
+use super::palette::{open_song, How};
 use super::stats::Dates;
 use super::tracks::Hi;
 use super::widgets::{button, cover, icon, icon_button, placeholder, thumb};
@@ -369,8 +370,8 @@ fn readable(path: &Path) -> bool {
 }
 
 /// A Spotify link from Ctrl+K or the titlebar's field (`openSpotifyLink`): a playlist goes to the
-/// import, a track plays with its radio, an album or artist opens its YouTube Music page.
-pub(super) fn open_link(link: String, window: &mut Window, cx: &mut App) {
+/// import, a track does what `how` says, an album or artist opens its YouTube Music page.
+pub(super) fn open_link(link: String, how: How, window: &mut Window, cx: &mut App) {
     toast::info(cx, t("import.resolving"));
     let st = nav::state(cx);
     let asked = link.clone();
@@ -382,7 +383,9 @@ pub(super) fn open_link(link: String, window: &mut Window, cx: &mut App) {
             Ok(Resolved::Playlist) => {
                 let _ = win.update(cx, |_, window, cx| open(Some(link), window, cx));
             }
-            Ok(Resolved::Song { song }) => nav::start_radio(cx, "song", song.video_id, None),
+            Ok(Resolved::Song { song }) => {
+                open_song(song.video_id.clone(), Some(*song), None, how, cx)
+            }
             Ok(Resolved::Album { id }) => nav::go(Page::Album(id), cx),
             Ok(Resolved::Artist { id }) => nav::go(Page::Artist(id), cx),
             Err(e) => {

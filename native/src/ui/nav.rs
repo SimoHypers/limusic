@@ -363,16 +363,25 @@ pub fn enqueue(
     from: Option<String>,
     more: Option<String>,
 ) {
-    try_run(cx, move |st| async move {
-        let n = songs.len();
-        if next {
-            st.play_next(songs, from).await;
-        } else {
-            st.add_to_queue(songs, from, more).await;
-        }
-        // A guest's songs go to the host as suggestions, which the engine says itself.
-        Ok((!st.lt.is_guest().await).then(|| queued_toast(n, next)))
-    });
+    try_run(cx, move |st| async move { Ok(add(&st, songs, next, from, more).await) });
+}
+
+/// Queue `songs`, next or at the end. Answers the toast to show, if any.
+pub async fn add(
+    st: &Arc<AppState>,
+    songs: Vec<innertube::SongItem>,
+    next: bool,
+    from: Option<String>,
+    more: Option<String>,
+) -> Option<String> {
+    let n = songs.len();
+    if next {
+        st.play_next(songs, from).await;
+    } else {
+        st.add_to_queue(songs, from, more).await;
+    }
+    // A guest's songs go to the host as suggestions, which the engine says itself.
+    (!st.lt.is_guest().await).then(|| queued_toast(n, next))
 }
 
 pub fn queued_toast(n: usize, next: bool) -> String {

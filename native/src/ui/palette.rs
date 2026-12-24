@@ -7,7 +7,8 @@
 //!
 //! It is also the way in by link (`LinkDialog.svelte`, #63): a pasted YouTube Music or room link
 //! is one row that opens it, and a link already on the clipboard is offered before anything is
-//! typed, so a copied link opens with Ctrl+K and Enter.
+//! typed, so a copied link opens with Ctrl+K and Enter. A song's link asks what to do with it
+//! while a queue is there to lose ([`How`]).
 
 use std::cell::RefCell;
 use std::time::Duration;
@@ -22,7 +23,9 @@ use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::skeleton::Skeleton;
 use gpui_component::{ActiveTheme as _, WindowExt as _};
 use innertube::models::browse::SearchSuggestions;
+use innertube::SongItem;
 use limusic_core::listentogether::invite;
+use limusic_core::pages;
 use limusic_core::spotify;
 use limusic_core::ytlink::{self, LinkTarget};
 
@@ -39,13 +42,35 @@ thread_local! {
     static OPEN: RefCell<Option<WeakEntity<Palette>>> = const { RefCell::new(None) };
 }
 
+fn is_open() -> bool {
+    OPEN.with_borrow(|o| o.as_ref().is_some_and(|w| w.upgrade().is_some()))
+}
+
 /// Ctrl+K: open the palette, or shut it when it is open (the key that opened it dismisses it).
 pub(super) fn toggle(window: &mut Window, cx: &mut App) {
-    if OPEN.with_borrow(|o| o.as_ref().is_some_and(|w| w.upgrade().is_some())) {
+    if is_open() {
         window.close_dialog(cx);
         return;
     }
-    let view = cx.new(|cx| Palette::new(window, cx));
+    // Read once, as it opens: the clipboard is the user's, and only a link is ever offered.
+    let copied = Offer::copied(cx);
+    open(copied, window, cx);
+}
+
+/// A link handed in from outside: opened, or offered in the palette when there is a choice to make.
+pub(super) fn hand_in(text: &str, link: Link, window: &mut Window, cx: &mut App) {
+    let offer = Offer::new(text, link, false, cx);
+    if let [how] = offer.hows[..] {
+        return open_link(offer.link, how, window, cx);
+    }
+    if is_open() {
+        window.close_dialog(cx);
+    }
+    open(Some(offer), window, cx);
+}
+
+fn open(offered: Option<Offer>, window: &mut Window, cx: &mut App) {
+    let view = cx.new(|cx| Palette::new(offered, window, cx));
     OPEN.with_borrow_mut(|o| *o = Some(view.downgrade()));
     window.open_dialog(cx, move |dialog, window, cx| {
         let theme = cx.theme();
@@ -67,18 +92,18 @@ pub(super) fn toggle(window: &mut Window, cx: &mut App) {
 /// A row Enter and the arrows can land on, in the order they are drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Pick {
-    /// The link typed, or the one on the clipboard while nothing is.
-    Link,
+    /// The link typed, or the one offered while nothing is, opened this way.
+    Link(How),
     Item(usize),
     Query(usize),
     All,
 }
 
-/// The rows: matching items, then completions, then "All results" once a search can run. A link
-/// is the only row: searching YouTube for a URL finds nothing.
-fn picks(link: bool, items: usize, queries: usize, searchable: bool) -> Vec<Pick> {
-    if link {
-        return vec![Pick::Link];
+/// The rows: matching items, then completions, then "All results" once a search can run. A link's
+/// (`hows`) are the only ones: searching YouTube for a URL finds nothing.
+fn picks(hows: &[How], items: usize, queries: usize, searchable: bool) -> Vec<Pick> {
+    if !hows.is_empty() {
+        return hows.iter().copied().map(Pick::Link).collect();
     }
     (0..items)
         .map(Pick::Item)
@@ -106,11 +131,131 @@ pub(super) fn link_of(text: &str) -> Option<Link> {
     ytlink::parse(text).map(Link::Yt)
 }
 
+/// What to do with a link.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum How {
+    /// All there is to do with a page or a room. A song plays with its radio behind it.
+    Open,
+    /// At once, the queue carrying on after it.
+    Now,
+    Next,
+    Last,
+    /// At once, its radio in place of the queue.
+    Radio,
+}
+
+/// A song's link opened over a queue asks what to do with it, keeping the queue first: playing it
+/// as `Open` does would replace what the listener lined up. `now`: this computer's own queue plays,
+/// the only one a song can cut into. A guest owns no queue, so it can only add to the room's.
+fn hows(song: bool, queue: bool, now: bool, guest: bool) -> Vec<How> {
+    match (song, guest) {
+        (true, true) => vec![How::Next, How::Last],
+        (true, false) if queue && now => vec![How::Now, How::Next, How::Last, How::Radio],
+        (true, false) if queue => vec![How::Next, How::Last, How::Radio],
+        _ => vec![How::Open],
+    }
+}
+
+impl How {
+    /// Its row in a list of them: the icon, the label, and what becomes of the queue where the
+    /// label does not say.
+    pub(super) fn face(self) -> (&'static str, String, Option<String>) {
+        let queue = |key| Some(t(key));
+        match self {
+            How::Open => ("Link04Icon", t("dialogs.link.title"), None),
+            How::Now => ("PlayIcon", t("dialogs.link.play_now"), queue("dialogs.link.keeps_queue")),
+            How::Next => ("ArrowUpNarrowWideIcon", t("player.play_next"), None),
+            How::Last => ("ArrowDownWideNarrowIcon", t("player.add_to_queue"), None),
+            How::Radio => {
+                ("Radio02Icon", t("player.start_radio"), queue("dialogs.link.replaces_queue"))
+            }
+        }
+    }
+}
+
+/// A link in a search field, on the clipboard or handed in from outside, and what can be done
+/// with it.
+#[derive(Clone)]
+pub(super) struct Offer {
+    text: String,
+    pub(super) link: Link,
+    /// Found on the clipboard, not typed.
+    pub(super) copied: bool,
+    /// Never empty. More than one is a row each under the link's own.
+    pub(super) hows: Vec<How>,
+}
+
+impl Offer {
+    pub(super) fn new(text: &str, link: Link, copied: bool, cx: &App) -> Self {
+        let song = matches!(&link, Link::Yt(LinkTarget { kind: "song", .. }))
+            || matches!(link, Link::Spotify(_, spotify::LinkKind::Track));
+        let hows = hows(
+            song,
+            song && has_queue(cx),
+            !super::devices::model(cx).read(cx).remote(),
+            together::model(cx).read(cx).is_guest(),
+        );
+        Offer { text: text.trim().to_owned(), link, copied, hows }
+    }
+
+    pub(super) fn typed(text: &str, cx: &App) -> Option<Self> {
+        link_of(text).map(|link| Self::new(text, link, false, cx))
+    }
+
+    pub(super) fn copied(cx: &App) -> Option<Self> {
+        let text = cx.read_from_clipboard()?.text()?;
+        link_of(&text).map(|link| Self::new(&text, link, true, cx))
+    }
+
+    /// What the link is, over the link itself: the row that opens it, or the heading of its rows.
+    pub(super) fn face(&self, tile: f32, cx: &App) -> [AnyElement; 2] {
+        let (primary, muted) = (cx.theme().primary, cx.theme().muted_foreground);
+        let title = t(if self.copied && self.hows == [How::Open] {
+            "dialogs.link.open_copied"
+        } else {
+            "dialogs.link.title"
+        });
+        let line = format!("{} · {}", link_kind(&self.link), self.text);
+        [
+            div()
+                .size(px(tile))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(theme::radius_md())
+                .bg(primary.opacity(0.12))
+                .child(icon("Link04Icon").size(px(tile / 2.)).text_color(primary))
+                .into_any_element(),
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
+                .child(div().text_xs().text_color(muted).truncate().child(line))
+                .into_any_element(),
+        ]
+    }
+}
+
+/// Whether a queue is there to lose. A link can start the app, before the last session's queue is
+/// put back: the saved one counts.
+fn has_queue(cx: &App) -> bool {
+    let ui = cx.global::<nav::Ui>();
+    ui.playback.read(cx).now.is_some()
+        || ui
+            .state
+            .db
+            .get_setting("queue_json")
+            .and_then(|q| serde_json::from_str::<serde_json::Value>(&q).ok())
+            .is_some_and(|q| q["items"].as_array().is_some_and(|rows| !rows.is_empty()))
+}
+
 /// What arguments handed in from outside amount to (`LinkDialog`'s `fromArgs`): a link to open,
 /// arguments that carry no link, or nothing to do.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Launch {
-    Open(Link),
+    /// The link, and the text it was.
+    Open(String, Link),
     Invalid,
     Nothing,
 }
@@ -129,30 +274,23 @@ pub(super) fn launch(args: &[String]) -> Launch {
         Link::Spotify(..) => 1,
         Link::Yt(_) => 2,
     };
-    match given.iter().filter_map(|a| link_of(a)).min_by_key(rank) {
-        Some(link) => Launch::Open(link),
+    match given.iter().filter_map(|a| Some((a, link_of(a)?))).min_by_key(|(_, link)| rank(link)) {
+        Some((text, link)) => Launch::Open(text.to_string(), link),
         None => Launch::Invalid,
     }
 }
 
-/// Open what a link points at (`LinkDialog`'s `open`): a song plays with its radio behind it, from
-/// the link's start; a page opens; a room link fills in Listen Together's Join form and leaves the
-/// click on Join to the user, since joining hands the host the player.
-pub(super) fn open_link(link: Link, window: &mut Window, cx: &mut App) {
+/// Open what a link points at (`LinkDialog`'s `open`): a song does what `how` says; a page opens; a
+/// room link fills in Listen Together's Join form and leaves the click on Join to the user, since
+/// joining hands the host the player.
+pub(super) fn open_link(link: Link, how: How, window: &mut Window, cx: &mut App) {
     let target = match link {
         Link::Room(text) => return together::open_invite(text, window, cx),
-        Link::Spotify(text, _) => return super::import::open_link(text, window, cx),
+        Link::Spotify(text, _) => return super::import::open_link(text, how, window, cx),
         Link::Yt(target) => target,
     };
     match target.kind {
-        "song" => {
-            super::toast::info(cx, t("toasts.starting_radio"));
-            nav::open_player(cx);
-            let (id, start) = (target.id, target.start);
-            nav::try_run(cx, move |st| async move {
-                st.start_radio("song", &id, None, start).await.map(|_| None)
-            });
-        }
+        "song" => open_song(target.id, None, target.start, how, cx),
         "album" => nav::go(Page::Album(target.id), cx),
         "artist" => nav::go(Page::Artist(target.id), cx),
         // shortcut: a collaboration invite (`jct`) opens the playlist without the join prompt,
@@ -161,8 +299,40 @@ pub(super) fn open_link(link: Link, window: &mut Window, cx: &mut App) {
     }
 }
 
+/// A link's song, played from the link's `start` or queued. `known` is its row when the caller has
+/// it; YouTube is asked for it otherwise.
+pub(super) fn open_song(
+    id: String,
+    known: Option<SongItem>,
+    start: Option<f64>,
+    how: How,
+    cx: &mut App,
+) {
+    if matches!(how, How::Open | How::Radio) {
+        super::toast::info(cx, t("toasts.starting_radio"));
+        nav::open_player(cx);
+        return nav::try_run(cx, move |st| async move {
+            st.start_radio("song", &id, None, start).await.map(|_| None)
+        });
+    }
+    if how == How::Now {
+        nav::open_player(cx);
+    }
+    nav::try_run(cx, move |st| async move {
+        let song = match known {
+            Some(song) => song,
+            None => pages::song(&st, &id).await.ok_or_else(|| t("dialogs.link.song_failed"))?,
+        };
+        if how == How::Now {
+            st.play_now(song, start).await;
+            return Ok(None);
+        }
+        Ok(nav::add(&st, vec![song], how == How::Next, None, None).await)
+    });
+}
+
 /// The kind a link opens, as its row names it.
-pub(super) fn link_kind(link: &Link) -> String {
+fn link_kind(link: &Link) -> String {
     match link {
         Link::Room(_) => t("dialogs.link.room"),
         Link::Spotify(_, kind) => t(match kind {
@@ -181,7 +351,7 @@ pub(super) fn link_kind(link: &Link) -> String {
 }
 
 /// The arrows wrap at both ends (`loop`).
-fn step(active: usize, n: usize, down: bool) -> usize {
+pub(super) fn step(active: usize, n: usize, down: bool) -> usize {
     if down {
         (active + 1) % n
     } else {
@@ -196,9 +366,10 @@ struct Palette {
     loading: bool,
     found: SearchSuggestions,
     /// What the field holds, when it is a link.
-    link: Option<Link>,
-    /// A link on the clipboard when the palette opened, offered while the field is empty.
-    copied: Option<(String, Link)>,
+    link: Option<Offer>,
+    /// The link the palette opened with, off the clipboard or from outside, offered while the
+    /// field is empty.
+    offered: Option<Offer>,
     /// The lit row, an index into `picks`.
     active: usize,
     /// The arrows moved `active`: the list scrolls it into view on the next draw.
@@ -209,7 +380,7 @@ struct Palette {
 }
 
 impl Palette {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(offered: Option<Offer>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("common.search_placeholder")));
         let _sub = cx.subscribe_in(&input, window, |this, input, ev: &InputEvent, _, cx| {
@@ -222,18 +393,13 @@ impl Palette {
         cx.defer_in(window, |this: &mut Self, window, cx| {
             this.input.update(cx, |i, cx| i.focus(window, cx))
         });
-        // Read once, as it opens: the clipboard is the user's, and only a link is ever offered.
-        let copied = cx
-            .read_from_clipboard()
-            .and_then(|c| c.text())
-            .and_then(|text| link_of(&text).map(|l| (text.trim().to_owned(), l)));
         Palette {
             input,
             query: String::new(),
             loading: false,
             found: SearchSuggestions::default(),
             link: None,
-            copied,
+            offered,
             active: 0,
             reveal: false,
             scroll: ScrollHandle::new(),
@@ -246,18 +412,14 @@ impl Palette {
         self.link.is_none() && self.query.chars().count() >= 2
     }
 
-    /// The link the Link row opens, and the text it shows.
-    fn shown_link(&self) -> Option<(&str, &Link)> {
-        match (&self.link, &self.copied) {
-            (Some(l), _) => Some((self.query.as_str(), l)),
-            (None, Some((text, l))) if self.query.is_empty() => Some((text.as_str(), l)),
-            _ => None,
-        }
+    /// The link the Link rows are for.
+    fn shown_link(&self) -> Option<&Offer> {
+        self.link.as_ref().or(self.offered.as_ref().filter(|_| self.query.is_empty()))
     }
 
     fn picks(&self) -> Vec<Pick> {
-        let link = self.shown_link().is_some();
-        picks(link, self.found.items.len(), self.found.queries.len(), self.searchable())
+        let hows = self.shown_link().map_or(&[][..], |o| &o.hows);
+        picks(hows, self.found.items.len(), self.found.queries.len(), self.searchable())
     }
 
     /// Nothing is asked until typing pauses for 300 ms (opening is itself a keystroke). The old
@@ -267,7 +429,7 @@ impl Palette {
             return;
         }
         self.query = query.clone();
-        self.link = link_of(&query);
+        self.link = Offer::typed(&query, cx);
         self.found = SearchSuggestions::default();
         self.active = 0;
         self.loading = self.searchable();
@@ -320,11 +482,10 @@ impl Palette {
     fn take(&mut self, k: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pick) = self.picks().get(k).copied() else { return };
         let text = match pick {
-            Pick::Link => {
-                let Some((_, link)) = self.shown_link() else { return };
-                let link = link.clone();
+            Pick::Link(how) => {
+                let Some(link) = self.shown_link().map(|o| o.link.clone()) else { return };
                 window.close_dialog(cx);
-                open_link(link, window, cx);
+                open_link(link, how, window, cx);
                 return;
             }
             Pick::Item(i) => {
@@ -382,6 +543,34 @@ impl Palette {
     }
 }
 
+/// What a [`How`]'s row holds: its icon in `mark`, centred under the `tile` of [`Offer::face`] so the
+/// labels line up with its text, its label, and what becomes of the queue.
+pub(super) fn how_face(how: How, tile: f32, mark: gpui::Hsla, cx: &App) -> Vec<AnyElement> {
+    let (glyph, label, queue) = how.face();
+    let mut face = vec![
+        div()
+            .w(px(tile))
+            .flex_none()
+            .flex()
+            .justify_center()
+            .child(icon(glyph).size_4().text_color(mark))
+            .into_any_element(),
+        div().flex_none().child(label).into_any_element(),
+    ];
+    face.extend(queue.map(|q| {
+        div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_right()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .child(q)
+            .into_any_element()
+    }));
+    face
+}
+
 impl Render for Palette {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
@@ -419,9 +608,22 @@ impl Render for Palette {
                     .into_any_element(),
             );
         }
+        // Several things to do with a link: a row each, under what it is.
+        if let Some(offer) = self.shown_link().filter(|o| o.hows.len() > 1) {
+            rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_2()
+                    .pt_1p5()
+                    .pb_2()
+                    .children(offer.face(40., cx))
+                    .into_any_element(),
+            );
+        }
         for (k, pick) in picks.iter().enumerate() {
             let gap = match pick {
-                Pick::Link => false,
                 Pick::Query(0) | Pick::All => !rows.is_empty(),
                 _ => false,
             };
@@ -430,37 +632,20 @@ impl Render for Palette {
             }
             let on = k == self.active;
             let row = match *pick {
-                Pick::Link => {
-                    let (text, link) = self.shown_link().expect("a Link row has its link");
-                    let title = if self.link.is_some() {
-                        "dialogs.link.title"
-                    } else {
-                        "dialogs.link.open_copied"
-                    };
-                    let line = format!("{} · {}", link_kind(link), text);
-                    self.row(("palette-link", 0), k, cx)
+                Pick::Link(How::Open) => {
+                    let offer = self.shown_link().expect("a Link row has its link");
+                    self.row(("palette-link", k), k, cx)
                         .gap_3()
                         .py_1p5()
-                        .child(
-                            div()
-                                .size_10()
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(theme::radius_md())
-                                .bg(cx.theme().primary.opacity(0.12))
-                                .child(icon("Link04Icon").size_5().text_color(cx.theme().primary)),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(div().font_weight(FontWeight::MEDIUM).child(t(title)))
-                                .child(div().text_xs().text_color(muted).truncate().child(line)),
-                        )
+                        .children(offer.face(40., cx))
                         .into_any_element()
                 }
+                Pick::Link(how) => self
+                    .row(("palette-link", k), k, cx)
+                    .gap_3()
+                    .py_2()
+                    .children(how_face(how, 40., if on { fg } else { muted }, cx))
+                    .into_any_element(),
                 Pick::Item(i) => {
                     let item = &self.found.items[i];
                     let menu_item = item.clone();
@@ -568,10 +753,23 @@ mod tests {
 
     #[test]
     fn items_lead_and_all_results_needs_a_query() {
-        assert_eq!(picks(false, 2, 1, true), vec![Item(0), Item(1), Query(0), All]);
-        assert_eq!(picks(false, 0, 0, false), vec![]);
-        assert_eq!(picks(false, 0, 0, true), vec![All]);
-        assert_eq!(picks(true, 2, 1, true), vec![Link]);
+        assert_eq!(picks(&[], 2, 1, true), vec![Item(0), Item(1), Query(0), All]);
+        assert_eq!(picks(&[], 0, 0, false), vec![]);
+        assert_eq!(picks(&[], 0, 0, true), vec![All]);
+        assert_eq!(
+            picks(&[How::Next, How::Last], 2, 1, true),
+            vec![Link(How::Next), Link(How::Last)]
+        );
+    }
+
+    #[test]
+    fn a_song_link_over_a_queue_asks_and_keeps_it_first() {
+        use How::*;
+        assert_eq!(hows(true, true, true, false), [Now, Next, Last, Radio]);
+        assert_eq!(hows(true, false, true, false), [Open], "nothing to lose");
+        assert_eq!(hows(false, true, true, false), [Open], "a page leaves the queue alone");
+        assert_eq!(hows(true, true, false, false), [Next, Last, Radio], "another device plays");
+        assert_eq!(hows(true, false, true, true), [Next, Last], "a guest only adds");
     }
 
     #[test]
@@ -591,34 +789,19 @@ mod tests {
     #[test]
     fn a_launch_opens_the_link_it_carries() {
         let argv = |args: &[&str]| args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
-        let song = |id: &str, start: Option<f64>| {
-            Launch::Open(super::Link::Yt(LinkTarget {
-                kind: "song",
-                id: id.to_owned(),
-                start,
-                collab_token: None,
-            }))
+        let opens = |text: &str, kind: &'static str, id: &str, start: Option<f64>| {
+            let target = LinkTarget { kind, id: id.to_owned(), start, collab_token: None };
+            Launch::Open(text.to_owned(), super::Link::Yt(target))
         };
-        assert_eq!(
-            launch(&argv(&["https://youtu.be/dQw4w9WgXcQ?si=Ab3_x"])),
-            song("dQw4w9WgXcQ", None)
-        );
-        assert_eq!(
-            launch(&argv(&["https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=RDAMx&t=1m30s"])),
-            song("dQw4w9WgXcQ", Some(90.))
-        );
-        assert_eq!(
-            launch(&argv(&["open", "music.youtube.com/playlist?list=PLabc"])),
-            Launch::Open(super::Link::Yt(LinkTarget {
-                kind: "playlist",
-                id: "VLPLabc".to_owned(),
-                start: None,
-                collab_token: None,
-            }))
-        );
+        let short = "https://youtu.be/dQw4w9WgXcQ?si=Ab3_x";
+        assert_eq!(launch(&argv(&[short])), opens(short, "song", "dQw4w9WgXcQ", None));
+        let timed = "https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=RDAMx&t=1m30s";
+        assert_eq!(launch(&argv(&[timed])), opens(timed, "song", "dQw4w9WgXcQ", Some(90.)));
+        let list = "music.youtube.com/playlist?list=PLabc";
+        assert_eq!(launch(&argv(&["open", list])), opens(list, "playlist", "VLPLabc", None));
         assert!(matches!(
             launch(&argv(&["https://limusic.app/listen/#ABC123"])),
-            Launch::Open(super::Link::Room(_))
+            Launch::Open(_, super::Link::Room(_))
         ));
         assert_eq!(launch(&argv(&["--autostart", "-psn_0_12345"])), Launch::Nothing);
         assert_eq!(launch(&argv(&[])), Launch::Nothing);

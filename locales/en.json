@@ -1634,6 +1634,10 @@
 			"invalid_link": "That is not a YouTube Music or Spotify link",
 			"search_or_paste": "Search or paste a link",
 			"open_copied": "Open copied link",
+			"play_now": "Play now",
+			"keeps_queue": "Keeps your queue",
+			"replaces_queue": "Replaces your queue",
+			"song_failed": "Could not load that song",
 			"room": "Listen Together room",
 			"command_menu": "Command menu",
 			"clear": "Clear search"

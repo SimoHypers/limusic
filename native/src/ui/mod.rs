@@ -552,13 +552,15 @@ pub(crate) fn show_main(cx: &mut App) {
 
 /// A link handed in from outside (#348), the window's answer to the Tauri app's `open-link`
 /// (`LinkDialog.svelte`'s `fromArgs`): show the window, then open what the arguments carry the way
-/// the titlebar's field and the palette open a pasted one. Nothing to open, or no link among them,
-/// says so as a paste does.
+/// the titlebar's field and the palette open a pasted one, the palette asking what to do with a
+/// song while there is a queue. Nothing to open, or no link among them, says so as a paste does.
 fn open_link_args(args: Vec<String>, cx: &mut App) {
     show_main(cx);
     let Some(window) = cx.global::<Main>().window else { return };
+    // Not the typed handle: its `update` holds the kit's `Root`, which opening a dialog needs.
+    let window = gpui::AnyWindowHandle::from(window);
     let _ = window.update(cx, |_, window, cx| match palette::launch(&args) {
-        palette::Launch::Open(link) => palette::open_link(link, window, cx),
+        palette::Launch::Open(text, link) => palette::hand_in(&text, link, window, cx),
         palette::Launch::Invalid => toast::error(cx, t("dialogs.link.invalid_link")),
         palette::Launch::Nothing => {}
     });
