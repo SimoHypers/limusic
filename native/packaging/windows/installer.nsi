@@ -23,6 +23,7 @@ SetCompressor /SOLID lzma
 !define DIR "Limusic Native"
 !define EXE "limusic-native.exe"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\LimusicNative"
+!define LINK_KEY "Software\Classes\limusic"
 
 Name "${NAME}"
 OutFile "${OUT}"
@@ -75,6 +76,15 @@ FunctionEnd
 !insertmacro WAIT_FOR_APP ""
 !insertmacro WAIT_FOR_APP "un."
 
+; `limusic://`, which a Listen Together invite's page opens: the same key the classic setup writes. The
+; classic uninstaller deletes it only while it names the classic exe, so the takeover leaves ours.
+!macro OPEN_LINKS_WITH exe
+  WriteRegStr HKCU "${LINK_KEY}" "" "URL:${NAME}"
+  WriteRegStr HKCU "${LINK_KEY}" "URL Protocol" ""
+  WriteRegStr HKCU "${LINK_KEY}\DefaultIcon" "" '"${exe}",0'
+  WriteRegStr HKCU "${LINK_KEY}\shell\open\command" "" '"${exe}" "%1"'
+!macroend
+
 Function .onInit
   StrCpy $Update 0
   ${GetParameters} $R0
@@ -104,6 +114,7 @@ Section
   ; The alphas' and betas' entries, which pointed at the same exe.
   Delete "$SMPROGRAMS\${DIR}.lnk"
   Delete "$SMPROGRAMS\Limusic Beta.lnk"
+  !insertmacro OPEN_LINKS_WITH "$INSTDIR\${EXE}"
 
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${NAME}"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
@@ -135,15 +146,23 @@ Section "Uninstall"
   Delete "$INSTDIR\uninstall.exe"
   ; Only when empty: never a folder the user put something in.
   RMDir "$INSTDIR"
-  ; A classic app still here (Back to the classic app) gets its Start menu entry back: ours has its
-  ; name. Its uninstall entry names the exe in quotes.
+  ; A classic app still here (Back to the classic app) gets its Start menu entry back, ours has its
+  ; name, and the links. Its uninstall entry names the exe in quotes. Links that another program has
+  ; taken since stay with it.
+  ReadRegStr $1 HKCU "${LINK_KEY}\shell\open\command" ""
   ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\limusic" "DisplayIcon"
   StrCpy $0 $0 -1 1
   ${If} $0 != ""
   ${AndIf} ${FileExists} "$0"
     CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$0"
+    ${If} $1 == '"$INSTDIR\${EXE}" "%1"'
+      !insertmacro OPEN_LINKS_WITH "$0"
+    ${EndIf}
   ${Else}
     Delete "$SMPROGRAMS\${NAME}.lnk"
+    ${If} $1 == '"$INSTDIR\${EXE}" "%1"'
+      DeleteRegKey HKCU "${LINK_KEY}"
+    ${EndIf}
   ${EndIf}
   DeleteRegKey HKCU "${UNINST_KEY}"
 SectionEnd

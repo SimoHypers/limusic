@@ -40,8 +40,8 @@ ln -s ../lib/limusic-native/limusic-native "$root/usr/bin/limusic-native"
 ln -s limusic-native "$root/usr/bin/limusic-app"
 install -Dm644 "$HERE/limusic-native.desktop" "$root/usr/share/applications/limusic.desktop"
 # The window's app id: KWin and the portals look for a file of that name. Hidden, and without the
-# window class, so docks match the window to limusic.desktop.
-sed 's/^StartupWMClass=.*/NoDisplay=true/' "$HERE/limusic-native.desktop" \
+# window class, so docks match the window to limusic.desktop, nor `limusic://`, which that one opens.
+sed -e 's/^StartupWMClass=.*/NoDisplay=true/' -e '/^MimeType=/d' "$HERE/limusic-native.desktop" \
   > "$root/usr/share/applications/limusic-native.desktop"
 for icon in 32:32x32 64:64x64 128:128x128 256:128x128@2x 512:icon; do
   install -Dm644 "$ICONS/${icon#*:}.png" "$root/usr/share/icons/hicolor/${icon%%:*}x${icon%%:*}/apps/limusic-native.png"
@@ -114,6 +114,10 @@ mv "$work"/rpm/RPMS/x86_64/limusic-*.rpm "$OUT/limusic-native-x86_64.rpm"
 # One entry in the app menu, not two.
 grep -x NoDisplay=true "$root/usr/share/applications/limusic-native.desktop" >/dev/null \
   || { echo "limusic-native.desktop is not hidden" >&2; exit 1; }
+# One program for a Listen Together invite's link.
+[ "$(grep -lx 'MimeType=x-scheme-handler/limusic;' "$root"/usr/share/applications/*.desktop)" = \
+  "$root/usr/share/applications/limusic.desktop" ] \
+  || { echo "limusic.desktop alone should open limusic://" >&2; exit 1; }
 # What a user installs: each holds the app where the launcher points, and asks for libmpv.
 dpkg-deb -c "$OUT/limusic-native-x86_64.deb" | grep -E ' \./usr/lib/limusic-native/limusic-native$' >/dev/null \
   || { echo "the .deb holds no usr/lib/limusic-native/limusic-native" >&2; exit 1; }

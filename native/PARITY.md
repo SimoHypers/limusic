@@ -556,8 +556,9 @@ Windows and macOS are under [Platforms](#platforms).
       (b0a1861f)
 - [x] Titlebar button with the in-room dot; "joined" and engine notices as toasts (b0a1861f). The
       dot does not ping: a ping redraws the window every frame for as long as the room lasts
-- [ ] Room links from outside (`limusic://listen/...`): needs the URL scheme (a pasted room link
-      already opens from the Ctrl+K palette, D77)
+- [x] Room links from outside (`limusic://listen/...`), an invite page's Open in Limusic: the Windows
+      setup and the .deb and .rpm register them, as the macOS bundle did; an AppImage has them once a
+      launcher tool adds it to the menu, as in the Tauri app
 
 ### Spotify import
 
