@@ -360,6 +360,8 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
 - [x] Dislike, in the mini player and not the bar (6d076d35, D54)
 - [x] Tempo, pitch and reverb: the dialog, its button, and its entry in the player's ⋮ menus
       (87b5b90b)
+- [x] An equalizer, which the Tauri app never had: sliders or free points over the live spectrum,
+      headphone corrections, in the player's ⋮ menus and Settings › Playback (76ebcd12, D150)
 - [x] Refined past the Tauri bar: a card floating over the page, centred in the window with the
       side panels running under it, its edge in the accent; the cover opens the album; buttons grouped (modes with a dot,
       views in a well, the sound) and the tempo dialog in the ⋮ menu; the saved mark by the title;
