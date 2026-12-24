@@ -122,12 +122,12 @@ Discord.
 
 <table>
   <tr>
-    <td><img src="website/src/assets/screen-playlist.webp" alt="A playlist in Limusic"></td>
+    <td><img src="website/src/assets/screen-home.webp" alt="The Limusic home page"></td>
     <td><img src="website/src/assets/screen-lyrics.webp" alt="Word-by-word synced lyrics"></td>
   </tr>
   <tr>
-    <td><img src="website/src/assets/screen-album.webp" alt="An album page, colors adapted to the cover"></td>
-    <td><img src="website/src/assets/screen-video.webp" alt="A music video playing with lyrics alongside"></td>
+    <td><img src="website/src/assets/screen-artist.webp" alt="An artist page with top songs and the latest release"></td>
+    <td><img src="website/src/assets/screen-folders.webp" alt="A folder of playlists and artists"></td>
   </tr>
 </table>
 
@@ -147,7 +147,7 @@ Discord.
 | Linux | `.AppImage` | Self-updating. Needs glibc 2.39+ (Ubuntu 24.04+, Debian 13+, Fedora 40+), libmpv 2 and WebKitGTK 4.1 from your distribution; without libmpv it says which package to install |
 | Linux (Ubuntu/Debian) | `.deb` | No self-update. Needs Ubuntu 24.04+ / Debian 13+; apt pulls the rest in for you |
 | Linux (Fedora) | `.rpm` | No self-update. Needs Fedora 40+; dnf pulls the rest in for you |
-| macOS 15+ (Apple Silicon) | `.dmg` | Self-updating. Unsigned, so the first launch needs `xattr -dr com.apple.quarantine /Applications/limusic.app` |
+| macOS 15+ (Apple Silicon) | `.dmg` | Self-updating. Unsigned, so the first launch needs `xattr -dr com.apple.quarantine /Applications/Limusic.app` |
 | macOS (Intel) | none | Build from source, see [native/README.md](native/README.md#macos-apple-silicon). Untested |
 
 Community-maintained repositories, packaged and updated by their maintainers rather than by this project:

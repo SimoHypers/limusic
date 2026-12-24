@@ -15,6 +15,8 @@ import {
   DiscordIcon,
   Video01Icon,
   Minimize01Icon,
+  Mic01Icon,
+  ChartHistogramIcon,
   MaximizeScreenIcon,
   ComputerIcon,
   HistoryIcon,
@@ -42,9 +44,10 @@ import SpotlightCard from '@/components/SpotlightCard'
 import { useGitHub, detectOS, REPO_URL, RELEASES_URL, ANDROID_REPO_URL, ANDROID_RELEASES_URL } from '@/lib/github'
 
 import logo from '@/assets/logo.png'
-import screenPlaylist from '@/assets/screen-playlist.webp'
+import screenHome from '@/assets/screen-home.webp'
 import screenLyrics from '@/assets/screen-lyrics.webp'
-import screenAlbum from '@/assets/screen-album.webp'
+import screenArtist from '@/assets/screen-artist.webp'
+import screenFolders from '@/assets/screen-folders.webp'
 import screenVideo from '@/assets/screen-video.webp'
 import screenTogether from '@/assets/screen-listen-together.webp'
 import screenMini from '@/assets/screen-mini.webp'
@@ -57,7 +60,7 @@ const WEBLATE_URL = 'https://hosted.weblate.org/engage/limusic/'
 const AUR_URL = 'https://aur.archlinux.org/packages/limusic-bin'
 const KOFI_URL = 'https://ko-fi.com/simohypers'
 const DISCORD_URL = 'https://discord.gg/jWWydPV3FF'
-const BUILD_DOCS_URL = `${REPO_URL}/blob/master/docs/BUILD-PLATFORMS.md`
+const BUILD_DOCS_URL = `${REPO_URL}/blob/master/native/README.md#macos-apple-silicon`
 
 const FEATURES = [
   {
@@ -68,7 +71,7 @@ const FEATURES = [
   {
     icon: DashboardSpeed01Icon,
     title: 'Light on your PC',
-    body: 'A native Rust core instead of a bundled browser. Opens fast, sips memory, and keeps your fans quiet.',
+    body: 'Version 2.0 draws its own window, with no browser engine behind it. It opens fast, scrolls smoothly and uses about half the memory of the old app.',
   },
   {
     icon: AudioWave01Icon,
@@ -98,12 +101,12 @@ const FEATURES = [
   {
     icon: PaintBoardIcon,
     title: 'Make it yours',
-    body: 'Accent palettes, custom colors, your own fonts, corner roundness, even the app icon. Or let all of it follow the album cover that is playing.',
+    body: 'Accent palettes, custom colors, your own fonts, corner roundness, even the app icon. Or let the colors follow the album cover that is playing.',
   },
   {
     icon: TranslateIcon,
     title: 'Speaks your language',
-    body: 'The desktop app ships in 18 languages, from Spanish and German to Japanese and Tamil, translated by its users on Weblate.',
+    body: 'The desktop app ships in more than 25 languages, from Spanish and German to Japanese and Tamil, translated by its users on Weblate.',
   },
 ]
 
@@ -112,10 +115,12 @@ const EXTRAS = [
   { icon: LastFmIcon, label: 'Last.fm + ListenBrainz scrobbling' },
   { icon: DiscordIcon, label: 'Discord Rich Presence' },
   { icon: Video01Icon, label: 'Music videos' },
+  { icon: Mic01Icon, label: 'Karaoke' },
   { icon: MaximizeScreenIcon, label: 'Theater mode' },
   { icon: Minimize01Icon, label: 'Mini player' },
   { icon: ComputerIcon, label: 'System tray' },
   { icon: HistoryIcon, label: 'Play history' },
+  { icon: ChartHistogramIcon, label: 'Listening stats' },
   { icon: RefreshIcon, label: 'Auto-updates' },
 ]
 
@@ -123,37 +128,44 @@ const SCREENS = [
   {
     eyebrow: 'Lyrics',
     title: 'Sing every word',
-    body: 'Synced lyrics stay locked to the music, word by word where the source has the timings. Nine sources are tried in order, starting with Limusic Lyrics, which listeners sync themselves, so coming up empty is rare, and matching goes by the track’s exact length rather than its title.',
+    body: 'Synced lyrics stay locked to the music, word by word where the source has the timings. Nine sources are tried in order, starting with Limusic Lyrics, which listeners sync themselves, so coming up empty is rare, and matching goes by the track’s exact length rather than its title. Karaoke takes the vocals out, right on your computer.',
     img: screenLyrics,
     alt: 'Limusic showing word-by-word synced lyrics beside the album cover',
   },
   {
     eyebrow: 'Browse',
     title: 'Go down the rabbit hole',
-    body: 'Albums, artists, singles, moods and mixes: the whole YouTube Music catalog in a native window. Results preview as you type, Ctrl+K searches from any page, and the colors follow whatever is playing.',
-    img: screenAlbum,
-    alt: 'An album page in Limusic with the track list and play counts',
+    body: 'Albums, artists, singles, moods and mixes: the whole YouTube Music catalog. Results preview as you type, Ctrl+K searches from any page, and the colors follow whatever is playing.',
+    img: screenArtist,
+    alt: 'An artist page in Limusic with the top songs and the latest release',
+  },
+  {
+    eyebrow: 'New in 2.0',
+    title: 'Your library, your order',
+    body: 'Put playlists, albums, artists and songs in folders, and give each folder its own picture. Pick what Home and the sidebar show, and drag it into the order you like.',
+    img: screenFolders,
+    alt: 'A folder of playlists and albums in Limusic, with the sidebar open',
   },
   {
     eyebrow: 'Video',
     title: 'Watch it when you feel like it',
-    body: 'Turn music videos on and the video plays where the artwork usually sits, with the same gapless audio leading. One click in the corner puts the cover back for the rest of the session.',
+    body: 'Turn music videos on and the video plays where the artwork usually sits, with the same gapless audio leading. The Song and Video switch brings the cover back whenever you want it.',
     img: screenVideo,
-    alt: 'A music video playing in Limusic with lyrics alongside it',
+    alt: 'A music video playing in Limusic, with the switch between song and video above it',
   },
   {
     eyebrow: 'Together',
     title: 'Press play with friends',
     body: 'Start a Listen Together session and send one invite code. Every play, skip and queue change stays in sync, and everyone streams their own audio, so the room only relays the controls.',
     img: screenTogether,
-    alt: 'The Listen Together dialog in Limusic',
+    alt: 'A Listen Together room in Limusic with friends in it',
   },
   {
     eyebrow: 'Mini player',
     title: 'Out of the way, still there',
-    body: 'Shrink the window to a strip with the artwork, the transport and the lyrics, and keep it on top while you work. Or go the other way with theater mode, fullscreen cover on one side, lyrics on the other.',
+    body: 'Shrink the window to a small card with the artwork, the controls, and the queue or the lyrics. On Windows and macOS it stays on top while you work. Or go the other way with theater mode: the whole screen, cover on one side, lyrics on the other.',
     img: screenMini,
-    alt: 'The Limusic mini player floating over a desktop, showing lyrics',
+    alt: 'The Limusic mini player floating over a desktop, showing the next songs',
     narrow: true,
   },
 ]
@@ -282,7 +294,7 @@ function Hero({
       <div className="relative mx-auto max-w-6xl px-4 pt-36 pb-20 text-center sm:px-6 sm:pt-44">
         <FadeContent duration={800}>
           <p className="mx-auto mb-6 w-fit rounded-full border border-white/10 bg-white/5 px-4 py-1.5 text-xs tracking-widest text-muted-foreground uppercase">
-            Free · Open source · Desktop &amp; Android
+            {android ? 'Free · Open source · Desktop & Android' : 'New: Limusic 2.0 · Free · Open source'}
           </p>
         </FadeContent>
 
@@ -302,6 +314,7 @@ function Hero({
               : 'Limusic is a lightweight YouTube Music player for your computer and your phone.'}{' '}
             Search anything, hit play, and listen without ads, with your playlists, your library,
             synced lyrics and friends listening along.
+            {!android && ' Version 2.0 is a new native app for Linux, Windows and macOS.'}
           </p>
         </FadeContent>
 
@@ -335,10 +348,10 @@ function Hero({
               <Phones />
             ) : (
               <img
-                src={screenPlaylist}
-                alt="Limusic playing a playlist, with the sidebar and track list open"
+                src={screenHome}
+                alt="The Limusic home page, with the sidebar open and a song playing"
                 width={1920}
-                height={1036}
+                height={1080}
                 className="w-full rounded-xl border border-white/10 shadow-[0_0_120px_-24px_var(--primary-bright)]"
               />
             )}
@@ -501,22 +514,19 @@ function Download({ info, os }: { info: ReturnType<typeof useGitHub>; os: string
       icon: PackageIcon,
       detected: os === 'linux',
       links: [
-        { label: '.AppImage, any distro', href: info.appimage },
+        { label: '.AppImage, most distros', href: info.appimage },
         { label: '.deb, Ubuntu and Debian', href: info.deb },
-        { label: '.rpm, Fedora and RHEL', href: info.rpm },
+        { label: '.rpm, Fedora', href: info.rpm },
         { label: 'AUR, Arch Linux', href: AUR_URL },
       ],
-      note: 'Only the AppImage updates itself. All builds need glibc 2.39 or newer (Ubuntu 24.04+, Debian 13+, Fedora 40+), and the rpm needs mpv-libs installed.',
+      note: 'Needs Ubuntu 24.04, Debian 13, Fedora 40 or newer (glibc 2.39). The AppImage updates itself and uses your system’s libmpv 2 and WebKitGTK 4.1. The .deb and .rpm install those for you, and you update them by downloading the new one.',
     },
     {
       os: 'Windows',
       icon: WindowsOldIcon,
       detected: os === 'windows',
-      links: [
-        { label: 'Installer (.exe)', href: info.exe },
-        { label: 'MSI package', href: info.msi },
-      ],
-      note: 'The installer updates itself. The MSI is a plain install with no auto-update.',
+      links: [{ label: 'Installer (.exe)', href: info.exe }],
+      note: 'For Windows 10 and 11. No admin rights needed, and the app updates itself.',
     },
     {
       os: 'macOS',
@@ -528,10 +538,10 @@ function Download({ info, os }: { info: ReturnType<typeof useGitHub>; os: string
       ],
       note: (
         <>
-          The app updates itself, but it is not signed with an Apple certificate, so the first launch
-          needs one Terminal command:{' '}
+          Needs macOS 15 or newer. The app updates itself, but it is not signed with an Apple
+          certificate, so the first launch needs one Terminal command:{' '}
           <code className="rounded bg-white/10 px-1 py-0.5 text-[11px] break-all">
-            xattr -dr com.apple.quarantine /Applications/limusic.app
+            xattr -dr com.apple.quarantine /Applications/Limusic.app
           </code>
         </>
       ),

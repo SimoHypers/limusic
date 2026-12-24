@@ -17,14 +17,14 @@ Windows and macOS help most: nobody on the project develops there.
 
 ## Try it
 
-### Preview releases
+### Releases
 
-Preview builds are on the [releases page](https://github.com/SimoHypers/limusic/releases), tagged
-`native-v…` and marked Pre-release. Download your system's file and install it as the table below
-says. When a newer preview comes out, the app offers it in a banner and in Settings, About, then
-downloads it, checks its signature, installs it the same way and restarts. A copy that cannot
-replace itself (a .deb or .rpm install, macOS in a folder you cannot write to, a test build's loose
-folder) links to the download instead.
+Every version is on the [releases page](https://github.com/SimoHypers/limusic/releases): the ones
+for everyone (`v2.0.0`), and betas, tagged `native-v…` and marked Pre-release. Download your
+system's file and install it as the table below says. When a newer version comes out, the app offers
+it in a banner and in Settings, About, then downloads it, checks its signature, installs it the same
+way and restarts. A copy that cannot replace itself (a .deb or .rpm install, macOS in a folder you
+cannot write to, a test build's loose folder) links to the download instead.
 
 | System | What to do |
 |---|---|
@@ -42,10 +42,10 @@ signed in to GitHub): `limusic-native-windows-setup`, `limusic-native-macos` (th
 `limusic-native-linux` (the AppImage), `limusic-native-linux-deb` or `limusic-native-linux-rpm`. Pull
 requests get their own builds the same way.
 
-These are test builds of every change, before it reaches a preview. An Actions artifact comes as
+These are test builds of every change, before it reaches a release. An Actions artifact comes as
 a zip around the file: unzip it first, then install it as above (the AppImage needs its
-`chmod +x` again: the zip drops it). Once a newer preview is out, a test build offers it like a
-preview does.
+`chmod +x` again: the zip drops it). Once a newer version is out, a test build offers it like
+any other copy does.
 
 ### Before you run it
 
