@@ -376,6 +376,8 @@ pub struct TextSelectionRun {
     bounds: Bounds<Pixels>,
     /// The boundary a triple-click drag snaps to in this run.
     triple_click: TripleClickSelection,
+    /// LIMUSIC: the text before it was cut to fit its box, when it was.
+    whole: Option<SharedString>,
 }
 
 #[derive(Clone, Copy)]
@@ -394,7 +396,24 @@ impl TextSelectionRun {
             layout,
             bounds,
             triple_click: TripleClickSelection::LogicalLine,
+            whole: None,
         }
+    }
+
+    /// LIMUSIC: this run is the start of `whole`, cut with an ellipsis. A selection that takes in the
+    /// ellipsis copies what it stands for.
+    pub(crate) fn cut_from(mut self, whole: SharedString) -> Self {
+        self.whole = Some(whole);
+        self
+    }
+
+    /// LIMUSIC: what copying the characters in `range` gives.
+    fn copied(&self, range: Range<usize>) -> &str {
+        self.whole
+            .as_ref()
+            .filter(|_| range.end == self.text.len())
+            .and_then(|whole| whole.get(range.start..))
+            .unwrap_or(&self.text[range])
     }
 
     /// Sets the run's logical order within the participant.
@@ -668,22 +687,62 @@ pub enum TextSelectionEvent {
 
 struct CopyItem {
     document_order: u64,
+    /// LIMUSIC: where the text is, to tell a new line from more of the same one.
+    bounds: Bounds<Pixels>,
     callback: Option<CopyCallback>,
     fallback: String,
 }
 
+impl ParticipantRegistration {
+    /// LIMUSIC: whether a drag at `at`, on no text, ends at this one rather than at `best`, both above
+    /// it: the lower one, as upstream. Of two side by side the nearer on their line, and under it
+    /// the last, where the first was taken: letting go past the end of a row of names kept only one.
+    fn closer(&self, best: &Self, at: Point<Pixels>) -> bool {
+        let (a, b) = (self.registration.bounds, best.registration.bounds);
+        if !beside(a, b) {
+            return a.top() > b.top()
+                || (a.top() == b.top() && self.document_order < best.document_order);
+        }
+        if at.y >= a.bottom().max(b.bottom()) {
+            return self.document_order > best.document_order;
+        }
+        let off = |b: Bounds<Pixels>| (b.left() - at.x).max(at.x - b.right());
+        off(a) < off(b)
+    }
+}
+
+/// LIMUSIC: whether two texts are side by side, on one line.
+fn beside(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
+    const TOUCH: Pixels = px(1.);
+    a.top() < b.bottom()
+        && b.top() < a.bottom()
+        && (a.left() >= b.right() - TOUCH || b.left() >= a.right() - TOUCH)
+}
+
 fn resolve_copy_items(mut items: Vec<CopyItem>, cx: &mut App) -> String {
     items.sort_by_key(|item| item.document_order);
-    items
-        .into_iter()
-        .map(|item| {
-            item.callback
-                .map(|callback| callback(cx))
-                .unwrap_or(item.fallback)
-        })
-        .filter(|text| !text.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join("\n")
+    // LIMUSIC: texts side by side ("A", " & ", "B") are one line of the copy.
+    let mut copy = String::new();
+    let mut last: Option<Bounds<Pixels>> = None;
+    for item in items {
+        let text = item
+            .callback
+            .map(|callback| callback(cx))
+            .unwrap_or(item.fallback);
+        if text.trim().is_empty() {
+            continue;
+        }
+        if let Some(last) = last.replace(item.bounds) {
+            if !beside(last, item.bounds) {
+                copy.push('\n');
+            } else if !copy.ends_with(char::is_whitespace) && !text.starts_with(char::is_whitespace)
+            {
+                copy.push(' ');
+            }
+        }
+        copy.push_str(&text);
+    }
+    copy
 }
 
 fn dispatch_clear_handlers(handlers: Vec<ClearHandler>, cx: &mut App) {
@@ -778,7 +837,7 @@ impl SelectableTextState {
                     (
                         run.document_order,
                         index,
-                        run.text[range.clone()].to_string(),
+                        run.copied(range.clone()).to_string(), // LIMUSIC
                     )
                 })
             })
@@ -851,9 +910,10 @@ impl SelectableTextState {
         }
     }
 
-    fn copy_item(&self, document_order: u64) -> Option<CopyItem> {
+    fn copy_item(&self, document_order: u64, bounds: Bounds<Pixels>) -> Option<CopyItem> {
         (self.snapshot.is_some() || self.local_selection).then(|| CopyItem {
             document_order,
+            bounds,
             callback: self.copy.clone(),
             fallback: self
                 .projected_copy_text
@@ -1006,7 +1066,7 @@ impl TextSelectionHandle {
     pub(crate) fn projected_copy_text(&self, cx: &App) -> Option<String> {
         self.0
             .read(cx)
-            .copy_item(0)
+            .copy_item(0, Bounds::default())
             .filter(|item| item.callback.is_none())
             .map(|item| item.fallback)
     }
@@ -1817,7 +1877,9 @@ impl WindowSelectionState {
             .values()
             .filter_map(|registration| {
                 let participant = registration.participant.upgrade()?;
-                participant.read(cx).copy_item(registration.document_order)
+                participant
+                    .read(cx)
+                    .copy_item(registration.document_order, registration.registration.bounds)
             })
             .collect()
     }
@@ -2411,6 +2473,12 @@ impl WindowSelectionState {
             self.clear(cx);
         }
         let endpoint = self.endpoint(position, window.as_deref(), cx);
+        // LIMUSIC: only a press on text selects. From anywhere, a slider, a panel's edge or a
+        // Shift+click on a song marked every text on the way.
+        if !endpoint.inside {
+            self.pending_extension_anchor = None;
+            return;
+        }
         let focus_participant = endpoint
             .inside
             .then(|| endpoint.participant.clone())
@@ -2483,11 +2551,9 @@ impl WindowSelectionState {
                 }
             }
             if participant_geometry.bounds.top() <= position.y
-                && predecessor.as_ref().is_none_or(|best| {
-                    participant_geometry.bounds.top() > best.registration.bounds.top()
-                        || (participant_geometry.bounds.top() == best.registration.bounds.top()
-                            && registration.document_order < best.document_order)
-                })
+                && predecessor
+                    .as_ref()
+                    .is_none_or(|best| registration.closer(best, position)) // LIMUSIC
             {
                 predecessor = Some(registration.clone());
             }
@@ -2659,8 +2725,11 @@ impl WindowSelectionState {
         // Keeps the synthesized wheel event hit-testing inside the mask.
         const HIT_TEST_INSET: Pixels = px(1.);
         // A collapsed mask leaves an empty clamp range below — stop.
+        // LIMUSIC: so low a viewport is a text cut to its box, not something that scrolls: the
+        // pointer is near its edge anywhere in it, and the page moved under the drag.
+        const LOWEST_VIEWPORT: Pixels = px(160.);
         if visible_bounds.size.width < HIT_TEST_INSET * 2.
-            || visible_bounds.size.height < HIT_TEST_INSET * 2.
+            || visible_bounds.size.height < LOWEST_VIEWPORT
         {
             self.stop_anchor_auto_scroll(cx);
             return;
@@ -3260,6 +3329,54 @@ fn schedule_selection_frame(
     }
 }
 
+/// LIMUSIC: a press on a [`SelectableText`](crate::SelectableText), told by the text itself. The layer
+/// hears a press last, and never one that something around the text keeps for itself.
+pub(crate) fn press_on_text(event: &MouseDownEvent, window: &mut Window, cx: &mut App) {
+    let Some(state) = WindowSelectionState::existing(window, cx) else {
+        return;
+    };
+    if !state.read(cx).touch.covers(event.position) {
+        press(&state, event, window, cx);
+    }
+}
+
+/// What a left press selects, on its way up (LIMUSIC: out of the layer's listener, unchanged).
+fn press(
+    state: &Entity<WindowSelectionState>,
+    event: &MouseDownEvent,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if event.click_count == 1 {
+        if GlobalState::is_text_selection_suppressed(cx) {
+            state.update(cx, |state, _| state.pending_extension_anchor = None);
+            return;
+        }
+        state.update(cx, |state, cx| {
+            if !state.is_selecting {
+                state.begin_in_window(event.position, event.modifiers.shift, window, cx)
+            }
+        });
+        WindowSelectionState::resolve_content_keys(state, cx);
+    } else if event.click_count >= 2 {
+        if GlobalState::is_text_selection_suppressed(cx) {
+            return;
+        }
+        let touch = GlobalState::is_touch_press(cx);
+        state.update(cx, |state, cx| {
+            let unit = state.select_at(event.position, event.click_count, window, cx);
+            // A double tap is touch's other way to select a word, and it
+            // gets the handles and the menu like a long press does.
+            if touch {
+                state.keep_touch_selection(cx);
+            } else if let Some(unit) = unit {
+                state.hold_unit(unit, cx);
+            }
+        });
+        WindowSelectionState::resolve_content_keys(state, cx);
+    }
+}
+
 fn paint_text_selection(state: &Entity<WindowSelectionState>, window: &mut Window, cx: &mut App) {
     schedule_selection_frame(state, window, cx);
 
@@ -3287,33 +3404,8 @@ fn paint_text_selection(state: &Entity<WindowSelectionState>, window: &mut Windo
                 state.prepare_for_mouse_down(event.click_count == 1 && event.modifiers.shift, cx)
             });
             dispatch_clear_handlers(handlers, cx);
-        } else if event.click_count == 1 {
-            if GlobalState::is_text_selection_suppressed(cx) {
-                state.update(cx, |state, _| state.pending_extension_anchor = None);
-                return;
-            }
-            state.update(cx, |state, cx| {
-                if !state.is_selecting {
-                    state.begin_in_window(event.position, event.modifiers.shift, window, cx)
-                }
-            });
-            WindowSelectionState::resolve_content_keys(&state, cx);
-        } else if event.click_count >= 2 {
-            if GlobalState::is_text_selection_suppressed(cx) {
-                return;
-            }
-            let touch = GlobalState::is_touch_press(cx);
-            state.update(cx, |state, cx| {
-                let unit = state.select_at(event.position, event.click_count, window, cx);
-                // A double tap is touch's other way to select a word, and it
-                // gets the handles and the menu like a long press does.
-                if touch {
-                    state.keep_touch_selection(cx);
-                } else if let Some(unit) = unit {
-                    state.hold_unit(unit, cx);
-                }
-            });
-            WindowSelectionState::resolve_content_keys(&state, cx);
+        } else {
+            press(&state, event, window, cx);
         }
     });
 
@@ -3444,7 +3536,9 @@ fn paint_text_selection(state: &Entity<WindowSelectionState>, window: &mut Windo
 
     let mouse_up_state = state.downgrade();
     window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-        if phase.bubble()
+        // LIMUSIC: on capture. A link that stops the release it was clicked with left the drag
+        // open, and the selection then followed a pointer with no button down.
+        if phase.capture()
             && let Some(state) = mouse_up_state.upgrade()
         {
             state.update(cx, |state, cx| {

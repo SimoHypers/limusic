@@ -3219,3 +3219,27 @@ been measured; every log has a `window up ms=` line now, counted from `main`.
 compared with the original for every symbol and emoji at 400, 500, 600 and 700: taking DejaVu Sans in the
 nearest weight too turned 😍 black and white. Nothing slow goes before the window in `main` without
 its number here.
+
+### D154. Text that says something can be marked and copied; what a drag moves copies from its menu (2026-12-25, users' reports)
+**Decision:** three ways to the same clipboard, by what the pointer already does there:
+- **Marked with the mouse** (`widgets::selectable`): the headers of albums, playlists, artists and
+  folders (title, artist, badges, description), the player view's and theater's title, artists, album
+  and year, comments, lyrics with no timing, the text of an error. A drag, a double click or a triple
+  click marks, Ctrl+C or the right-click's Copy copies; Copy with nothing marked takes the whole text.
+- **Copy name** in every song's and card's menu (`share::copy_names`): the title, the artists, each
+  artist, the album. A row and a card are drag sources and one big button, so their words cannot be
+  marked. The player bar goes with them: its lines scroll and its right-click is the song's menu.
+- **Copy line and Copy all lyrics** on a right-click in timed lyrics, whose lines seek on a click and
+  move by themselves.
+
+A link stays a link: a click opens it, a drag over it marks it (`widgets::dragged`).
+The marking is the kit's `SelectableText`, patched in the vendored `gpui-base` (`LIMUSIC`): it starts only
+on text (it started anywhere, so a slider or a Shift+click on a song marked what it passed), a
+release a link swallowed still ends it, texts side by side copy as one line and a drag let go past them
+takes them all, text cut with an ellipsis copies whole, right-to-left text shows what is marked, and
+`SelectableText::over` marks a text drawn by another element (a comment's timecodes).
+**Why:** a webview gives this for free and GPUI draws text as a picture: nothing in the app could be
+copied but a link.
+**Binds:** a new screen's names, facts and prose go through `widgets::selectable`; its rows and cards get
+Copy name from `tracks::track_menu` and `cards::item_menu`. Button labels, section headings and menus stay
+plain.

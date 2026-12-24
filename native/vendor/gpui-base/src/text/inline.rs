@@ -38,6 +38,17 @@ use crate::{
     text_selection::text_rows_extent,
 };
 
+/// LIMUSIC: the boxes behind selected text, for `SelectableText` too.
+pub(crate) fn paint_selected(
+    layout: &TextLayout,
+    align: TextAlign,
+    selection: Range<usize>,
+    clip: Bounds<Pixels>,
+    paint: impl FnMut(Bounds<Pixels>),
+) {
+    selection_paint::visit(layout, align, selection, clip, &mut None, paint)
+}
+
 /// The style applied to one range of inline text.
 ///
 /// A [`HighlightStyle`] carries no font family, so the family an inline code
