@@ -3219,3 +3219,23 @@ been measured; every log has a `window up ms=` line now, counted from `main`.
 compared with the original for every symbol and emoji at 400, 500, 600 and 700: taking DejaVu Sans in the
 nearest weight too turned 😍 black and white. Nothing slow goes before the window in `main` without
 its number here.
+
+### D153. A song's link never replaces the queue unasked (2026-12-25, maintainer's ask)
+**Decision:** while there is a queue, a link to a song (YouTube or Spotify) shows a row for each thing
+to do with it, in the panel under the titlebar's field and in the Ctrl+K palette: **Play now**, **Play
+next**, **Add to queue**, **Start radio**. Play now is first and lit, so paste and Enter still plays at
+once, and it is new (`AppState::play_now`): the song goes in right behind the playing one, ahead of every
+Play next, and is jumped to; the queue carries on after it and Previous goes back. Start radio is what a
+link did before, and its row says that it replaces the queue. A link from outside, which has no field to
+show rows under, opens the palette on them. With nothing in the queue a link opens as it did, with its
+radio.
+- A Listen Together guest gets Play next and Add to queue, both a suggestion to the host. While the bar
+  shows another device there is no Play now: the device link has no action for it.
+- Links to albums, playlists and artists open their page, which never touched the queue.
+**Why:** listeners asked for it: opening a link threw away what they had lined up, and Play next or Add
+to queue took a search for the same song.
+**Dropped:** a dialog of its own (D77 rules it out, and it is a step more for a pasted link); the song's
+name and cover in place of the link, which costs a YouTube request each time a link is looked at; a
+setting that remembers the answer, until someone asks.
+**Binds:** a new way in for a link builds a `palette::Offer` and shows its `hows`; nothing calls
+`start_radio` from a link by itself.

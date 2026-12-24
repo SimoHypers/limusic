@@ -690,6 +690,42 @@ impl QueueState {
         }
     }
 
+    /// Make way for a manual add of `ids`. "Prevent duplicates" (`dedupe`) is a *move*, not a
+    /// reject: every existing copy goes, and the caller puts the tracks in at their new place.
+    /// Setting or not, a copy already waiting in the manual block is moved, never doubled. Returns
+    /// whether anything went.
+    fn drop_copies(&mut self, ids: &HashSet<&str>, dedupe: bool) -> bool {
+        let mut removed = dedupe && drop_duplicates(&mut self.items, &mut self.current, ids);
+        removed |= drop_manual_copies(&mut self.items, self.current, ids);
+        if removed {
+            if let Some(orig) = self.shuffle_orig.as_mut() {
+                // Off the snapshot too, or turning shuffle off rebuilds the queue with them.
+                let kept: HashSet<&str> = self.items.iter().map(|i| i.video_id.as_str()).collect();
+                orig.retain(|i| kept.contains(i.video_id.as_str()));
+            }
+        }
+        removed
+    }
+
+    /// Put `song` right behind the playing track, ahead of every Play next, and answer its place:
+    /// the playing track's own when it is that song already.
+    fn cut_in(&mut self, song: SongItem, dedupe: bool) -> usize {
+        let playing = self.items.get(self.current).map(|i| i.video_id.clone());
+        if playing.as_deref() == Some(song.video_id.as_str()) {
+            return self.current;
+        }
+        self.drop_copies(&HashSet::from([song.video_id.as_str()]), dedupe);
+        if let Some(orig) = self.shuffle_orig.as_mut() {
+            // Behind the same track here, not at the end as an add is: it is about to play, and
+            // turning shuffle off carries on from where the playing track sits.
+            let at = orig.iter().position(|i| Some(&i.video_id) == playing.as_ref());
+            orig.insert(at.map_or(orig.len(), |i| i + 1), song.clone());
+        }
+        let at = (self.current + 1).min(self.items.len());
+        self.items.insert(at, song);
+        at
+    }
+
     /// Set this queue aside so Previous can come back to it. `position` is mpv's.
     ///
     /// Takes `items`, `shuffle_orig` and `dynamic` rather than cloning them, so this may only be
@@ -6245,6 +6281,26 @@ impl AppState {
         self.enqueue(items, false, from, continuation).await;
     }
 
+    /// Play `song` at once without giving up the queue (a link opened while something plays): it
+    /// goes in right behind the playing track and is jumped to, `start` seconds in, so what was
+    /// coming up follows it and Previous goes back.
+    ///
+    /// For this computer's own queue only: a guest has none, and the device link has no action for
+    /// it, so the window offers neither of them this.
+    pub async fn play_now(self: &std::sync::Arc<Self>, song: SongItem, start: Option<f64>) {
+        if self.showing_remote() {
+            return;
+        }
+        if self.lt.is_guest().await {
+            self.emit_guest_hint();
+            return;
+        }
+        let dedupe = self.db.get_setting("prevent_duplicates").as_deref() == Some("true");
+        let at = self.queue.lock().await.cut_in(song, dedupe);
+        self.play_index_at(at, start).await; // emits + persists + primes on its way
+        self.lt_broadcast_queue().await;
+    }
+
     /// Shared body of "Play next" / "Add to queue". In a session, guests route through the host
     /// (suggest → auto-approve) and the host tags the add with their own name so the room sees who
     /// added it.
@@ -6338,23 +6394,10 @@ impl AppState {
             let mut q = self.queue.lock().await;
             let was_empty = q.items.is_empty();
             let before = q.items.get(q.current + 1).map(|i| i.video_id.clone());
-            // "Prevent duplicates" is a *move*, not a reject: every existing copy goes, then the
-            // tracks are spliced in at the target. `at` is computed after, so a copy removed from
-            // before the playing track doesn't push the insert one slot too far.
+            // `at` is computed after, so a copy removed from before the playing track doesn't push
+            // the insert one slot too far.
             let ids: HashSet<&str> = items.iter().map(|i| i.video_id.as_str()).collect();
-            let qm = &mut *q; // the guard hands out one borrow; a struct ref splits per field
-            let mut removed = dedupe && drop_duplicates(&mut qm.items, &mut qm.current, &ids);
-            // Setting or not: a copy already waiting in the manual block is *moved*, never doubled.
-            let cur = qm.current;
-            removed |= drop_manual_copies(&mut qm.items, cur, &ids);
-            if removed {
-                if let Some(orig) = qm.shuffle_orig.as_mut() {
-                    // Off the snapshot too, or turning shuffle off rebuilds the queue with them.
-                    let kept: HashSet<String> =
-                        qm.items.iter().map(|i| i.video_id.clone()).collect();
-                    orig.retain(|i| kept.contains(&i.video_id));
-                }
-            }
+            let removed = q.drop_copies(&ids, dedupe);
             let at = if next { guest_insert_index(&q.items, q.current) } else { enqueue_at(&q) };
             // The snapshot takes the new tracks too, or turning shuffle off would delete them. It
             // takes them in their real order: that's what un-shuffle restores.
@@ -9209,6 +9252,32 @@ mod tests {
         let mut current = 0;
         assert!(!drop_duplicates(&mut items, &mut current, &HashSet::from(["a"])));
         assert_eq!(items.len(), 2);
+    }
+
+    // A link's Play now: the queue it was opened over stays whole behind it, shuffled or not.
+    #[test]
+    fn play_now_cuts_in_and_keeps_the_queue() {
+        let queued = |id: &str| innertube::SongItem { queued: true, ..song(id, None) };
+        let ids = |items: &[innertube::SongItem]| {
+            items.iter().map(|i| i.video_id.clone()).collect::<Vec<_>>()
+        };
+        let mut q = QueueState {
+            items: vec![song("a", None), song("c", None), queued("mine"), song("b", None)],
+            current: 1,
+            shuffle_orig: Some(vec![song("a", None), song("b", None), song("c", None)]),
+            ..QueueState::default()
+        };
+        assert_eq!(q.cut_in(song("link", None), false), 2);
+        assert_eq!(ids(&q.items), ["a", "c", "link", "mine", "b"]);
+        assert_eq!(ids(q.shuffle_orig.as_ref().unwrap()), ["a", "b", "c", "link"]);
+        // The song that is playing is not doubled.
+        assert_eq!(q.cut_in(song("c", None), false), 1);
+        assert_eq!(q.items.len(), 5);
+        // A copy waiting in Play next moves; the list's own stays, unless duplicates are off.
+        assert_eq!(q.cut_in(queued("mine"), false), 2);
+        assert_eq!(ids(&q.items), ["a", "c", "mine", "link", "b"]);
+        assert_eq!(q.cut_in(song("a", None), true), 1, "a played copy went, `current` followed");
+        assert_eq!(ids(&q.items), ["c", "a", "mine", "link", "b"]);
     }
 
     // "Add to queue" lands at the tail (#369): behind the rest of the playing playlist and earlier

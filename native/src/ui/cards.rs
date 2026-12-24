@@ -215,20 +215,13 @@ async fn enqueue(
     (items, source, title, more): Source,
     next: bool,
 ) -> Option<String> {
-    let guest = st.lt.is_guest().await;
     // Into an empty queue (after Clear entire queue) it plays as the queue, as Play would:
     // queued, it would have no playlist behind it for autoplay's radio or dynamic shuffle.
-    if st.playback_snapshot().await["now"].is_null() && !guest {
+    if st.playback_snapshot().await["now"].is_null() && !st.lt.is_guest().await {
         st.play_tracks(items, None, source, Some(title), false, more, None).await;
         return None;
     }
-    let (n, from) = (items.len(), Some(title));
-    if next {
-        st.play_next(items, from).await;
-    } else {
-        st.add_to_queue(items, from, more).await;
-    }
-    (!guest).then(|| nav::queued_toast(n, next))
+    nav::add(st, items, next, Some(title), more).await
 }
 
 /// A card's menu (`ItemMenu.svelte`): a song's is the track menu; an album's or playlist's plays,
