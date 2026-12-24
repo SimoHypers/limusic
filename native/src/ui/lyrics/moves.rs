@@ -142,6 +142,8 @@ fn run_through(sung: f64) -> f64 {
 pub struct Clock {
     /// When each word starts to change and when it stands still again, in song ms.
     spans: Vec<(f64, f64)>,
+    /// The song ms last drawn, and what was next from there.
+    drawn: f64,
     next: Option<f64>,
     wake: Option<Task<()>>,
 }
@@ -163,6 +165,7 @@ impl Clock {
             let from = w.start_ms as f64;
             (from - 50., from + lasts(w))
         }));
+        self.drawn = ms;
         self.next = next_in(&self.spans, ms);
         self.wake = None;
         let (Some(next), Some(speed)) = (self.next, speed) else { return };
@@ -178,9 +181,10 @@ impl Clock {
     }
 
     /// The words drawn are not what they are at `ms`: a seek past a word or back before one, or,
-    /// while paused, to another place in it.
+    /// while paused, to another place in it or out of it.
     pub fn stale(&self, ms: f64) -> bool {
-        next_in(&self.spans, ms) != self.next || self.next.is_some_and(|next| next <= ms)
+        let last = ms.max(self.drawn);
+        next_in(&self.spans, ms) != self.next || self.next.is_some_and(|next| next <= last)
     }
 }
 
@@ -225,8 +229,11 @@ mod tests {
         assert_eq!(next_in(&spans, 1200.), Some(950.), "due already: draw every frame");
         assert_eq!(next_in(&spans, 1500.), Some(1950.), "nothing to draw until the second");
         assert_eq!(next_in(&spans, 2500.), None, "all done");
-        let clock = Clock { spans: spans.to_vec(), next: Some(1950.), wake: None };
+        let at = |drawn, next| Clock { spans: spans.to_vec(), drawn, next: Some(next), wake: None };
+        let clock = at(1500., 1950.);
         assert!(!clock.stale(1700.) && clock.stale(1200.) && clock.stale(2500.));
         assert!(clock.stale(2000.), "inside a word, where a paused seek still moves the sweep");
+        assert!(at(1200., 950.).stale(900.), "a paused seek back out of the word drawn half sung");
+        assert!(!at(900., 950.).stale(920.), "at rest before it");
     }
 }
