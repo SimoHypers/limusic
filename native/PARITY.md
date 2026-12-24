@@ -156,6 +156,9 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
 - [x] Tray on Windows and macOS: left click shows the window, right click the menu; ✕ closes into
       the tray on Windows, into the Dock on macOS, Cmd+Q quits (#977) (59e7e396, D118; waiting on
       a Windows and a macOS tester)
+- [x] Text on a page can be marked and copied, as in the webview: page headers, the player view and
+      theater, comments, untimed lyrics, errors. Past the Tauri app: Copy on a right-click, and Copy
+      line and Copy all lyrics on timed lyrics (D154)
 - [x] Past the Tauri app: start at login waits in the tray only when an icon shows up within 10 s
       (a bar that starts after the app at login), and a single click restores on Windows (D117,
       D118)
@@ -509,6 +512,7 @@ Windows and macOS are under [Platforms](#platforms).
       Play and Shuffle, copy link, an artists submenu, an album's artist (better than the web,
       D58; feeee7e7)
 - [x] Block artist (68072505)
+- [x] Copy name: title, artists, each artist, album (D154)
 - [ ] Edit scrobble
 - [x] Share (track, card and page menus, one dialog)
 - [x] Add shortcut (every card, page and track menu, D100, a98ffa48)

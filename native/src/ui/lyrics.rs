@@ -9,6 +9,7 @@ mod footer;
 mod sweep;
 mod voices;
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -16,15 +17,16 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     div, point, prelude::*, px, relative, AnyElement, AnyView, App, Context, ElementId, Entity,
-    FontWeight, Global, ScrollEvent, ScrollHandle, Task, Window,
+    FontWeight, Global, MouseButton, ScrollEvent, ScrollHandle, Task, Window,
 };
 use gpui_base::Easing;
+use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::ActiveTheme as _;
 use limusic_core::lyrics::{LyricLine, LyricWord, Lyrics};
 use limusic_core::state::AppState;
 
 use super::motion::{self, LINE_HOVER};
-use super::widgets::icon;
+use super::widgets::{icon, selectable};
 use super::{engine, Models, Panels};
 use crate::i18n::t;
 use crate::model::{NowLyrics, Playback};
@@ -267,6 +269,8 @@ pub struct LyricsView {
     /// Guessed word timings for the lyric on screen, worked out once per lyric: the view draws
     /// every frame of a glide.
     guessed: Option<(Arc<Lyrics>, Rc<Vec<Vec<LyricWord>>>)>,
+    /// The line last right-clicked, for the menu's Copy line.
+    menu_line: Rc<Cell<Option<usize>>>,
 }
 
 /// A run of words on a line being sung or just sung, drawn by [`sweep::run`] at the song's clock.
@@ -362,6 +366,7 @@ impl LyricsView {
             runs: HashMap::new(),
             wake: None,
             guessed: None,
+            menu_line: Rc::default(),
         }
     }
 
@@ -919,6 +924,10 @@ impl Render for LyricsView {
                             this.seek(&line_c, offset_ms);
                             cx.notify();
                         }))
+                        .on_mouse_down(MouseButton::Right, {
+                            let at = self.menu_line.clone();
+                            move |_, _, _| at.set(Some(ix))
+                        })
                         .child(col);
                     lines.push(
                         div()
@@ -933,6 +942,7 @@ impl Render for LyricsView {
                 } else {
                     self.wake = None;
                 }
+                let (at, words) = (self.menu_line.clone(), ly.clone());
                 scroller
                     .flex()
                     .flex_col()
@@ -940,6 +950,17 @@ impl Render for LyricsView {
                     // Room under the last line (`pb-[55vh]`), so it too can come up to where the
                     // eye is.
                     .child(div().flex_none().h(window.viewport_size().height * 0.55))
+                    // A click on a line seeks and the lines move by themselves, so they are copied
+                    // from a menu instead of marked. One menu for all of them: they redraw often.
+                    .context_menu(move |menu, _, _| {
+                        let line = at.take().and_then(|ix| words.lines.get(ix));
+                        let line = line.map(|l| l.text.trim()).filter(|l| !l.is_empty());
+                        let item = super::share::copy_text_item;
+                        menu.when_some(line, |m, l| {
+                            m.item(item(t("lyrics.copy_line"), l.to_owned()))
+                        })
+                        .item(item(t("lyrics.copy_all"), all_text(&words)))
+                    })
                     .into_any_element()
             }
             Some(ly) => scroller
@@ -949,28 +970,30 @@ impl Render for LyricsView {
                 .text_size(px(if expanded { 20. } else { 15. } * prefs.size))
                 .line_height(relative(1.625))
                 .text_color(fg.opacity(0.9))
-                .children(ly.lines.iter().map(|line| {
+                .children(ly.lines.iter().enumerate().map(|(ix, line)| {
                     let text = line.text.trim();
                     if text.is_empty() {
                         return div().h_4();
                     }
+                    // Nothing to seek to, so the words can be marked and copied.
+                    let words = |part, text: &str| selectable((part, ix), text.to_owned());
                     div()
                         .w_full()
                         .when(expanded, |d| d.max_w(px(768.)).mx_auto())
                         .when(gpui::reads_right_to_left(text), |d| d.text_right())
-                        .child(text.to_owned())
+                        .child(words("lyric", text))
                         .children(line.romanized.as_deref().filter(|_| show_rom).map(|r| {
                             div()
                                 .text_size(px(if expanded { 17. } else { 12.75 } * prefs.size))
                                 .text_color(muted)
-                                .child(r.to_owned())
+                                .child(words("reading", r))
                         }))
                         .children(line.translation.as_deref().filter(|_| show_tr).map(|tr| {
                             div()
                                 .text_size(px(12. * prefs.size))
                                 .italic()
                                 .text_color(muted)
-                                .child(tr.to_owned())
+                                .child(words("translation", tr))
                         }))
                 }))
                 .into_any_element(),
@@ -985,6 +1008,12 @@ impl Render for LyricsView {
         });
         div().size_full().flex().flex_col().child(body).children(footer)
     }
+}
+
+/// The lyrics as text, a line each; a break (♪) is an empty one.
+fn all_text(ly: &Lyrics) -> String {
+    let lines: Vec<&str> = ly.lines.iter().map(|l| l.text.trim().trim_matches('♪')).collect();
+    lines.join("\n").trim().to_owned()
 }
 
 /// "Find lyrics" on a song nothing was found for: the source picker, opened on its title search.
@@ -1206,6 +1235,14 @@ mod tests {
         assert_eq!(read[0].text, "ka ");
         assert_eq!(read[3].text, "ke");
         assert!(spread("ka", &[]).is_empty(), "nothing sung, nothing to share out");
+    }
+
+    #[test]
+    fn copied_lyrics_keep_their_breaks_and_drop_the_notes() {
+        let lines = ["♪", "One line ", "♪", "another", ""];
+        let lines = lines.map(|l| LyricLine { text: l.into(), ..Default::default() }).to_vec();
+        let ly = Lyrics { lines, ..Default::default() };
+        assert_eq!(all_text(&ly), "One line\n\nanother");
     }
 
     fn line(t: Option<u64>) -> LyricLine {

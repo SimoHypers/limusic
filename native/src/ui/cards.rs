@@ -483,6 +483,13 @@ fn item_menu_with(
         menu = menu.item(entry(t("player.go_to_artist"), "UserListIcon", go));
     }
     menu = super::share::copy_entry(menu, share.clone());
+    let artists = item.artist_runs.iter().filter(|r| r.id.is_some()).map(|r| r.text.clone());
+    menu = super::share::copy_names(
+        menu,
+        std::iter::once(item.title.clone()).chain(artists),
+        window,
+        cx,
+    );
     let menu = page(menu);
     if has_strip {
         return menu;

@@ -98,15 +98,69 @@ pub fn copy_entry(menu: PopupMenu, share: ShareItem) -> PopupMenu {
     ))
 }
 
-/// Put `url` on the clipboard, or say it could not be. GPUI's write reports nothing, so reading
-/// it back is what tells the two apart: a readback that disagrees means it never landed.
+/// A menu's Copy name (D154), for the words on a row or a card, where a drag moves the song: each of
+/// `names` in a submenu, or the one there is. A name twice (an album called as its artist) is one.
+pub fn copy_names(
+    menu: PopupMenu,
+    names: impl IntoIterator<Item = String>,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let names = distinct(names);
+    let icon = Icon::new(Hi("Copy01Icon"));
+    match names.len() {
+        0 => menu,
+        1 => menu.item(copy_text_item(t("player.copy_name"), names[0].clone()).icon(icon)),
+        _ => menu.submenu_with_icon(
+            Some(icon),
+            t("player.copy_name"),
+            window,
+            cx,
+            move |sub, _, _| {
+                names.iter().fold(sub.max_w(px(320.)), |sub, name| {
+                    sub.item(copy_text_item(super::tracks::clip(name), name.clone()))
+                })
+            },
+        ),
+    }
+}
+
+/// The names worth an entry: no blank one, none twice.
+fn distinct(names: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in names {
+        let name = name.trim();
+        if !name.is_empty() && !out.iter().any(|n| n == name) {
+            out.push(name.to_owned());
+        }
+    }
+    out
+}
+
+/// A menu entry that copies `text`.
+pub fn copy_text_item(label: String, text: String) -> PopupMenuItem {
+    PopupMenuItem::new(label).on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+        match landed(&text, cx) {
+            true => super::toast::success(cx, t("toasts.copied")),
+            false => super::toast::error(cx, t("toasts.could_not_copy")),
+        }
+    })
+}
+
+/// Put `url` on the clipboard, or say it could not be.
 fn put(url: &str, cx: &mut App) -> bool {
-    cx.write_to_clipboard(ClipboardItem::new_string(url.to_owned()));
-    let landed = cx.read_from_clipboard().and_then(|i| i.text()).is_none_or(|t| t == url);
+    let landed = landed(url, cx);
     if !landed {
         super::toast::error(cx, t("toasts.could_not_copy_link"));
     }
     landed
+}
+
+/// Put `text` on the clipboard. GPUI's write reports nothing, so reading it back is what tells
+/// whether it landed.
+fn landed(text: &str, cx: &mut App) -> bool {
+    cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+    cx.read_from_clipboard().and_then(|i| i.text()).is_none_or(|t| t == text)
 }
 
 pub fn open(item: &ShareItem, window: &mut Window, cx: &mut App) {
@@ -236,7 +290,14 @@ impl Render for Share {
 
 #[cfg(test)]
 mod tests {
-    use super::url_for;
+    use super::{distinct, url_for};
+
+    /// A single's title, album and artist can be one word, and a card may name no artist.
+    #[test]
+    fn copy_name_offers_each_name_once() {
+        let names = ["Copper Rain", " Mara Quill ", "", "Copper Rain", "Mara Quill"];
+        assert_eq!(distinct(names.map(str::to_owned)), ["Copper Rain", "Mara Quill"]);
+    }
 
     #[test]
     fn a_link_drops_the_playlist_prefix_and_follows_the_kind() {

@@ -31,7 +31,7 @@ use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
 use innertube::{Rating, SongItem};
 use limusic_core::state::AppState;
 
-use super::nav::{self, Page, Ui};
+use super::nav::Ui;
 use super::now::Flash;
 use super::tracks::{self, Hi};
 use super::widgets::*;
@@ -653,19 +653,10 @@ impl Render for Stage {
                 .child(artist_line("theater-artist", s, None, cx).text_color(fg.opacity(0.75)))
                 .when_some(album, |d, album| {
                     d.child(dot())
-                        .child(
-                            div().id("theater-album").min_w_0().truncate().child(album).when_some(
-                                album_id,
-                                |d, id| {
-                                    d.cursor_pointer()
-                                        .hover(move |s| s.text_color(fg).underline())
-                                        .on_click(move |_, _, cx| {
-                                            nav::go(Page::Album(id.clone()), cx)
-                                        })
-                                },
-                            ),
-                        )
-                        .when_some(year, |d, y| d.child(dot()).child(div().flex_none().child(y)))
+                        .child(album_link("theater-album", album, album_id, fg))
+                        .when_some(year, |d, y| {
+                            d.child(dot()).child(selectable("theater-year", y).flex_none())
+                        })
                 })
         });
         let info = div()
@@ -681,7 +672,7 @@ impl Render for Stage {
                     .line_height(relative(1.15))
                     .line_clamp(2)
                     .when(!columns, |d| d.text_center())
-                    .child(title),
+                    .child(selectable("theater-title", title)),
             )
             .children(meta);
 

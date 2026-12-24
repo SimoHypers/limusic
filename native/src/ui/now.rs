@@ -538,11 +538,13 @@ impl NowPlaying {
                 move |window, cx| Tooltip::new(title.clone()).build(window, cx)
             })
             .when_some(album_id.clone(), |d, id| {
-                d.cursor_pointer()
-                    .hover(underline)
-                    .on_click(move |_, _, cx| nav::go(Page::Album(id.clone()), cx))
+                d.cursor_pointer().hover(underline).on_click(move |ev, _, cx| {
+                    if !dragged(ev) {
+                        nav::go(Page::Album(id.clone()), cx)
+                    }
+                })
             })
-            .child(title);
+            .child(selectable("words", title).when(album_id.is_some(), |d| d.cursor_pointer()));
         let dot = || div().flex_none().text_color(muted.opacity(0.6)).child("•");
         let meta = div()
             .mt_0p5()
@@ -556,15 +558,10 @@ impl NowPlaying {
             .child(artist_line("np-artist", song, None, cx))
             .when_some(album, |d, album| {
                 d.child(dot())
-                    .child(div().id("np-album").min_w_0().truncate().child(album).when_some(
-                        album_id,
-                        |d, id| {
-                            d.cursor_pointer()
-                                .hover(move |s| s.text_color(fg).underline())
-                                .on_click(move |_, _, cx| nav::go(Page::Album(id.clone()), cx))
-                        },
-                    ))
-                    .when_some(year, |d, y| d.child(dot()).child(div().flex_none().child(y)))
+                    .child(album_link("np-album", album, album_id, fg))
+                    .when_some(year, |d, y| {
+                        d.child(dot()).child(selectable("np-year", y).flex_none())
+                    })
             });
 
         // A like pops the heart, as the bar's does (D28).
