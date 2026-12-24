@@ -201,6 +201,7 @@ fn main() {
     }
     app.run(move |cx| {
         gpui_component::init(cx);
+        i18n::translate_kit();
         cx.set_http_client(Arc::new(front::Http));
         theme::load_fonts(cx);
         theme::load_user_fonts(cx);

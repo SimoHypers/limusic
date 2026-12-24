@@ -161,6 +161,8 @@
 		"cancel": "Cancel",
 		"delete": "Delete",
 		"close": "Close",
+		"cut": "Cut",
+		"paste": "Paste",
 		"search": "Search",
 		"search_placeholder": "Search songs, albums, artists, playlists...",
 		"no_matches": "Nothing matches that.",
@@ -694,6 +696,9 @@
 	},
 	"library": {
 		"title": "Library",
+		"your_songs": "Your songs",
+		"your_uploads": "Your uploads",
+		"local_music": "Local music",
 		"songs_tab": "Songs",
 		"playlists_tab": "Playlists",
 		"albums_tab": "Albums",

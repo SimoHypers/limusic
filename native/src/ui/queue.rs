@@ -300,9 +300,13 @@ fn badge(name: &'static str, cx: &App) -> AnyElement {
 }
 
 /// What "Playing from" names: the block of the playing row when it came from an added album or
-/// playlist, else what the queue was started from.
-fn playing_from(q: &Queue) -> Option<String> {
-    q.items.get(q.current).and_then(|s| s.queued_from.clone()).or_else(|| q.source_name.clone())
+/// playlist, else what the queue was started from. The name its picture is kept under, then the
+/// one to show.
+fn playing_from(q: &Queue) -> Option<(String, String)> {
+    match q.items.get(q.current).and_then(|s| s.queued_from.clone()) {
+        Some(name) => Some((name.clone(), name)),
+        None => q.source_name.clone().zip(q.source_label()),
+    }
 }
 
 /// The rows a queue event brought, as one number: a reorder changes it, a pointer move does not.
@@ -819,7 +823,7 @@ impl QueueList {
                     }
                     Block::Own => {
                         let n = q.source_name.as_deref();
-                        (t("player.continue_playing"), n.map(from), n)
+                        (t("player.continue_playing"), q.source_label().as_deref().map(from), n)
                     }
                 };
                 let pic = match name {
@@ -1060,9 +1064,9 @@ impl QueueList {
         });
         // The playing row's block: an album added with Play next names itself while it plays.
         let from = playing_from(q);
-        let art = from
-            .as_deref()
-            .map(|name| cover(&source_art(name, q, cx), 48., crate::theme::radius_md(), 96, cx));
+        let art = from.as_ref().map(|(name, _)| {
+            cover(&source_art(name, q, cx), 48., crate::theme::radius_md(), 96, cx)
+        });
         let top = div()
             .flex_none()
             .px_4()
@@ -1078,7 +1082,7 @@ impl QueueList {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .when_some(from, |d, name| {
+                    .when_some(from, |d, (_, name)| {
                         d.child(div().text_xs().text_color(muted).child(t("player.playing_from")))
                             .child(
                                 div()
