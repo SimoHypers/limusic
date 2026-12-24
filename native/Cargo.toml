@@ -184,8 +184,8 @@ gpui-fast-windows = { path = "vendor/gpui-fast-windows" }
 # GPUI itself with a zoom (DECISIONS.md D103): `Window::set_zoom` multiplies the platform's scale
 # factor, so the whole window draws larger at the screen's resolution, and turns the platform's
 # pointer positions, window sizes and IME boxes into and out of the zoomed pixels. Also
-# `Window::set_icon` (D147), and a `list` a scrollbar can be hung on (D148). Marked `LIMUSIC`; a GPUI
-# bump re-vendors it.
+# `Window::set_icon` (D147), a `list` a scrollbar can be hung on (D148), and glyphs moved and scaled by
+# the GPU (`paint_glyph_moved`, D151). Marked `LIMUSIC`; a GPUI bump re-vendors it.
 gpui-fast = { path = "vendor/gpui-fast" }
 # The media keys' crate on Linux (MPRIS) without its 10 ms poll: 100 wakeups a second for as long as the
 # app ran, playing or not (DECISIONS.md D144). Marked `LIMUSIC`.
