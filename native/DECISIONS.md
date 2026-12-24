@@ -3172,3 +3172,35 @@ Discord card and the installers keep Limusic's own.
 **Binds:** a new window calls `appicon::dress(window)` as it opens and sets `crate::APP_ID`. The app's
 logo in the app is `appicon::logo()`, never the bundled file. The systems cache an icon by its path,
 so a file one of them points at has the picture's stamp in its name.
+
+### D149. The system's font list is kept on disk on Linux, in a vendored cosmic-text (2026-12-24, maintainer's ask)
+**Decision:** `cosmic-text` 0.19.0, which GPUI draws text with on Linux, is vendored in
+`native/vendor/cosmic-text`, its edits marked `LIMUSIC`:
+- **`font/list.rs`:** the names, styles and weight axes of the installed fonts are written to
+  `<data dir>/system-fonts.list` and read back at the next start, on a thread `main` starts first. The
+  list holds while no font folder changed (inode and change time of each); a new font makes it again.
+- **`font/system.rs`:** a font's weight axis is read once, not once per family, weight and style.
+- **`font/fallback`, `shape.rs`:** a script's own font, and the emoji font, are taken in the nearest
+  weight when they lack the text's, and a lone "ー" is known as Japanese. Each of those opened about 100
+  fonts to end up at the same one.
+
+**Why:** the window took 3 to 5 s to open. cosmic-text opened every installed font (933 files here) before
+the first frame, then all of them again for each weight on screen. That hides in the page cache on a
+second start and shows on the first one of the day. From exec to the first frame, release build, SATA
+SSD, medians:
+
+| | before | now |
+|---|---|---|
+| nothing cached (first start of the day) | 3990 ms | 1450 ms |
+| all cached | 460 ms | 340 ms |
+
+**Dropped:** drawing the views after the background reads to spare a wait on the database (7 ms), and
+building the GPU pipelines once instead of twice when the compositor draws the frame (20 ms): not
+worth a patch to the renderer. About 0.8 s of the first start is the system loading 209 libraries, most
+of them libmpv's, before `main`: loading libmpv later is the next step, if anyone wants one.
+**Not covered:** Windows and macOS ask the system for fonts and never had this scan. Their start has not
+been measured; every log has a `window up ms=` line now, counted from `main`.
+**Binds:** a GPUI or cosmic-text bump carries the `LIMUSIC` edits over. A change to the fallback is
+compared with the original for every symbol and emoji at 400, 500, 600 and 700: taking DejaVu Sans in the
+nearest weight too turned 😍 black and white. Nothing slow goes before the window in `main` without
+its number here.

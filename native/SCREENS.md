@@ -920,3 +920,6 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   `splice`. When rows leave and come in at several places at once (a poll), splice each one: one
   splice across all of them moves the reader to its start (`relist` in `review/model.rs`),
   and a row put in at the very top needs a `scroll_to` back to 0 to be seen (2026-12-23).
+- **Time a start with nothing cached.** The second start of the day hid 2.5 s of font reading. Drop the
+  files from the page cache first (`posix_fadvise` with `DONTNEED` on the binary, its libraries and
+  the fonts), keep the binary off a RAM disk, and read `window up ms=` in the log (D149, 2026-12-24).

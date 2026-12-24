@@ -61,6 +61,8 @@ auto-launch = "0.6.1"
 [target.'cfg(target_os = "linux")'.dependencies]
 # Without wayland/x11 Linux gets a headless platform: the process runs and no window appears.
 gpui_platform = { package = "gpui-fast-platform", version = "=0.1.15", features = ["wayland", "x11"] }
+# For its font list (main.rs, D149): the text library the platform above draws with, nothing new.
+cosmic-text = "=0.19.0"
 # The single-instance name the Tauri app claims (tauri-plugin-single-instance), so the two never run
 # on one profile at once.
 zbus = "5"
@@ -185,3 +187,7 @@ gpui-fast = { path = "vendor/gpui-fast" }
 # The media keys' crate on Linux (MPRIS) without its 10 ms poll: 100 wakeups a second for as long as the
 # app ran, playing or not (DECISIONS.md D144). Marked `LIMUSIC`.
 souvlaki = { path = "vendor/souvlaki" }
+# GPUI's text on Linux with the system's font list kept on disk (DECISIONS.md D149): it opened every
+# installed font at each start, and again for each weight and style, 2 to 3 s when nothing had read
+# them lately. Also an emoji in Medium text takes the emoji font at once. Marked `LIMUSIC`.
+cosmic-text = { path = "vendor/cosmic-text" }
