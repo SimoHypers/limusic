@@ -32,6 +32,9 @@ function AppId([string]$link) {
     return $folder.ParseName((Split-Path $link -Leaf)).ExtendedProperty('System.AppUserModel.ID')
 }
 
+# What a limusic:// link starts, a Listen Together invite's.
+function LinkCommand { return (Get-ItemProperty 'HKCU:\Software\Classes\limusic\shell\open\command').'(default)' }
+
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\limusic'
 $old = "$env:LOCALAPPDATA\limusic\limusic-app.exe"
@@ -58,10 +61,12 @@ if (-not (Test-Path $desktop)) {
 Copy-Item $desktop $pin
 Write-Host "the classic shortcut's app id: '$(AppId $desktop)'"
 
+Check "the classic app opens limusic:// links ($(LinkCommand))" ((LinkCommand) -eq "`"$old`" `"%1`"")
 Check 'the native setup ran' ((Run (Resolve-Path $Setup).Path @('/S')) -eq 0)
 Check 'the native app starts' ((Run $new @('--self-check')) -eq 0)
 Check 'the setup left the classic app alone' (Test-Path $old)
 Check 'the Start menu entry opens the new app' ((Target $menu) -eq $new)
+Check "the new app opens limusic:// links ($(LinkCommand))" ((LinkCommand) -eq "`"$new`" `"%1`"")
 
 Check 'the takeover ran' ((Run $new @('--take-over')) -eq 0)
 Check "the classic app's uninstall entry is gone" (-not (Test-Path $entry))
@@ -77,6 +82,7 @@ foreach ($link in $desktop, $pin) {
     Check "$name has no app id of the classic app's" (-not (AppId $link))
 }
 Check 'the Start menu entry is still there' ((Target $menu) -eq $new)
+Check 'it still opens limusic:// links' ((LinkCommand) -eq "`"$new`" `"%1`"")
 Check 'a second takeover has nothing to do' ((Run $new @('--take-over')) -eq 0)
 
 if ($failed) { exit 1 }
