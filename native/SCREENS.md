@@ -125,6 +125,7 @@ the pinned crate.
 | Starting or queueing songs from a page with a picture | `queue::remember_art(name, picture, cx)` beside `play_tracks`, `play_next` or `add_to_queue`, with the name it passes as `source_name` or `from` (D64) |
 | A repeat button | `bar::repeat_step(&repeat)`: icon, next mode, label (D64) |
 | A player bar control | Grouped by kind (D72): a mode that stays on is `bar::mode` (primary + dot), a view it opens is `bar::view_chip` in the views' well, anything with an app-wide key wraps in `bar::hint(id, label, Some(keys), el)` (the kit's key chip in the tooltip) |
+| A setting of the sound the listener shapes by hand (the equalizer) | A dialog from the ⋮ menu, ticked while on, like the effects (D72). Its graph is `equalizer/graph.rs` for the sums (tested without a window) and one canvas in `equalizer.rs` that takes the mouse, the wheel and a finger; the change is heard while it is made: `AppState::set_equalizer(eq, false)` during a drag, one call in flight at a time, `true` at its end (D150) |
 | Something that runs for a while and ends by itself (the sleep timer) | Its entry is in the ⋮ menu, ticked while it runs, and the bar shows a pill only then (`sleep::pill`), over the song's length and out of the flow; its panel is one view (`sleep::Panel`), in a dialog from the menu and in a popover from the pill (D145) |
 | The sidebar's width in a page's sums (240 before D73) | `sidebar::width(window)`, or `sidebar::width_in(w)` from a window width: 64 on the rail (D73) |
 | Something new in the sidebar: a link, a section, a button | A `Link` or a row of `TOOLS` in `sidebar/layout.rs`, or a `Part`, drawn only while `arranged.shows(key)`: Customize sidebar lists it by itself (D138) |
@@ -352,6 +353,15 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   menu, D145).
 - **`.dropdown_menu_with_anchor(..)` returns `DropdownMenuPopover<Button>`**, not `Button`: a
   helper returning it says `impl IntoElement` (2026-12-04).
+- **A dialog's title or footer that changes is a small view of its own, observing the dialog's**
+  (`equalizer::Part`). The kit builds both only with the window, and `window.refresh()` to get there
+  draws every view again, for each step of a drag (D150).
+- **Arrow keys on something of ours are key bindings in its `key_context`**, never `on_key_down`: the
+  app's shortcuts run ahead of every key handler and leave alone only what a focused control binds
+  (`equalizer::init`, `keys::init`).
+- **A field's `Blur` comes after the draw that follows it.** A field that shows a value from elsewhere
+  while nobody types in it was overwritten by that draw, and what was typed was lost: leave it alone
+  from its `Focus` to its `Blur` (`Board::typing`, 2026-12-24).
 - **Settings keys are `native_snake_case`, never `a.b`.** A `"search.recent"` literal looks like a
   translation key to `every_key_used_is_in_en_json` and fails it (2026-12-04).
 - **Arrows, Enter and Escape in a kit `Input` are its key bindings (`MoveUp`, `MoveDown`, `Enter`,

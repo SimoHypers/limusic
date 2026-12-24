@@ -281,6 +281,7 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
         Some("settings.sections.audio"),
         &[
             ("settings.playback.audio_quality", Some("settings.playback.audio_quality_hint"), None),
+            ("dialogs.equalizer.title", Some("settings.playback.equalizer_hint"), None),
             (
                 "settings.playback.normalize_volume",
                 Some("settings.playback.normalize_volume_hint"),
