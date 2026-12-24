@@ -100,7 +100,7 @@ the pinned crate.
 | Picture filling a box | `detail::backdrop_img` (private to detail.rs: make it `pub(super)` to reuse) or a `room::wash` bake. Never `img().size_full()` with a percentage height (D40) |
 | Three-stop gradient | Two two-stop `linear_gradient`s (`detail::fade`); GPUI takes two stops |
 | `{#each}` over many items | `list(ListState, ..)` or `uniform_list`; every row's root sets `w_full()` (D20) |
-| `<SomeIcon />` (HugeIcons) | `widgets::icon("SomeIcon").size(px(16.)).text_color(c)`; always a colour, an svg inherits none (D40). In kit widgets: `Icon::new(Hi("SomeIcon"))`. Missing: `cd ui && node ../native/icons.mjs SomeIcon` (after `pnpm install` in `ui/`), add the name to `icons!` in `front.rs`, commit the svg. A name used but never exported draws an empty box with no error; `cargo test` (`every_named_icon_is_exported`) now fails on it. YouTube's explicit mark is not a HugeIcon: `widgets::explicit_mark(px, colour)` draws `icons/ExplicitIcon.svg`, the web's own `ExplicitIcon.svelte`; `DiscordIcon.svg` is the web's filled `DiscordIcon.svelte` too, never re-exported by `icons.mjs` (D77) |
+| `<SomeIcon />` (HugeIcons) | `widgets::icon("SomeIcon").size(px(16.)).text_color(c)`; always a colour, an svg inherits none (D40). In kit widgets: `Icon::new(Hi("SomeIcon"))`. Missing: `cd native && node icons.mjs SomeIcon` (after `pnpm install` there), add the name to `icons!` in `front.rs`, commit the svg. A name used but never exported draws an empty box with no error; `cargo test` (`every_named_icon_is_exported`) now fails on it. YouTube's explicit mark is not a HugeIcon: `widgets::explicit_mark(px, colour)` draws `icons/ExplicitIcon.svg`, the web's own `ExplicitIcon.svelte`; `DiscordIcon.svg` is the web's filled `DiscordIcon.svelte` too, never re-exported by `icons.mjs` (D77) |
 | `focus-visible:ring-*` (a focus ring) | Nothing to add: the kit's controls tint a field's border and show a 1 px line on keyboard focus; no halo, ever (D74) |
 | A keyboard shortcut | A `Shortcut` variant in `ui/keys.rs` and its row in the list, never another key listener (D46) |
 | A system-wide key (`hotkeys.svelte.ts`, `GlobalHotkeysSettings.svelte`) | A `ui::hotkeys::Action`: `fire` runs it through the in-app shortcut's code and the card (`osd.rs`) says what it did; its key lives in `native_hotkeys` unless core's `HotkeyAction` already names it, which never grows (D104) |
@@ -488,8 +488,7 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   `gpui::App::notify(cx, id)`** (deref coercion does the rest). `room::Room` notifies the stage
   that draws its glow this way (D48).
 - **`cargo fmt -- <file>` follows that file's `mod` lines.** Formatting `ui/mod.rs` rewrites every
-  child module, and `queue.rs` on `feat/gpui-native` is not rustfmt-clean: `git checkout` what you
-  did not touch before committing (2026-12-04).
+  child module: `git checkout` what you did not touch before committing (2026-12-04).
 - **A text effect GPUI lacks (a sweep, a letter that grows, a text shadow) is painted over one
   `StyledText`, never built from split spans.** Lay the text out once; a canvas reads its
   `TextLayout` (`line_layouts()`, glyph positions) and calls `paint_glyph` at the same pen

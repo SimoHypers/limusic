@@ -1,4 +1,4 @@
-//! Live-YouTube extraction smoke test (context/17). NOT in the default run:
+//! Live-YouTube extraction smoke test. NOT in the default run:
 //!   cargo test -p innertube --features integration-tests -- --nocapture
 #![cfg(feature = "integration-tests")]
 

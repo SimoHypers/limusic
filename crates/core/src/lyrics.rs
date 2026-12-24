@@ -3174,7 +3174,7 @@ mod tests {
     }
 
     /// Are the external providers still alive? Hits them all for real, so it is NOT in the default
-    /// run (context/17: network tests are opt-in, or `cargo test` fails offline):
+    /// run (network tests are opt-in, or `cargo test` fails offline):
     ///   cargo test -p limusic-core --lib -- --ignored --nocapture
     ///
     /// This exists because a provider that is *broken* and a provider that simply *has no lyrics

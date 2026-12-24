@@ -19,7 +19,7 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 # Phase 2 extraction stack (cipher + PoToken). context/04, 05, 13.
 # BotGuard runs under deno_core + JSDOM, NOT in a hidden webview. Every token a real browser engine
 # mints is rejected by googlevideo; a minimal-DOM runtime is the only one that produces an accepted
-# one. Measured in `progress/active/webremix-stream-403.md`. This pulls in V8.
+# one. Measured: `progress/KNOWN-ISSUES.md` KI-1. This pulls in V8.
 rustypipe-botguard = "0.1.2"
 # The cipher's V8 engine (cipher/v8js.rs) and the V8 root thread (v8thread.rs). The deno_core
 # botguard already builds, same version and features, so this adds no second V8.

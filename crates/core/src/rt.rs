@@ -1,6 +1,5 @@
-//! The tokio runtime the engine spawns on: one per process, built on first use. The Tauri app hands
-//! it to `tauri::async_runtime::set`, so its commands and the engine share it, as they did when
-//! everything spawned through Tauri.
+//! The tokio runtime the engine spawns on: one per process, built on first use, shared by the
+//! window.
 
 use std::future::Future;
 use std::sync::OnceLock;
@@ -10,7 +9,6 @@ use tokio::task::JoinHandle;
 
 pub fn handle() -> &'static Handle {
     static RT: OnceLock<Runtime> = OnceLock::new();
-    // What Tauri builds when nobody sets one: `Runtime::new()`, multi-threaded, IO and timers on.
     RT.get_or_init(|| Runtime::new().expect("could not start the tokio runtime")).handle()
 }
 

@@ -8,7 +8,7 @@
 //! framebuffer; the cost is the readback and the window's upload of a new picture per frame, both
 //! proportional to its size, so the target is capped at 1280x720 (the engine never resolves a
 //! bigger video) and the window stretches it above that. Measured on Linux/NVIDIA, VP9 720p30:
-//! render and readback 12% of a core (progress/active/gpui-video.md).
+//! render and readback 12% of a core (D44 in native/DECISIONS.md).
 //!
 //! Without a GL context mpv can use, the software render API stands in, at about four times the
 //! CPU.
