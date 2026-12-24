@@ -144,6 +144,8 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
       its own item
 - [x] Open link from outside: `limusic-native <link>`, a link handed to the running app, and
       `limusic://` on macOS open the way a pasted one does (99f000ce)
+- [x] New in the native app (D153): a song's link opened over a queue asks what to do with it: Play
+      now (the queue carries on after it), Play next, Add to queue or Start radio
 - [x] Update banner, with the download's progress and What's new (D86, 5d3a7e2b)
 - [x] Changelog: one dialog, every native release's notes newest first, from Settings › About,
       the bell's Updated notice, the update banner, and once by itself after an update (D116,
