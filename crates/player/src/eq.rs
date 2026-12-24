@@ -342,10 +342,13 @@ fn meterable(mpv: &Mpv) -> Option<u8> {
     Some(if (1..=2).contains(&channels) && rate >= 40_000 { channels as u8 } else { 0 })
 }
 
-/// Put the spectrum in both decks' chains for `channels`, or take it out with 0. One this libmpv
-/// cannot build is left out: the equalizer works without a picture.
-fn set_meter(decks: &Decks, channels: u8) -> bool {
+/// Put the spectrum in each deck's chain, for as many channels as its sound has, or take it out
+/// with 0. One this libmpv cannot build is left out: the equalizer works without a picture.
+fn set_meter(decks: &Decks, channels: [u8; 2]) -> bool {
     let mut af = decks.af.lock().unwrap();
+    // Asked with `af` held: a reading still under way as the spectrum is turned off would put it
+    // back, with nobody left to take it out.
+    let channels = if decks.metering.load(Ordering::Relaxed) { channels } else { [0; 2] };
     if af.meter == channels {
         return true;
     }
@@ -353,7 +356,7 @@ fn set_meter(decks: &Decks, channels: u8) -> bool {
     let done = (0..2).try_for_each(|deck| apply_filters(decks, deck, &af));
     if let Err(e) = &done {
         tracing::warn!(error = %e, "no spectrum in this libmpv");
-        af.meter = 0;
+        af.meter = [0; 2];
         for deck in 0..2 {
             let _ = apply_filters(decks, deck, &af);
         }
@@ -389,7 +392,7 @@ impl Player {
     pub fn set_spectrum(&self, on: bool) {
         self.decks.metering.store(on, Ordering::Relaxed);
         if !on {
-            set_meter(&self.decks, 0);
+            set_meter(&self.decks, [0; 2]);
         }
     }
 
@@ -400,10 +403,22 @@ impl Player {
         if !self.decks.metering.load(Ordering::Relaxed) {
             return None;
         }
-        let mpv = self.mpv();
-        let channels = meterable(mpv)?;
-        if self.decks.af.lock().unwrap().meter != channels {
-            if !set_meter(&self.decks, channels) {
+        let deck = self.decks.active.load(Ordering::SeqCst);
+        let mpv = self.decks.mpv(deck)?;
+        let (meter, reverb) = {
+            let af = self.decks.af.lock().unwrap();
+            (af.meter, af.reverb)
+        };
+        // The room comes before the spectrum and hands on stereo at 48 kHz, whatever the song is.
+        let channels = match meterable(mpv)? {
+            _ if reverb.enabled && reverb.wet != 0 => 2,
+            channels => channels,
+        };
+        // On the deck that is heard alone: the other's song may have other channels.
+        let mut want = [0; 2];
+        want[deck] = channels;
+        if meter != want {
+            if !set_meter(&self.decks, want) {
                 self.decks.metering.store(false, Ordering::Relaxed);
             }
             return None;
@@ -527,6 +542,12 @@ mod tests {
         near(level(&p, hz), flat - 5.0, "the next track, with a gain of its own");
         load(&mono, None);
         near(level(&p, hz), flat - 3.0, "a mono track");
+        // A room makes it stereo, and the spectrum must not fold that back.
+        let room = crate::Reverb { enabled: true, preset: 3, ..Default::default() };
+        p.set_playback_params(1.0, 0, room).unwrap();
+        level(&p, hz);
+        assert!(p.mpv().get_property::<String>("af").unwrap().contains("stereo|c0=c0|c1=c1"));
+        p.set_playback_params(1.0, 0, Default::default()).unwrap();
         // Too low a rate for the spectrum, and for a filter at 20 kHz: it must still play.
         set(0.0, &[peak(20_000.0, 3.0)]);
         load(&low, None);
@@ -542,6 +563,9 @@ mod tests {
         p.set_spectrum(false);
         assert!(!p.mpv().get_property::<String>("af").unwrap().contains("@meter"));
         assert_eq!(p.spectrum(), None);
+        // A reading that was under way as it was turned off.
+        set_meter(&p.decks, [2, 0]);
+        assert!(!p.mpv().get_property::<String>("af").unwrap().contains("@meter"));
         for bad in [peak(5.0, 1.0), peak(100.0, f64::NAN), peak(100.0, 60.0)] {
             assert!(p.set_equalizer(&EqCurve { preamp: 0.0, bands: vec![bad] }).is_err());
         }

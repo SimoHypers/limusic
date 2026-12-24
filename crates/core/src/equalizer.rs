@@ -243,12 +243,17 @@ fn invert(mut m: [[f64; 10]; 10]) -> [[f64; 10]; 10] {
 /// boosted, else as far down as the highest boost goes up, to the next tenth.
 pub fn headroom(bands: &[Band]) -> f64 {
     const POINTS: i32 = 240;
-    let peak = (0..=POINTS)
-        .map(|i| 20.0 * 1000f64.powf(f64::from(i) / f64::from(POINTS)))
+    let step = |i: f64| 1000f64.powf(i / f64::from(POINTS));
+    let at = |hz: f64| (hz, response(bands, hz));
+    let top = |a: (f64, f64), b: (f64, f64)| if b.1 > a.1 { b } else { a };
+    let near = (0..=POINTS)
+        .map(|i| 20.0 * step(f64::from(i)))
         // A narrow peak can stand between two of them.
         .chain(bands.iter().map(|b| b.freq))
-        .map(|hz| response(bands, hz))
-        .fold(0.0, f64::max);
+        .map(at)
+        .fold((1000.0, 0.0), top);
+    // Two that overlap are highest between their centres: a closer look, a step to either side.
+    let (_, peak) = (-8..=8).map(|i| at(near.0 * step(f64::from(i) / 8.0))).fold(near, top);
     // A hair under a tenth is that tenth, not the next.
     0.0 - (peak * 10.0 - 0.01).ceil().max(0.0) / 10.0
 }
@@ -284,8 +289,23 @@ pub fn parse_filters(text: &str) -> Option<Vec<Band>> {
             "NONE" => continue,
             _ => return None,
         };
-        let q = after("Q").unwrap_or(std::f64::consts::FRAC_1_SQRT_2);
-        bands.push(Band { kind, freq: after("FC")?, gain: after("GAIN")?, q });
+        // `LS 6dB Fc`, `LSC 10.8 dB Fc`: a slope, which is none of these filters.
+        if words.get(2)? != "FC" {
+            return None;
+        }
+        let freq = after("FC")?;
+        let q = match (after("Q"), after("OCT"), kind) {
+            (Some(q), ..) => q,
+            // `BW Oct 0.167`, the cookbook's bandwidth.
+            (None, Some(octaves), _) => {
+                let w = std::f64::consts::TAU * freq / RATE;
+                0.5 / (std::f64::consts::LN_2 / 2.0 * octaves * w / w.sin()).sinh()
+            }
+            // A peak has to say how wide it is.
+            (None, None, BandKind::Peak) => return None,
+            _ => std::f64::consts::FRAC_1_SQRT_2,
+        };
+        bands.push(Band { kind, freq, gain: after("GAIN")?, q });
     }
     correction_ok(&bands).then_some(bands)
 }
@@ -451,6 +471,9 @@ mod tests {
         assert_eq!(headroom(&[]), 0.0);
         assert_eq!(headroom(&[peak(100.0, -6.0, 1.0)]), 0.0);
         assert_eq!(headroom(&[peak(1234.0, 6.0, 18.0)]), -6.0);
+        // Highest between the two, where neither has its centre.
+        let two = [peak(1005.0, 6.0, 18.0), peak(1029.0, 6.0, 18.0)];
+        assert!(response(&two, 1017.0) + headroom(&two) <= 0.0, "{}", headroom(&two));
         let one = parse_filters(
             "Preamp: -6.0 dB\nFilter 1: ON LSC Fc 105 Hz Gain 5.5 dB Q 0.70\n\
              Filter 2: ON PK Fc 180 Hz Gain -3.3 dB Q 0.57\n\
@@ -478,12 +501,17 @@ mod tests {
         assert_eq!(one(odd), Some(vec![peak(100.5, -3.5, 1.41)]));
         let shelf = one("Filter 1: ON LS Fc 100 Hz Gain 3 dB").unwrap();
         assert_eq!((shelf[0].kind, shelf[0].q), (BandKind::LowShelf, 0.5f64.sqrt()));
+        let octave = one("Filter 1: ON PEQ Fc 100 Hz Gain 1.0 dB BW Oct 1").unwrap();
+        assert!((octave[0].q - 2f64.sqrt()).abs() < 1e-3, "{}", octave[0].q);
         for bad in [
             "",
             "just a note",
             "GraphicEQ: 20 -6.1; 21 -6.0",
             "Filter 1: ON PK Fc 100 Hz Gain 3 dB Q 1\nFilter 2: ON LP Fc 90 Hz",
             "Filter 1: ON PK Fc 100 Hz Gain 300 dB Q 1",
+            "Filter 1: ON PK Fc 100 Hz Gain 3 dB",
+            "Filter 1: ON LS 6dB Fc 100 Hz Gain 3 dB",
+            "Filter 1: ON LSC 10.8 dB Fc 100 Hz Gain 3 dB",
             "Filter 1: ON PK Fc NaN Hz Gain 3 dB Q 1",
         ] {
             assert_eq!(one(bad), None, "{bad}");

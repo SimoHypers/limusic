@@ -143,8 +143,8 @@ struct AudioFilters {
     reverb: Reverb,
     /// The equalizer's filters (`eq.rs`), whose values are not part of the chain's text.
     eq: eq::Slots,
-    /// The spectrum's entry, for a song of this many channels; 0 for none.
-    meter: u8,
+    /// The spectrum's entry on each deck, for a sound of this many channels; 0 for none.
+    meter: [u8; 2],
 }
 
 /// Session reverb controls. Dry and wet are independent signal levels, not a crossfade.
@@ -526,7 +526,7 @@ impl Player {
                 semitones: 0,
                 reverb: Reverb::default(),
                 eq: eq::Slots::default(),
-                meter: 0,
+                meter: [0; 2],
             }),
             eq: Mutex::default(),
             metering: AtomicBool::new(false),
@@ -1363,11 +1363,11 @@ fn apply_filters(decks: &Decks, deck: usize, af: &AudioFilters) -> Result<(), Er
         }
         chain.push_str(&stretch);
     }
-    if af.meter != 0 {
+    if af.meter[deck] != 0 {
         if !chain.is_empty() {
             chain.push(',');
         }
-        chain.push_str(&eq::meter_entry(af.meter));
+        chain.push_str(&eq::meter_entry(af.meter[deck]));
     }
     set_filter_chain(mpv, &chain).map_err(|e| {
         if af.reverb.enabled {
