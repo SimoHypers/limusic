@@ -16,10 +16,12 @@ use karaoke::cache::PinSlot;
 use listen_protocol::{Playback, PlaybackKind, RemoteAction, Track};
 use player::Player;
 use tokio::sync::Mutex;
+use tokio::task::JoinHandle;
 
 use crate::db::{now_secs, Db, StoredAccount};
 use crate::devicelink::{LinkCommand, LinkSession, Publish, RemoteView};
 use crate::discord::DiscordHandle;
+use crate::equalizer::Equalizer;
 use crate::host::App;
 use crate::listentogether::{LtSession, SyncCommand};
 use crate::media::MediaHandle;
@@ -110,6 +112,12 @@ pub struct AppState {
     pub lt: Arc<LtSession>,
     // Serialize effect commands with the room's tempo reset, including requests already pending.
     playback_effects: Mutex<()>,
+    /// The equalizer as the listener left it ([`Self::set_equalizer`]).
+    equalizer: std::sync::Mutex<Equalizer>,
+    /// The song is let through as it is, to compare ([`Self::hear_original`]).
+    equalizer_original: AtomicBool,
+    /// One change to the player's equalizer at a time, each reading the latest inside its turn.
+    equalizer_apply: std::sync::Mutex<()>,
     /// Crossfade held off for this session: the lyric editor (while open) or /review (while its
     /// song plays) needs the song's last seconds, and a fade swaps to the next one before them
     /// (#694). Read by [`Self::apply_crossfade`], and by `hear` so editing time stays out of the
@@ -909,6 +917,7 @@ impl AppState {
         discord: Option<DiscordHandle>,
         lastfm: crate::lastfm::LastfmHandle,
     ) -> Self {
+        let equalizer = Equalizer::read(db.get_setting(crate::equalizer::KEY).as_deref()).into();
         AppState {
             it,
             clients,
@@ -925,6 +934,9 @@ impl AppState {
             lastfm,
             queue: Mutex::new(QueueState::default()),
             playback_effects: Mutex::new(()),
+            equalizer,
+            equalizer_original: AtomicBool::new(false),
+            equalizer_apply: Default::default(),
             crossfade_hold: AtomicBool::new(false),
             crossfade_apply: Mutex::new(()),
             auth: tokio::sync::Mutex::default(),
@@ -4335,6 +4347,44 @@ impl AppState {
             let _ = self.app.emit("volume", volume);
             self.media_set_volume(volume);
         }
+    }
+
+    pub fn equalizer(&self) -> Equalizer {
+        self.equalizer.lock().unwrap().clone()
+    }
+
+    /// Hear `eq` from now on. The value is taken at once and the player follows on a thread, so a
+    /// window can call this for every pixel of a drag; `save` keeps it for the next start, which a
+    /// drag asks for when it ends. The answer is whether the player can do it at all.
+    pub fn set_equalizer(
+        self: &Arc<Self>,
+        eq: Equalizer,
+        save: bool,
+    ) -> JoinHandle<Result<(), String>> {
+        if save {
+            self.db.set_setting(crate::equalizer::KEY, &serde_json::json!(eq).to_string());
+        }
+        *self.equalizer.lock().unwrap() = eq;
+        self.apply_equalizer()
+    }
+
+    /// Hold the equalizer off, at the level it plays at, for as long as `on`.
+    pub fn hear_original(self: &Arc<Self>, on: bool) {
+        self.equalizer_original.store(on, Ordering::Relaxed);
+        self.apply_equalizer();
+    }
+
+    /// Bring the player to the latest equalizer.
+    pub fn apply_equalizer(self: &Arc<Self>) -> JoinHandle<Result<(), String>> {
+        let st = self.clone();
+        crate::rt::spawn_blocking(move || {
+            let _turn = st.equalizer_apply.lock().unwrap();
+            let curve = st.equalizer().curve(st.equalizer_original.load(Ordering::Relaxed));
+            st.player.set_equalizer(&curve).map_err(|e| {
+                tracing::warn!(error = %e, "equalizer");
+                e.to_string()
+            })
+        })
     }
 
     pub async fn set_playback_params(

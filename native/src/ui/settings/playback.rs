@@ -80,6 +80,14 @@ impl Settings {
             Row::new("settings.playback.audio_quality")
                 .hint("settings.playback.audio_quality_hint")
                 .control(quality),
+            Row::new("dialogs.equalizer.title").hint("settings.playback.equalizer_hint").control(
+                widgets::button("open-equalizer")
+                    .outline()
+                    .flex_none()
+                    .px_3()
+                    .label(t("settings.playback.equalizer_open"))
+                    .on_click(|_, window, cx| super::super::equalizer::open(window, cx)),
+            ),
             // Retunes the track that is playing, so the same loud part can be heard both ways (#298).
             switch_row(self, "normalize_volume", true, cx, |_, _, cx| {
                 nav::run(cx, |st| Box::pin(async move { st.reapply_gain().await }))

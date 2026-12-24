@@ -64,6 +64,8 @@ wana_kana = { version = "5", default-features = false }
 # the Windows updater, csv under lindera, strsim under clap.
 zip = { version = "4", default-features = false, features = ["deflate-flate2"] }
 csv = "1"
+# The bundled headphone corrections (equalizer.rs); already here under zip.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 strsim = "0.11"
 pinyin = { version = "0.11", default-features = false, features = ["with_tone"] }
 any_ascii = "0.3"

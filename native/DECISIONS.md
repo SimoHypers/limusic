@@ -3220,6 +3220,36 @@ compared with the original for every symbol and emoji at 400, 500, 600 and 700: 
 nearest weight too turned 😍 black and white. Nothing slow goes before the window in `main` without
 its number here.
 
+### D150. The equalizer: what the graph shows is what is heard, and a boost never distorts (2026-12-24, maintainer's ask, #692)
+**Decision:** one equalizer for everything the player plays, in a dialog from the player's ⋮ menus and
+Settings › Playback (D72: no bar button). Ten sliders or up to twelve free points, over an optional
+correction for the listener's headphones (AutoEq's 6,032, bundled: 340 KB), under one level.
+- **The sums are in `limusic_core::equalizer`,** the same ones mpv's filters do, so the curve on screen
+  is the sound: measured through FFmpeg, 0.001 dB apart at the most. A slider is heard at the value it
+  shows: neighbouring filters overlap, so their gains are solved for, where setting each filter to its
+  slider lets the sum land elsewhere (ten one-octave filters at +6 make nearly 9).
+- **The level is worked out** from the highest point of everything together, so nothing clips and
+  nothing is turned down for no reason. By hand it may go over; the dialog then says so, and a
+  limiter catches the peaks. The sums agree with the levels AutoEq publishes to 0.1 dB (median) and
+  0.2 (p99).
+- **A change is never a click** (`player::eq`). mpv rebuilds a filter whose text changes, which is one.
+  Values go to the running filters as commands, 1.5 dB a step at the most, and to a file the chain reads
+  at its head, since mpv builds it again from its text on a seek. Filters are only ever added, flat,
+  and a filter graph's own text never changes with its values.
+- **"Hear the original" keeps the level** and drops only the filters: of two sounds the louder one
+  always seems better.
+- The spectrum behind the graph is measured in the same chain (`aspectralstats` on 24 bands riding
+  as extra channels, 2% of a core) and only while the dialog is open; the song's own channels pass
+  bit for bit.
+
+**Dropped:** FFmpeg's ready-made equalizers: `superequalizer` has 18 fixed bands that cannot change while
+it runs, `anequalizer` has no shelves, which headphone corrections need, and `firequalizer` delays the
+sound. One profile per sound output or per song, and sharing presets: later, if asked for.
+**Binds:** a new effect in the player's chain has its own labelled entry, whose text stays the same
+while its values move. Anything that can raise the level goes before `@eqlevel` and into
+`Equalizer::level`. A stored equalizer that does not read whole is dropped for the default, never
+half applied; the two settings (`equalizer`, `equalizer_presets`) travel in a backup.
+
 ### D154. Text that says something can be marked and copied; what a drag moves copies from its menu (2026-12-25, users' reports)
 **Decision:** three ways to the same clipboard, by what the pointer already does there:
 - **Marked with the mouse** (`widgets::selectable`): the headers of albums, playlists, artists and

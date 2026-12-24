@@ -200,9 +200,11 @@ pub const KINDS: [&str; 5] = ["settings", "playlists", "history", "connections",
 
 /// Settings rows that are a preference but that only Rust writes, so `UI_SETTINGS` does not name
 /// them: the Shortcuts, the blocked artists, the local folders, where the mini player sits, the
-/// Listen Together options and the karaoke setup.
-const PREFERENCE_KEYS: [&str; 10] = [
+/// Listen Together options, the equalizer and its presets, and the karaoke setup.
+const PREFERENCE_KEYS: [&str; 12] = [
     "global_hotkeys",
+    "equalizer",
+    "equalizer_presets",
     "blocked_artists",
     "local_folders",
     "mini_compact",
