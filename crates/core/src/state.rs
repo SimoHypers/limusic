@@ -725,9 +725,12 @@ impl QueueState {
         self.drop_copies(&HashSet::from([song.video_id.as_str()]), dedupe);
         if let Some(orig) = self.shuffle_orig.as_mut() {
             // Behind the same track here, not at the end as an add is: it is about to play, and
-            // turning shuffle off carries on from where the playing track sits.
-            let at = orig.iter().position(|i| Some(&i.video_id) == playing.as_ref());
-            orig.insert(at.map_or(orig.len(), |i| i + 1), song.clone());
+            // turning shuffle off carries on from where it sits. Dynamic shuffle's suggestions are
+            // not in the snapshot: behind the last track played that is.
+            let played = &self.items[..(self.current + 1).min(self.items.len())];
+            let at = (played.iter().rev())
+                .find_map(|p| orig.iter().position(|i| i.video_id == p.video_id));
+            orig.insert(at.map_or(0, |i| i + 1), song.clone());
         }
         let at = (self.current + 1).min(self.items.len());
         self.items.insert(at, song);
@@ -9328,6 +9331,16 @@ mod tests {
         assert_eq!(ids(&q.items), ["a", "c", "mine", "link", "b"]);
         assert_eq!(q.cut_in(song("a", None), true), 1, "a played copy went, `current` followed");
         assert_eq!(ids(&q.items), ["c", "a", "mine", "link", "b"]);
+
+        // Over a suggestion, which the snapshot does not hold: the playlist's rest stays ahead.
+        let mut q = QueueState {
+            items: vec![song("a", None), song("s", None), song("b", None)],
+            current: 1,
+            shuffle_orig: Some(vec![song("a", None), song("b", None)]),
+            ..QueueState::default()
+        };
+        assert_eq!(q.cut_in(song("link", None), false), 2);
+        assert_eq!(ids(q.shuffle_orig.as_ref().unwrap()), ["a", "link", "b"]);
     }
 
     // "Add to queue" lands at the tail (#369): behind the rest of the playing playlist and earlier

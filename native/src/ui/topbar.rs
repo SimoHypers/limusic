@@ -233,10 +233,14 @@ impl TopSearch {
                 }
                 cx.notify();
             }
-            // Read only now, as the user comes to the field: the clipboard is theirs, and only
-            // a link on it is ever shown.
-            InputEvent::Focus if input.read(cx).value().trim().is_empty() => {
-                this.offer(Offer::copied(cx));
+            // The clipboard is read only now, as the user comes to the field: it is theirs, and
+            // only a link on it is ever shown. A link left in the field is offered afresh: a queue
+            // may have started since.
+            InputEvent::Focus => {
+                let text = input.read(cx).value();
+                let text = text.trim();
+                let link = if text.is_empty() { Offer::copied(cx) } else { Offer::typed(text, cx) };
+                this.offer(link);
                 cx.notify();
             }
             // Clicking anywhere else moves the focus away, which is when the panel goes.
