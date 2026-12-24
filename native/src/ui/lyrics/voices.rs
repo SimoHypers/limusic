@@ -110,7 +110,7 @@ const MAX_LETTERS: usize = 12;
 
 /// A letter that stands alone: Latin, Greek, Cyrillic, digits, punctuation. A joined script
 /// (Arabic, Devanagari, Thai...) split into boxes would lose its shaping, so it lights whole.
-fn separable(c: char) -> bool {
+pub fn separable(c: char) -> bool {
     c.is_ascii_alphanumeric()
         || c.is_ascii_punctuation()
         || matches!(c,

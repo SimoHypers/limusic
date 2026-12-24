@@ -6,9 +6,10 @@
 //! left clear in it and painted over it, glyph by glyph, at the positions that text's own layout
 //! gave them: lit up to the singer with a soft edge, one device pixel column at a time. A held
 //! letter crests as its outline moved and grown on the GPU, so it travels by fractions of a pixel
-//! as the web's layer does. A held note's halo is each letter's outline blurred into a picture in
-//! the text's colour (a text shadow, which GPUI lacks), faded on its own and painted under the
-//! text.
+//! as the web's layer does. A word animation moves the word's own glyphs on the GPU the same way,
+//! only while the word moves. A halo, a held note's or every word's (Glow), is each glyph blurred
+//! into a picture in the text's colour (a text shadow, which GPUI lacks), faded on its own and
+//! painted under the text.
 //! Everything is a function of the song's clock, so none of it keeps state.
 
 use std::cell::RefCell;
@@ -17,6 +18,7 @@ use std::fmt::Write as _;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gpui::{
     canvas, div, point, prelude::*, px, size, svg, App, Bounds, ContentMask, Corners, FontFeatures,
@@ -27,11 +29,12 @@ use gpui::{
 use gpui_base::Easing;
 use limusic_core::lyrics::LyricWord;
 
-use super::voices::{join, letters};
+use super::moves::{Anim, Place};
+use super::voices::{join, letters, separable};
 use crate::theme;
 
 /// The soft edge of the sweep, in em (`FEATHER`).
-const FEATHER: f32 = 0.5;
+pub const FEATHER: f32 = 0.5;
 /// A held letter's crest (`lyric-held`: 0.9 s, up 0.12 em and 12% larger at 40%).
 const CREST_MS: f64 = 900.;
 const CREST: f32 = 0.12;
@@ -39,6 +42,12 @@ const CREST: f32 = 0.12;
 const HALO_IN_MS: f64 = 300.;
 const HALO_OUT_MS: f64 = 1200.;
 const HALO_HOLD_MS: f64 = 150.;
+/// The size every halo is made at, whatever size it is drawn at: a blur scales without showing it,
+/// and one picture serves the lines, the readings, the cover line and any screen.
+const HALO_EM: f32 = 20.;
+/// Past this many halos (about 20 KB each with their texture), those not drawn for a while go.
+const HALOS_KEPT: usize = 240;
+const HALO_IDLE: Duration = Duration::from_secs(5);
 /// The pulse of an instrumental break's note (`note-pulse`, 1.6 s).
 const PULSE_MS: f64 = 1600.;
 
@@ -60,6 +69,14 @@ pub struct Ink {
     /// Whole words: each lights over this many ms from when it is reached, on `ease_out`, in place
     /// of the sweep, and no held note crests or glows ("Word" highlight, and guessed timings).
     pub fade: Option<f64>,
+    /// The sweep's soft edge, in em: none on "Crisp".
+    pub feather: f32,
+    /// How a word that is no held note moves as it is sung, and how far (1 is its own reach).
+    pub anim: Anim,
+    pub strength: f32,
+    /// How strongly every word glows as it is sung, 0 to 1, and the halos' colour.
+    pub glow: f32,
+    pub halo: Hsla,
 }
 
 impl Ink {
@@ -75,7 +92,97 @@ impl Ink {
             in_out: curve(0.42, 0., 0.58, 1.),
             family: theme::heading(),
             fade: None,
+            feather: FEATHER,
+            anim: Anim::None,
+            strength: 1.,
+            glow: 0.,
+            halo: lit,
         }
+    }
+
+    /// `w`'s move at `ms`, while it is on one.
+    fn moves(&self, w: &LyricWord, ms: f64) -> Option<Moves> {
+        let (e, sung) = (ms - w.start_ms as f64, length(w));
+        let on = !self.still && (0. ..self.anim.lasts(sung)).contains(&e);
+        on.then(|| Moves {
+            anim: self.anim,
+            strength: self.strength,
+            e,
+            sung,
+            whole: !w.text.trim().chars().all(separable),
+        })
+    }
+
+    /// How long `w` looks different from frame to frame, from when it is reached.
+    pub fn lasts(&self, w: &LyricWord) -> f64 {
+        let sung = length(w);
+        let held = self.fade.is_none() && letters(w).is_some();
+        let lit = self.fade.unwrap_or(sung) + 50.;
+        let glows = if held || self.glow > 0. { sung + HALO_HOLD_MS + HALO_OUT_MS } else { 0. };
+        let moves = if held || self.still { 0. } else { self.anim.lasts(sung) };
+        lit.max(glows).max(moves)
+    }
+}
+
+/// How long a word is sung, in ms.
+fn length(w: &LyricWord) -> f64 {
+    w.end_ms.saturating_sub(w.start_ms) as f64
+}
+
+/// A word on its way: its animation, `e` ms in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Moves {
+    anim: Anim,
+    strength: f32,
+    e: f64,
+    sung: f64,
+    /// A joined script (Arabic, Devanagari...) moves in one piece: a wave would tear its letters.
+    whole: bool,
+}
+
+/// Where a word's text is: its ends, the middle of its row, its font size, and which way it reads.
+#[derive(Clone, Copy)]
+struct Room {
+    x0: f32,
+    x1: f32,
+    y: f32,
+    em: f32,
+    rtl: bool,
+}
+
+impl Room {
+    fn of(mine: &[&Glyph], em: f32, lh: Pixels, rtl: bool) -> Option<Room> {
+        let first = mine.first()?;
+        let x0 = mine.iter().map(|g| f32::from(g.at.x)).fold(f32::INFINITY, f32::min);
+        let x1 = mine.iter().map(|g| f32::from(g.at.x + g.adv)).fold(f32::NEG_INFINITY, f32::max);
+        Some(Room { x0, x1, y: f32::from(first.top + lh / 2.), em, rtl })
+    }
+}
+
+impl Moves {
+    /// Where `g` of the word in `r` is drawn: a point p of it goes to `scale * p + shift`.
+    fn at(&self, r: &Room, g: &Glyph) -> (f32, Point<f32>) {
+        let wide = (r.x1 - r.x0).max(1.);
+        let along = (f32::from(g.at.x + g.adv / 2.) - r.x0) / wide;
+        let at = match (self.whole, r.rtl) {
+            (true, _) => 0.,
+            (_, true) => 1. - along,
+            _ => along,
+        };
+        let Place { along, up, grow } = self.anim.place(self.e, self.sung, at.clamp(0., 1.));
+        // A long word swells less: it grows into the spaces beside it, about a quarter em each.
+        let scale = 1. + (grow * self.strength).min(0.25 * r.em / wide);
+        let along = if r.rtl { -along } else { along } * self.strength * r.em;
+        let rest = |mid: f32| (1. - scale) * mid;
+        let x = rest((r.x0 + r.x1) / 2.) + along;
+        (scale, point(x, rest(r.y) - up * self.strength * r.em))
+    }
+
+    /// How far that takes `g`'s pen from its place, for what goes with a letter and keeps its size.
+    fn by(&self, r: &Room, g: &Glyph) -> Point<Pixels> {
+        let (scale, shift) = self.at(r, g);
+        let moved = |at: Pixels, shift: f32| at * (scale - 1.) + px(shift);
+        point(moved(g.at.x, shift.x), moved(g.at.y, shift.y))
     }
 }
 
@@ -136,27 +243,6 @@ pub fn progress(w: &LyricWord, ms: f64) -> f32 {
     ((ms - start) / (end - start)).clamp(0., 1.) as f32
 }
 
-/// The words of a line are being sung, a word still fades in, or a held note in them still
-/// crests or glows: the line needs every frame.
-pub fn busy(words: &[LyricWord], ms: f64, ink: &Ink) -> bool {
-    let Some(a) = words.first() else { return false };
-    // The last to end, not the last listed: background vocals can outlast the lead.
-    let end = words.iter().map(|w| w.end_ms).max().unwrap_or(a.end_ms);
-    let tail = match ink.fade {
-        Some(fade) => fade.max(50.),
-        None if words.iter().any(|w| letters(w).is_some()) => HALO_HOLD_MS + HALO_OUT_MS,
-        None => 50.,
-    };
-    until_busy(words, ms).is_none() && ms <= end as f64 + tail
-}
-
-/// How many song ms until `words` start to be [`busy`], if they have yet to: a run asks for no
-/// frames before then, and the position ticks redraw nothing, so it has to wake itself.
-pub fn until_busy(words: &[LyricWord], ms: f64) -> Option<f64> {
-    let start = words.first()?.start_ms as f64 - 50.;
-    (ms < start).then(|| start - ms)
-}
-
 /// How far into its crest a held letter is at `ms`: 0 to 1 at 40% and back to 0, on the crest's
 /// curve each way, or None outside it.
 fn crest(letter: &LyricWord, ms: f64, ink: &Ink) -> Option<f32> {
@@ -168,16 +254,15 @@ fn crest(letter: &LyricWord, ms: f64, ink: &Ink) -> Option<f32> {
     Some(if t < 0.4 { ink.crest.sample(t / 0.4) } else { 1. - ink.crest.sample((t - 0.4) / 0.6) })
 }
 
-/// How lit a held letter's halo is at `ms`: in over 0.3 s from when the letter is reached, then
-/// out over 1.2 s from a moment after the whole note ends, from wherever it had got to (the CSS
-/// transitions of `.lyric-halo > span`).
-fn halo(letter: &LyricWord, note: &LyricWord, ms: f64, ink: &Ink) -> f32 {
-    let up =
-        |at: f64| ink.ease_out.sample(((at - letter.start_ms as f64) / HALO_IN_MS).min(1.) as f32);
-    if ms < letter.start_ms as f64 {
+/// How lit the halo of a letter reached at `from` is at `ms`: in over 0.3 s, then out over 1.2 s
+/// from a moment after its word ends at `to`, from wherever it had got to (the CSS transitions of
+/// `.lyric-halo > span`).
+fn halo(from: f64, to: f64, ms: f64, ink: &Ink) -> f32 {
+    let up = |at: f64| ink.ease_out.sample(((at - from) / HALO_IN_MS).min(1.) as f32);
+    if ms < from {
         return 0.;
     }
-    let off = note.end_ms as f64 + HALO_HOLD_MS;
+    let off = to + HALO_HOLD_MS;
     if ms <= off {
         return up(ms);
     }
@@ -198,6 +283,8 @@ enum Show {
     /// A held letter cresting: left clear, and painted over as its own outline moving, `k` into the
     /// crest.
     Crest(f32, char),
+    /// Still on its move when its line gave way to the next: the line's own colour.
+    Own,
 }
 
 /// A stretch of the run's text and how it is drawn.
@@ -206,23 +293,45 @@ struct Span {
     show: Show,
     /// A right-to-left word fills from the right.
     rtl: bool,
+    moves: Option<Moves>,
 }
 
-/// A span of the text painted over it: a word being sung, or a held letter.
+/// What a span painted over the text is filled with.
+#[derive(Clone, Copy)]
+enum Paint {
+    /// Lit up to the singer, this far through it, and dim from there.
+    Edge(f32),
+    Flat(Hsla),
+    /// The line's own colour.
+    Line,
+}
+
+/// A span of the text painted over it: a word being sung or moving, or a held letter.
 struct Over {
     range: Range<usize>,
-    /// How far the singer is through it.
-    p: f32,
+    paint: Paint,
     /// A held letter cresting: how far into its crest (0 to 1 and back), and the letter.
     crest: Option<(f32, char)>,
     /// A right-to-left word fills from the right.
     rtl: bool,
+    moves: Option<Moves>,
 }
 
-/// A held letter's halo under the text.
+/// What the spans painted over the text are drawn with.
+struct Brush {
+    dim: Hsla,
+    lit: Hsla,
+    feather: f32,
+    family: SharedString,
+    weight: FontWeight,
+}
+
+/// A letter's halo under the text, how lit it is, and the word it is part of, if that moves.
 struct Glow {
     range: Range<usize>,
-    letter: char,
+    t: f32,
+    word: Option<(Range<usize>, Moves)>,
+    rtl: bool,
 }
 
 /// What a word not split into letters shows at `ms`.
@@ -266,7 +375,7 @@ fn spans(
     sung: bool,
     glow: bool,
     ink: &Ink,
-) -> (String, Vec<Span>, Vec<(Glow, f32)>) {
+) -> (String, Vec<Span>, Vec<Glow>) {
     let (text, ranges) = join(words);
     let mut out = Vec::new();
     let mut under = Vec::new();
@@ -274,23 +383,42 @@ fn spans(
         let rtl = gpui::reads_right_to_left(&w.text);
         let held = if (sung || glow) && ink.fade.is_none() { letters(w) } else { None };
         let Some(held) = held else {
-            if sung {
-                out.push(Span { range: r.clone(), show: inked(w, ms, ink), rtl });
+            let moves = if sung || glow { ink.moves(w, ms) } else { None };
+            if glow && ink.glow > 0. {
+                // Letter by letter with the sweep, all at once under a word lit whole.
+                let per = match ink.fade {
+                    Some(_) => 0.,
+                    None => length(w) / text[r.clone()].chars().count().max(1) as f64,
+                };
+                for (i, (at, c)) in text[r.clone()].char_indices().enumerate() {
+                    let from = w.start_ms as f64 + per * i as f64;
+                    let t = halo(from, w.end_ms as f64, ms, ink) * ink.glow;
+                    if t > 0. {
+                        let range = r.start + at..r.start + at + c.len_utf8();
+                        under.push(Glow { range, t, word: moves.map(|m| (r.clone(), m)), rtl });
+                    }
+                }
+            }
+            if sung || moves.is_some() {
+                let show = if sung { inked(w, ms, ink) } else { Show::Own };
+                out.push(Span { range: r.clone(), show, rtl, moves });
             }
             continue;
         };
+        // On a light theme a glow in the text's own dark is a smudge: only Glow asks for one.
+        let strong = if ink.dark { 1. } else { ink.glow };
         let mut at = r.start;
         for l in &held {
             let range = at..at + l.text.len();
             at = range.end;
-            if glow && ink.dark {
-                let t = halo(l, w, ms, ink);
-                if let Some(letter) = l.text.chars().next().filter(|_| t > 0.) {
-                    under.push((Glow { range: range.clone(), letter }, t));
+            if glow && strong > 0. {
+                let t = halo(l.start_ms as f64, w.end_ms as f64, ms, ink) * strong;
+                if t > 0. {
+                    under.push(Glow { range: range.clone(), t, word: None, rtl });
                 }
             }
             if sung {
-                out.push(Span { range, show: lettered(l, ms, ink), rtl });
+                out.push(Span { range, show: lettered(l, ms, ink), rtl, moves: None });
             }
         }
     }
@@ -309,24 +437,30 @@ pub fn run(
     ink: &Ink,
 ) -> gpui::Div {
     let (text, spans, under) = spans(words, ms, sung, glow, ink);
-    let tint = |c: Hsla| HighlightStyle { color: Some(c), ..Default::default() };
     let mut marks = Vec::new();
     let mut over = Vec::new();
-    for s in &spans {
-        match s.show {
-            Show::Lit => marks.push((s.range.clone(), tint(ink.lit))),
-            Show::Dim => marks.push((s.range.clone(), tint(ink.dim))),
-            Show::Tint(t) => marks.push((s.range.clone(), tint(oklab_mix(ink.dim, ink.lit, t)))),
-            Show::Sweep(p) => {
-                marks.push((s.range.clone(), clear()));
-                over.push(Over { range: s.range.clone(), p, crest: None, rtl: s.rtl });
+    for s in spans {
+        let paint = match s.show {
+            // Sung: a crest starts at the letter. The colour is the outline's, and the one glyph it
+            // falls back to is lit.
+            Show::Lit | Show::Crest(..) => Paint::Flat(ink.lit),
+            Show::Dim => Paint::Flat(ink.dim),
+            Show::Tint(t) => Paint::Flat(oklab_mix(ink.dim, ink.lit, t)),
+            Show::Sweep(p) => Paint::Edge(p),
+            Show::Own => Paint::Line,
+        };
+        let crest = match s.show {
+            Show::Crest(k, letter) => Some((k, letter)),
+            _ => None,
+        };
+        match paint {
+            // At rest and one colour: the text's own glyphs, in that colour.
+            Paint::Flat(c) if crest.is_none() && s.moves.is_none() => {
+                marks.push((s.range, HighlightStyle { color: Some(c), ..Default::default() }));
             }
-            Show::Crest(k, letter) => {
+            _ => {
                 marks.push((s.range.clone(), clear()));
-                // Sung: a crest starts at the letter. The colour is the outline's, and the one
-                // glyph it falls back to is lit.
-                let crest = Some((k, letter));
-                over.push(Over { range: s.range.clone(), p: 1., crest, rtl: s.rtl });
+                over.push(Over { range: s.range, paint, crest, rtl: s.rtl, moves: s.moves });
             }
         }
     }
@@ -339,35 +473,30 @@ pub fn run(
         ("liga".to_string(), 0),
         ("calt".to_string(), 0),
     ])));
-    // Each letter's halo is a layer of its own, so its opacity fades it alone (`.lyric-halo >
-    // span`), under the text.
-    for (g, t) in under {
-        let (layout, lit, fam) = (layout.clone(), ink.lit, ink.family.clone());
-        el = el.child(
-            div().absolute().top_0().left_0().size_full().opacity(t).child(
-                canvas(
-                    |_, _, _| {},
-                    move |_, _, window, cx| paint_halo(&layout, &g, &fam, weight, lit, window, cx),
-                )
-                .size_full(),
-            ),
-        );
-    }
-    el = el.child(text);
-    if !over.is_empty() {
-        let (dim, lit, fam) = (ink.dim, ink.lit, ink.family.clone());
-        el = el.child(
-            canvas(
-                |_, _, _| {},
-                move |_, _, window, cx| {
-                    paint_over(&layout, &over, &fam, weight, dim, lit, window, cx)
-                },
-            )
+    let layer = |paint: Box<dyn FnOnce(&mut Window, &mut App)>| {
+        canvas(|_, _, _| {}, move |_, _, window, cx| paint(window, cx))
             .absolute()
             .top_0()
             .left_0()
-            .size_full(),
-        );
+            .size_full()
+    };
+    if !under.is_empty() {
+        let (layout, color) = (layout.clone(), ink.halo);
+        el =
+            el.child(layer(Box::new(move |window, _| paint_halos(&layout, &under, color, window))));
+    }
+    el = el.child(text);
+    if !over.is_empty() {
+        let brush = Brush {
+            dim: ink.dim,
+            lit: ink.lit,
+            feather: ink.feather,
+            family: ink.family.clone(),
+            weight,
+        };
+        el = el.child(layer(Box::new(move |window, cx| {
+            paint_over(&layout, &over, &brush, window, cx)
+        })));
     }
     el
 }
@@ -388,6 +517,7 @@ struct Glyph {
     font: FontId,
     id: GlyphId,
     index: usize,
+    emoji: bool,
 }
 
 /// Where `layout` put each of its glyphs, as GPUI's own `paint_line` works it out (wrapping and
@@ -441,6 +571,7 @@ fn glyphs(layout: &TextLayout, align: TextAlign) -> (Vec<Glyph>, Pixels, Pixels)
                 font,
                 id: g.id,
                 index: g.index,
+                emoji: g.is_emoji,
             });
         }
         y += lh;
@@ -466,21 +597,13 @@ fn aligned_x(
     }
 }
 
-/// The words being sung and the cresting letters, over the text that left them clear.
-fn paint_over(
-    layout: &TextLayout,
-    jobs: &[Over],
-    family: &SharedString,
-    weight: FontWeight,
-    dim: Hsla,
-    lit: Hsla,
-    window: &mut Window,
-    cx: &App,
-) {
-    let (gs, font_size, lh) = glyphs(layout, window.text_style().text_align);
+/// The words being sung or moving and the cresting letters, over the text that left them clear.
+fn paint_over(layout: &TextLayout, jobs: &[Over], brush: &Brush, window: &mut Window, cx: &App) {
+    let style = window.text_style();
+    let (gs, font_size, lh) = glyphs(layout, style.text_align);
     let em = f32::from(font_size);
     let sf = window.scale_factor();
-    let (dim, lit) = (Rgba::from(dim), Rgba::from(lit));
+    let (dim, lit) = (Rgba::from(brush.dim), Rgba::from(brush.lit));
     // The gradient's own interpolation: sRGB, as a CSS gradient between two colours.
     let tone = |t: f32| -> Hsla {
         let mix = |a: f32, b: f32| a + (b - a) * t;
@@ -490,10 +613,15 @@ fn paint_over(
     let reach = 0.25 * em;
     for job in jobs {
         let mine: Vec<&Glyph> = gs.iter().filter(|g| job.range.contains(&g.index)).collect();
-        let Some(first) = mine.first() else { continue };
-        let x0 = mine.iter().map(|g| f32::from(g.at.x)).fold(f32::INFINITY, f32::min);
-        let x1 = mine.iter().map(|g| f32::from(g.at.x + g.adv)).fold(f32::NEG_INFINITY, f32::max);
-        let (w, f, p) = (x1 - x0, FEATHER * em, job.p);
+        let Some(room) = Room::of(&mine, em, lh, job.rtl) else { continue };
+        let (first, x0, x1) = (mine[0], room.x0, room.x1);
+        let (flat, p) = match job.paint {
+            Paint::Edge(p) => (None, p),
+            Paint::Flat(c) => (Some(c), 1.),
+            Paint::Line => (Some(style.color), 1.),
+        };
+        // A crisp edge is a feather too narrow to see.
+        let (w, f) = (x1 - x0, (brush.feather * em).max(0.01));
         // 0 lit, 1 dim: the lit stop one feather before the singer at the start, the dim one a
         // feather after at the end, so the edge is always a feather wide (`sweep` in lyricmotion.ts).
         let level = |x: f32| {
@@ -510,24 +638,43 @@ fn paint_over(
         // draws the letter, which is the heading's own unless that face has no such character.
         let whole = em.round().max(1.);
         let crest = job.crest.and_then(|(k, letter)| {
-            let face = theme::outline_face(family, weight, letter);
+            let face = theme::outline_face(&brush.family, brush.weight, letter);
             letter_sprite(face, whole, letter, sf).map(|sprite| (k, sprite))
         });
         let Some((k, sprite)) = crest else {
             // No outline to move (a face with no such letter, or a word being sung): the glyph
             // itself, so a span the text left clear always has something painted over it.
             for g in mine {
-                let span = [f32::from(g.at.x) - reach, f32::from(g.at.x + g.adv) + reach];
-                let rows = (f32::from(g.at.y) - 1.4 * em, f32::from(g.at.y) + 0.6 * em);
-                columns(window, span, rows, &level, &tone, |w, c| {
-                    let _ = w.paint_glyph(g.at, g.font, g.id, font_size, c);
-                });
+                // It has no ink to light, and drawn as if it had would be left out.
+                if g.emoji {
+                    let by = job.moves.map_or(Point::default(), |m| m.by(&room, g));
+                    let _ = window.paint_emoji(g.at + by, g.font, g.id, font_size);
+                    continue;
+                }
+                let (scale, shift) = job.moves.map_or((1., Point::default()), |m| m.at(&room, g));
+                let to = point(ScaledPixels(shift.x * sf), ScaledPixels(shift.y * sf));
+                let paint = |w: &mut Window, c: Hsla| {
+                    let _ = match job.moves {
+                        Some(_) => w.paint_glyph_moved(g.at, g.font, g.id, font_size, c, scale, to),
+                        None => w.paint_glyph(g.at, g.font, g.id, font_size, c),
+                    };
+                };
+                if let Some(c) = flat {
+                    paint(window, c);
+                    continue;
+                }
+                let (left, base) = (f32::from(g.at.x), f32::from(g.at.y));
+                let span =
+                    [left - reach, f32::from(g.at.x + g.adv) + reach].map(|x| x * scale + shift.x);
+                let rows = [base - 1.4 * em, base + 0.6 * em].map(|y| y * scale + shift.y);
+                let level = |x: f32| level((x - shift.x) / scale);
+                columns(window, span, (rows[0], rows[1]), &level, &tone, paint);
             }
             continue;
         };
         let grow = 1. + CREST * k;
         let lift = CREST * k * em;
-        let (mx, my) = ((x0 + x1) / 2., f32::from(first.top + lh / 2.));
+        let (mx, my) = ((x0 + x1) / 2., room.y);
         let e = em / whole;
         // Where the text puts the glyph at rest: x to a quarter pixel, the baseline to a whole one.
         let pen =
@@ -546,13 +693,9 @@ fn paint_over(
         let m = TransformationMatrix::unit()
             .translate(point(ScaledPixels(t.0), ScaledPixels(t.1)))
             .scale(size(s, s));
-        let span = [x0 - reach, x1 + reach].map(|x| mx + (x - mx) * grow);
-        let base = my + (f32::from(first.at.y) - my) * grow - lift;
-        let rows = (base - 1.4 * em * grow, base + 0.6 * em * grow);
-        let level = |x: f32| level(mx + (x - mx) / grow);
-        columns(window, span, rows, &level, &tone, |w, c| {
-            let _ = w.paint_svg(box_, sprite.key.clone(), Some(&sprite.svg), m, c, cx);
-        });
+        // All of it sung: a crest starts at the letter.
+        let c = flat.unwrap_or(brush.lit);
+        let _ = window.paint_svg(box_, sprite.key.clone(), Some(&sprite.svg), m, c, cx);
     }
 }
 
@@ -588,32 +731,72 @@ fn columns(
     }
 }
 
-/// A glowing letter's halo, under the text.
-fn paint_halo(
-    layout: &TextLayout,
-    g: &Glow,
-    family: &SharedString,
-    weight: FontWeight,
-    lit: Hsla,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let (gs, font_size, _) = glyphs(layout, window.text_style().text_align);
-    let Some(gl) = gs.iter().find(|x| g.range.contains(&x.index)) else { return };
-    let sf = window.scale_factor();
-    let face = theme::outline_face(family, weight, g.letter);
-    let Some(h) = halo_image(face, f32::from(font_size), g.letter, lit, sf, cx) else { return };
-    let b = Bounds::new(point(gl.at.x - px(h.left), gl.at.y - px(h.top)), size(px(h.w), px(h.h)));
-    let _ = window.paint_image(b, b, Corners::default(), h.image.clone(), 0, false);
+/// The glowing letters' halos, under the text.
+fn paint_halos(layout: &TextLayout, glows: &[Glow], color: Hsla, window: &mut Window) {
+    let (gs, font_size, lh) = glyphs(layout, window.text_style().text_align);
+    let em = f32::from(font_size);
+    let k = em / HALO_EM;
+    for glow in glows {
+        let moves = glow.word.as_ref().and_then(|(word, moves)| {
+            let mine: Vec<&Glyph> = gs.iter().filter(|g| word.contains(&g.index)).collect();
+            Some((Room::of(&mine, em, lh, glow.rtl)?, moves))
+        });
+        for g in gs.iter().filter(|g| glow.range.contains(&g.index)) {
+            let Some(h) = halo_image(g.font, g.id, color, window) else { continue };
+            // It goes with its letter. A blur shows neither the whole pixels a picture steps by nor
+            // the little a word swells.
+            let by = moves.as_ref().map_or(Point::default(), |(room, m)| m.by(room, g));
+            let at = g.at + by + point(px(h.left * k), px(h.top * k));
+            let whole = Bounds::new(at, size(px(h.w * k), px(h.h * k)));
+            // Without its outermost pixels, clear anyway: scaled, they would blend with whatever
+            // the atlas packed beside it.
+            let inner = whole.inset(px(k));
+            window.with_element_opacity(Some(glow.t), |w| {
+                let _ = w.paint_image(inner, whole, Corners::default(), h.image, 0, false);
+            });
+        }
+    }
+    if HALOS.with(|m| m.borrow().len()) > HALOS_KEPT {
+        window.on_next_frame(drop_idle_halos);
+    }
 }
 
-/// A letter's halo as a picture in its colour, with where its pen sits in it.
+/// Lets go of the halos no lyric has drawn for a while: another song's letters, a colour since
+/// changed. Between two frames, and every view draws again after it: one that kept its last frame
+/// would still point at a texture freed here.
+fn drop_idle_halos(window: &mut Window, cx: &mut App) {
+    let mut idle = Vec::new();
+    HALOS.with(|m| {
+        m.borrow_mut().retain(|_, h| {
+            let keep = h.used.elapsed() < HALO_IDLE;
+            if !keep {
+                idle.extend(h.halo.take().map(|h| h.image));
+            }
+            keep
+        })
+    });
+    if !idle.is_empty() {
+        for image in idle {
+            cx.drop_image(image, Some(window));
+        }
+        window.refresh();
+    }
+}
+
+/// A glyph's halo as a picture in its colour at [`HALO_EM`], with where it sits from the pen.
+#[derive(Clone)]
 struct Halo {
     image: Arc<RenderImage>,
     left: f32,
     top: f32,
     w: f32,
     h: f32,
+}
+
+/// A halo, or none for a glyph without ink, and when it was last drawn.
+struct Kept {
+    halo: Option<Halo>,
+    used: Instant,
 }
 
 /// A letter's outline for a crest, with where its pen sits in its box.
@@ -630,10 +813,9 @@ struct Letter {
 type Key = (usize, u32, char, u32);
 
 thread_local! {
+    /// By glyph and colour, up to about [`HALOS_KEPT`].
+    static HALOS: RefCell<HashMap<(FontId, GlyphId, [u8; 3]), Kept>> = RefCell::new(HashMap::new());
     /// Built once each and kept: GPUI's atlas keeps the rasters too.
-    // shortcut: a halo is a few KB and never leaves the atlas, a theme's colour adds a set; drop
-    // them with `window.drop_image` if themes come to be switched often.
-    static HALOS: RefCell<HashMap<(Key, u32), Option<Rc<Halo>>>> = RefCell::new(HashMap::new());
     static LETTERS: RefCell<HashMap<Key, Option<Rc<Letter>>>> = RefCell::new(HashMap::new());
 }
 
@@ -641,41 +823,81 @@ fn key(face: &[u8], size: f32, letter: char, sf: f32) -> Key {
     (face.as_ptr() as usize, size as u32, letter, (sf * 100.).round() as u32)
 }
 
-/// A letter's halo, as `.lyric-halo`'s text shadows draw it (0.18 em at 55% over 0.55 em at 30%;
-/// a CSS blur radius is two standard deviations) in `color`. A picture, not a mask: GPUI gives a
-/// mask the boost it gives glyphs' edges, which doubled the faint part of the glow.
-fn halo_image(
-    face: &'static [u8],
-    size: f32,
-    letter: char,
-    color: Hsla,
-    sf: f32,
-    cx: &App,
-) -> Option<Rc<Halo>> {
-    let size = size.round().max(1.);
+/// A glyph's halo, as `.lyric-halo`'s text shadows draw it (0.18 em at 55% over 0.55 em at 30%; a
+/// CSS blur radius is two standard deviations) in `color`. A picture, not a mask: GPUI gives a mask
+/// the boost it gives glyphs' edges, which doubled the faint part of the glow. From the glyph the
+/// text itself is drawn with, so any script and any font the listener picked glows.
+fn halo_image(font: FontId, id: GlyphId, color: Hsla, window: &Window) -> Option<Halo> {
     let c = Rgba::from(color);
-    let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
-    let rgb = [byte(c.r), byte(c.g), byte(c.b)];
-    let tag = u32::from_be_bytes([0, rgb[0], rgb[1], rgb[2]]);
+    let [r, g, b] = [c.r, c.g, c.b].map(|v| (v.clamp(0., 1.) * 255.).round() as u8);
     HALOS.with(|m| {
-        m.borrow_mut()
-            .entry((key(face, size, letter, sf), tag))
-            .or_insert_with(|| {
-                let (near, far) = (0.09 * size, 0.275 * size);
-                let filter = format!(
-                    r##"<filter id="h" filterUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%"><feGaussianBlur in="SourceAlpha" stdDeviation="{far}" result="f"/><feComponentTransfer in="f" result="fa"><feFuncA type="linear" slope="0.3"/></feComponentTransfer><feGaussianBlur in="SourceAlpha" stdDeviation="{near}" result="n"/><feComponentTransfer in="n" result="na"><feFuncA type="linear" slope="0.55"/></feComponentTransfer><feMerge result="m"><feMergeNode in="fa"/><feMergeNode in="na"/></feMerge><feFlood flood-color="#{:02x}{:02x}{:02x}"/><feComposite in2="m" operator="in"/></filter>"##,
-                    rgb[0], rgb[1], rgb[2]
-                );
-                let o = outline(face, size, letter, (far * 3.).ceil(), sf, Some(&filter))?;
-                // At the screen's own resolution: a blur needs no more.
-                let image = cx
-                    .svg_renderer()
-                    .render_single_frame(o.svg.as_bytes(), sf / gpui::SMOOTH_SVG_SCALE_FACTOR)
-                    .ok()?;
-                Some(Rc::new(Halo { image, left: o.left, top: o.top, w: o.w, h: o.h }))
-            })
-            .clone()
+        let mut m = m.borrow_mut();
+        let kept = m.entry((font, id, [r, g, b])).or_insert_with(|| Kept {
+            halo: window.glyph_coverage(font, id, px(HALO_EM)).map(|(at, ink)| {
+                let (w, h) = (at.size.width.0 as usize, at.size.height.0 as usize);
+                let (pad, w, h, alpha) = halo_alpha(&ink, w, h);
+                let bgra = alpha.iter().flat_map(|a| [b, g, r, *a]).collect();
+                let img = image::RgbaImage::from_raw(w as u32, h as u32, bgra);
+                let img = img.expect("four bytes a pixel");
+                Halo {
+                    image: Arc::new(RenderImage::new(vec![image::Frame::new(img)])),
+                    left: at.origin.x.0 as f32 - pad as f32,
+                    top: at.origin.y.0 as f32 - pad as f32,
+                    w: w as f32,
+                    h: h as f32,
+                }
+            }),
+            used: Instant::now(),
+        });
+        kept.used = Instant::now();
+        kept.halo.clone()
     })
+}
+
+/// The halo of a glyph covering `ink`, `w` by `h`: the room added on each side, its new width and
+/// height, and its alpha.
+fn halo_alpha(ink: &[u8], w: usize, h: usize) -> (usize, usize, usize, Vec<u8>) {
+    let (near, far) = (0.09 * HALO_EM, 0.275 * HALO_EM);
+    let pad = (far * 3.).ceil() as usize;
+    let (tw, th) = (w + 2 * pad, h + 2 * pad);
+    let mut glyph = vec![0f32; tw * th];
+    for (y, row) in ink.chunks_exact(w).enumerate() {
+        for (x, a) in row.iter().enumerate() {
+            glyph[(y + pad) * tw + x + pad] = *a as f32 / 255.;
+        }
+    }
+    let (near, far) = (blur(&glyph, tw, th, near), blur(&glyph, tw, th, far));
+    let over = |(n, f): (&f32, &f32)| {
+        let (n, f) = (0.55 * n, 0.3 * f);
+        ((n + f * (1. - n)) * 255.).round() as u8
+    };
+    (pad, tw, th, near.iter().zip(&far).map(over).collect())
+}
+
+/// `src` under a Gaussian of `sigma`: along its rows, then along its columns, each pass leaving the
+/// picture on its side.
+fn blur(src: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
+    let reach = (3. * sigma).ceil() as usize;
+    let mut kernel: Vec<f32> = (0..=2 * reach)
+        .map(|i| (-(i as f32 - reach as f32).powi(2) / (2. * sigma * sigma)).exp())
+        .collect();
+    let sum: f32 = kernel.iter().sum();
+    kernel.iter_mut().for_each(|k| *k /= sum);
+    let pass = |src: &[f32], w: usize, h: usize| {
+        let mut out = vec![0.; w * h];
+        for (y, row) in src.chunks_exact(w).enumerate() {
+            for (x, a) in row.iter().enumerate().filter(|(_, a)| **a > 0.) {
+                // Each pixel spreads out: most of a glyph's box is empty.
+                for (i, k) in kernel.iter().enumerate() {
+                    if let Some(to) = (x + i).checked_sub(reach).filter(|to| *to < w) {
+                        out[to * h + y] += a * k;
+                    }
+                }
+            }
+        }
+        out
+    };
+    pass(&pass(src, w, h), h, w)
 }
 
 fn letter_sprite(face: &'static [u8], size: f32, letter: char, sf: f32) -> Option<Rc<Letter>> {
@@ -686,7 +908,7 @@ fn letter_sprite(face: &'static [u8], size: f32, letter: char, sf: f32) -> Optio
             .or_insert_with(|| {
                 // Room for the crest's growth and a bold overhang, inside the box: GPUI drops a
                 // piece whose box at rest misses its clip.
-                let o = outline(face, size, letter, (0.25 * size).ceil(), sf, None)?;
+                let o = outline(face, size, letter, (0.25 * size).ceil(), sf)?;
                 let key = format!("lyric-letter/{:x}/{}/{}/{}", k.0, k.1, k.3, letter as u32);
                 Some(Rc::new(Letter {
                     key: key.into(),
@@ -711,14 +933,7 @@ struct Shape {
     h: f32,
 }
 
-fn outline(
-    face: &[u8],
-    size: f32,
-    letter: char,
-    pad: f32,
-    sf: f32,
-    filter: Option<&str>,
-) -> Option<Shape> {
+fn outline(face: &[u8], size: f32, letter: char, pad: f32, sf: f32) -> Option<Shape> {
     let face = ttf_parser::Face::parse(face, 0).ok()?;
     let id = face.glyph_index(letter)?;
     let s = size / face.units_per_em() as f32;
@@ -729,12 +944,8 @@ fn outline(
     let h = ((asc + desc + 2. * pad) * sf).ceil() / sf;
     let mut path = Outline { d: String::new(), s, x: pad, y: pad + asc };
     face.outline_glyph(id, &mut path)?;
-    let (defs, attr) = match filter {
-        Some(f) => (f, r#" filter="url(#h)""#),
-        None => ("", ""),
-    };
     let svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">{defs}<path{attr} d="{}"/></svg>"#,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}"><path d="{}"/></svg>"#,
         path.d
     );
     Some(Shape { svg, left: pad, top: pad + asc, w, h })
@@ -825,16 +1036,12 @@ mod tests {
         assert_eq!(crest(&l, 900., &ink), None);
         assert!((crest(&l, 1360., &ink).unwrap() - 1.).abs() < 1e-3, "the peak at 40%");
         assert_eq!(crest(&l, 1900., &ink), None);
-        assert_eq!(halo(&l, &note, 999., &ink), 0.);
-        assert_eq!(halo(&l, &note, 1500., &ink), 1.);
-        let going = halo(&l, &note, 2150. + 600., &ink);
+        assert_eq!(halo(1000., 2000., 999., &ink), 0.);
+        assert_eq!(halo(1000., 2000., 1500., &ink), 1.);
+        let going = halo(1000., 2000., 2150. + 600., &ink);
         assert!(going > 0. && going < 0.5, "letting go, ease-out: {going}");
-        assert_eq!(halo(&l, &note, 2150. + 1200., &ink), 0.);
-        assert!(busy(&[note.clone()], 3000., &ink) && !busy(&[note.clone()], 3400., &ink));
-        // Not yet sung: idle, with the wait to its first word less the 50 ms lead.
-        assert!(!busy(&[note.clone()], 900., &ink));
-        assert_eq!(until_busy(&[note.clone()], 900.), Some(50.));
-        assert_eq!(until_busy(&[note], 950.), None);
+        assert_eq!(halo(1000., 2000., 2150. + 1200., &ink), 0.);
+        assert_eq!(ink.lasts(&note), 2350., "a held note, until its halo is gone");
     }
 
     /// The Word highlight: a word lights whole over the fade from when it is reached, a held note
@@ -852,9 +1059,69 @@ mod tests {
         assert_eq!((shows[0], shows[1], shows[3]), (Show::Lit, Show::Lit, Show::Dim));
         assert!(matches!(shows[2], Show::Tint(t) if t > 0.5 && t < 1.), "{:?}", shows[2]);
         assert!(halos.is_empty(), "no halo under a whole word");
-        let last = &words[3];
-        assert!(busy(&words, last.end_ms as f64 + 100., &ink));
-        assert!(!busy(&words, last.end_ms as f64 + 200., &ink));
+        assert_eq!(ink.lasts(&words[2]), 200., "still once it has faded in");
+    }
+
+    /// Every word glows, and moves: the word keeps one span and is painted over only while it is on
+    /// its move, on the line sung before too, so nothing snaps back when the next line starts.
+    #[test]
+    fn a_glowing_moving_word() {
+        let ink = Ink { anim: Anim::Bounce, glow: 0.5, ..ink() };
+        let words = nezabud(2);
+        let refs: Vec<&LyricWord> = words.iter().collect();
+        let (text, spans_at, glows) = spans(&refs, 18900., true, true, &ink);
+        assert!(spans_at[0].moves.is_some() && spans_at[1].moves.is_none());
+        assert_eq!(glows.len(), 1, "the sweep has reached one of its two letters");
+        assert_eq!(&text[glows[0].range.clone()], "Н");
+        assert!(glows[0].t > 0. && glows[0].t < 0.5);
+        // Its line is over, its hop is not: the line's own colour, in the air.
+        let (_, after, _) = spans(&refs[..1], 19100., false, true, &ink);
+        assert_eq!((after.len(), after[0].show), (1, Show::Own));
+        // Held notes keep their crest instead of hopping.
+        let (_, held, _) = spans(&refs[2..], 20000., true, true, &ink);
+        assert!(held.iter().all(|s| s.moves.is_none()) && held.len() == 17);
+        let still = Ink { still: true, ..ink };
+        assert_eq!(still.moves(&words[0], 18900.), None, "reduced motion");
+    }
+
+    /// A long word's swell stays inside the spaces beside it, and a right-to-left word leans left.
+    #[test]
+    fn a_word_moves_within_its_room() {
+        let glyph = |x: f32| Glyph {
+            at: point(px(x), px(20.)),
+            top: px(0.),
+            adv: px(10.),
+            font: FontId(0),
+            id: GlyphId(0),
+            index: 0,
+            emoji: false,
+        };
+        let moves = |anim, e| Moves { anim, strength: 2., e, sung: 400., whole: false };
+        let room = Room { x0: 100., x1: 300., y: 14., em: 20., rtl: false };
+        let (scale, shift) = moves(Anim::Pop, 120.).at(&room, &glyph(100.));
+        let left = 100. * scale + shift.x;
+        assert!(scale > 1. && left > 95. && left < 100., "{left}");
+        let slide = |rtl| moves(Anim::Slide, 110.).at(&Room { rtl, ..room }, &glyph(100.)).1.x;
+        assert!(slide(false) > 0. && slide(true) == -slide(false));
+        // Down the page too, where a halo that missed the scale's part stood off its letter.
+        let low = Glyph { at: point(px(100.), px(620.)), ..glyph(100.) };
+        let by = moves(Anim::Pop, 120.).by(&Room { y: 614., ..room }, &low);
+        assert!(by.x.abs() < px(5.) && by.y.abs() < px(5.), "{by:?}");
+    }
+
+    #[test]
+    fn a_halo_spreads_and_loses_no_light() {
+        let mut dot = vec![0f32; 41 * 31];
+        dot[15 * 41 + 20] = 1.;
+        let out = blur(&dot, 41, 31, 2.);
+        assert!((out.iter().sum::<f32>() - 1.).abs() < 1e-3);
+        assert!(out[15 * 41 + 20] > out[15 * 41 + 22] && out[15 * 41 + 22] == out[17 * 41 + 20]);
+        let (pad, w, h, alpha) = halo_alpha(&[255; 12 * 16], 12, 16);
+        assert_eq!((w, h, alpha.len()), (12 + 2 * pad, 16 + 2 * pad, w * h));
+        assert!(
+            alpha[h / 2 * w + w / 2] > 140 && alpha[0] == 0,
+            "bright inside, clear at the edge"
+        );
     }
 
     #[test]
@@ -875,11 +1142,11 @@ mod tests {
     #[test]
     fn a_letter_outline_sits_on_whole_device_pixels() {
         let face = theme::outline_face("IBM Plex Sans", FontWeight::BOLD, 'o');
-        let o = outline(face, 20., 'o', 5., 1.5, Some("<filter/>")).expect("an outline");
-        assert!(o.svg.contains("filter=\"url(#h)\"") && o.svg.contains("<path"), "{}", o.svg);
+        let o = outline(face, 20., 'o', 5., 1.5).expect("an outline");
+        assert!(o.svg.contains("<path"), "{}", o.svg);
         assert!(o.left == 5. && o.top > o.left && o.w > 2. * o.left);
         assert!(((o.w * 1.5).fract()).abs() < 1e-3 && ((o.h * 1.5).fract()).abs() < 1e-3);
-        assert!(outline(face, 20., ' ', 5., 1., None).is_none(), "nothing to draw");
+        assert!(outline(face, 20., ' ', 5., 1.).is_none(), "nothing to draw");
         assert_ne!(
             face.as_ptr(),
             theme::outline_face("IBM Plex Sans", FontWeight::SEMIBOLD, 'o').as_ptr()
@@ -968,7 +1235,7 @@ mod tests {
         {
             for letter in ['о', 'б', 'л', 'ы', 'Я'] {
                 let face = theme::outline_face(family, FontWeight::BOLD, letter);
-                assert!(outline(face, 20., letter, 5., 2., None).is_some(), "{family}: {letter}");
+                assert!(outline(face, 20., letter, 5., 2.).is_some(), "{family}: {letter}");
             }
         }
     }

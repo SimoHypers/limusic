@@ -351,6 +351,7 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
         Tab::Playback,
         Some("settings.sections.lyrics"),
         &[
+            ("lyrics.display", Some("lyrics.display_hint"), None),
             (
                 "settings.playback.lyrics_sources",
                 Some("settings.playback.lyrics_sources_hint"),

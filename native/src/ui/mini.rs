@@ -754,7 +754,7 @@ impl MiniPlayer {
                             .font_weight(FontWeight::BOLD)
                             .text_size(px(14.))
                             .line_height(relative(1.375))
-                            .text_color(motion::mix(muted, fg, on))
+                            .text_color(super::lyrics::line_ink(muted, on, &self.state.db, cx))
                             .opacity(motion::lerp(rest, 1., on))
                             .cursor_pointer()
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
