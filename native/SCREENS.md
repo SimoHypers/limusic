@@ -42,6 +42,7 @@ the pinned crate.
 | `text-xs/sm/base/lg/xl/2xl` | `.text_xs()` ... same names |
 | `font-medium/semibold/bold` | `.font_weight(FontWeight::MEDIUM / SEMIBOLD / BOLD)` |
 | `font-heading` | `.font_family(theme::heading())` |
+| Text on a page (the web lets any be marked and copied) | A name, a fact, prose: `widgets::selectable(id, text)`, in the style around it; inside a link add `.cursor_pointer()` to it and return early from the click when `widgets::dragged(ev)`. A text drawn by an element of its own: `widgets::copyable` over `SelectableText::over`. Labels, headings, rows and cards stay plain: those are copied from their menu (`share::copy_names`) (D154) |
 | `uppercase`, `text-[10px]` (a badge) | `.text_size(px(10.))` + `.to_uppercase()`, as `settings::rows::badge`. GPUI has no letter spacing: `tracking-wide` is dropped. At 10px a chip needs the strongest ink the kind has (`foreground`, or `primary`), never `muted_foreground`, and its wash a 6-16% tint: a chip has to read over the row it highlights too |
 | `gap-4`, `p-3`, `px-3`, `h-9` | Same-named GPUI helpers, same 4px scale. Odd sizes: `.h(px(36.))` |
 | `<Button>` | `widgets::button(id)` (never `Button::new`: no pointer, D31), already `radius_4xl()`; an `Input` takes `.rounded(theme::radius_4xl())`. shadcn `sm` = kit default size + `.px_3()` (32px); shadcn default = `.h(px(36.)).px_3()`; kit `.small()` is neither (D33) |
@@ -945,3 +946,11 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **Time a start with nothing cached.** The second start of the day hid 2.5 s of font reading. Drop the
   files from the page cache first (`posix_fadvise` with `DONTNEED` on the binary, its libraries and
   the fonts), keep the binary off a RAM disk, and read `window up ms=` in the log (D149, 2026-12-24).
+- **A text with `truncate` or `line_clamp` is a clipping box of its own.** Whatever asks for the content
+  mask gets that line, not the page: the kit's drag-to-scroll took a two-line title for a small
+  viewport and moved the page under the drag (D154, 2026-12-25).
+- **A parent that stops the mouse press hides it from the window's own listeners.** The kit's selection
+  layer hears a press last, so inside the player view, which keeps its presses, nothing could be marked
+  until each text told the layer itself (`press_on_text`, 2026-12-25).
+- **From one character's place to another's is not a box in Arabic or Hebrew**: the end is on the left.
+  Paint a range with the kit's `text::paint_selected`, or by glyph (2026-12-25).

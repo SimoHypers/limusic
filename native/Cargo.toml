@@ -166,8 +166,8 @@ strip = "symbols"
 [patch.crates-io]
 gpui-component = { path = "vendor/gpui-component" }
 # The kit's text fields with right-to-left text (DECISIONS.md D132): the selection is painted where
-# the characters are, and the Left and Right keys follow the text. Marked `LIMUSIC`; a kit bump
-# re-vendors it along with gpui-component.
+# the characters are, and the Left and Right keys follow the text. Also text on a page that can be
+# marked and copied (D154). Marked `LIMUSIC`; a kit bump re-vendors it along with gpui-component.
 gpui-base = { path = "vendor/gpui-base" }
 # GPUI's wgpu layer with Vulkan alone at start, GL only as the fallback (DECISIONS.md D78): GL's EGL
 # probe loaded Mesa and LLVM for nothing, about 50 MB. Marked `LIMUSIC`; a GPUI bump re-vendors it.

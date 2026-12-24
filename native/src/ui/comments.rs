@@ -16,6 +16,7 @@ use gpui::{
     div, img, list, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, HighlightStyle,
     InteractiveText, ListAlignment, ListState, SharedString, StyledText, Subscription, Window,
 };
+use gpui_base::SelectableText;
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{Enter, Escape, InputEvent, Textarea, TextareaState};
 use gpui_component::scroll::Scrollbar;
@@ -28,7 +29,7 @@ use innertube::{
 use limusic_core::comments::CommentsError;
 use limusic_core::state::AppState;
 
-use super::widgets::{button, ghost, icon, icon_button, thumb};
+use super::widgets::{button, copyable, ghost, icon, icon_button, selectable, thumb};
 use super::{account, covers, engine, nav, toast};
 use crate::i18n::{t, tf};
 use crate::model::{clock_secs, Playback, Queue};
@@ -1146,13 +1147,19 @@ impl CommentsView {
                 .text_color(muted)
                 .child(t(key))
         };
+        let key = |part: &str| SharedString::from(format!("comment-{part}-{id}"));
         let name_line = div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap_x_1p5()
             .text_xs()
-            .child(div().min_w_0().font_weight(FontWeight::MEDIUM).child(author.name.clone()))
+            .child(
+                div()
+                    .min_w_0()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(selectable(key("author"), author.name.clone())),
+            )
             .when(author.verified, |d| {
                 d.child(
                     div()
@@ -1179,12 +1186,15 @@ impl CommentsView {
                 (r.clone(), HighlightStyle { color: Some(primary), ..Default::default() })
             }));
             let this = cx.entity().downgrade();
+            let layout = styled.layout().clone();
             let text =
-                InteractiveText::new(SharedString::from(format!("comment-text-{id}")), styled)
-                    .on_click(ranges, move |ix, _, cx| {
-                        let secs = secs[ix];
-                        let _ = this.update(cx, |this, cx| this.jump(secs, cx));
-                    });
+                InteractiveText::new(key("text"), styled).on_click(ranges, move |ix, _, cx| {
+                    let secs = secs[ix];
+                    let _ = this.update(cx, |this, cx| this.jump(secs, cx));
+                });
+            let whole = SharedString::from(c.text.clone());
+            let text = SelectableText::over("words", whole.clone(), layout, text);
+            let text = copyable(key("body"), whole, text);
             div()
                 .flex()
                 .flex_col()
