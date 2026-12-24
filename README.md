@@ -52,6 +52,7 @@ Discord.
 - Radio and automix keep the queue going
 - Music videos, live radio and podcasts
 - Tempo, pitch and reverb, with presets
+- An equalizer, with corrections for 6,000 headphones
 - Your own local files too
 
 </td>
@@ -378,4 +379,6 @@ this project belong to their respective owners.
 
 Karaoke uses the UVR-MDX-NET-Inst_HQ_3, UVR-MDX-NET-Inst_Main and UVR_MDXNET_3_9662 models from
 [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui) by Anjok07 and aufr33 (MIT) and, on
-Windows, ONNX Runtime and DirectML from Microsoft. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Windows, ONNX Runtime and DirectML from Microsoft. The equalizer's headphone corrections come from
+[AutoEq](https://github.com/jaakkopasanen/AutoEq) by Jaakko Pasanen (MIT). See
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

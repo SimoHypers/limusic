@@ -26,6 +26,7 @@ mod devices;
 mod editor;
 mod effects;
 mod episode;
+mod equalizer;
 mod folders;
 mod grid;
 mod history;
@@ -168,6 +169,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     sleep::init(cx);
     output::init(&state, cx);
     episode::init(&state, cx);
+    equalizer::init(cx);
     karaoke::init(&state, cx);
     topbar::init(&state, cx);
     updates::init(&state, cx);
