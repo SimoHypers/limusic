@@ -390,7 +390,7 @@ pub struct LibraryPage {
     repeat_cover: Option<String>,
     dates: Dates,
     rows: Vec<Row>,
-    list: ListState,
+    pub(super) list: ListState,
     /// The overview's shelves' scroll, by `Shelf`.
     shelves: Vec<ScrollHandle>,
     /// The grid's cards and the key their ids are made from, as last laid out, and how many fit

@@ -148,7 +148,7 @@ pub struct GridPage {
     cols: usize,
     /// The cards' width across the page, as last laid out.
     width: f32,
-    list: ListState,
+    pub(super) list: ListState,
     _subs: Vec<Subscription>,
 }
 

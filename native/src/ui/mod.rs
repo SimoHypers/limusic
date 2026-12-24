@@ -50,6 +50,7 @@ mod queue;
 mod rating;
 mod review;
 mod room;
+mod scrollbar;
 mod search;
 mod select;
 mod settings;
@@ -932,6 +933,8 @@ pub struct Shell {
     in_room: bool,
     /// The account the pages were made for (`account::Account::epoch`).
     epoch: u32,
+    /// The page the scrollbar is over, its list, and how far down that was when last seen.
+    scrolled: Option<(gpui::EntityId, gpui::ListState, gpui::Pixels)>,
     /// The song whose cover the theme's colours were last read from, while they follow it.
     art_for: Option<(String, Option<String>)>,
     /// Held, not detached: a rebuild replaces this Shell in place and drops the old ones.
@@ -1047,11 +1050,21 @@ impl Shell {
         });
         let me = cx.entity().downgrade();
         let sidebar = cx.new(|cx| sidebar::Sidebar::new(models.clone(), me, cx));
-        let mut subs = vec![cx.observe_in(&panels, window, |this, _, window, cx| {
+        // The page's scrollbar is this view's, so a drag redraws this one: the page is cached and
+        // draws again only when told.
+        let dragged = cx.observe_self(|this, cx| {
+            let Some((page, list, seen)) = &mut this.scrolled else { return };
+            let at = list.scroll_px_offset_for_scrollbar().y;
+            if std::mem::replace(seen, at) != at {
+                gpui::App::notify(cx, *page);
+            }
+        });
+        let mut subs = vec![dragged];
+        subs.push(cx.observe_in(&panels, window, |this, _, window, cx| {
             covers::moved(window, cx);
             this.want_lyrics(cx);
             cx.notify();
-        })];
+        }));
         // Moved to another screen: the zoom it draws at is the largest that screen fits, up to the
         // one chosen (nothing while that stays the same).
         subs.push(
@@ -1164,6 +1177,7 @@ impl Shell {
             showing,
             in_room,
             epoch,
+            scrolled: None,
             art_for: None,
             _subs: subs,
         };
@@ -1648,6 +1662,33 @@ impl Render for Shell {
 
             _ => AnyView::from(self.home.clone()),
         };
+        // The page's list for its scrollbar; the editor, the review and the team page have their own
+        // panes.
+        let page_list = match &page {
+            Page::Home => Some(self.home.read(cx).list.clone()),
+            Page::Search => Some(self.search.read(cx).list.clone()),
+            Page::Library => Some(self.library.read(cx).list.clone()),
+            Page::History => Some(self.history.read(cx).list.clone()),
+            Page::Stats => Some(self.stats.read(cx).list.clone()),
+            Page::Album(_) | Page::Artist(_) | Page::Playlist(_) => {
+                self.detail.as_ref().map(|d| d.read(cx).list.clone())
+            }
+            Page::Grid { .. } => self.grid.as_ref().map(|g| g.read(cx).list.clone()),
+            Page::Folder(_) => self.folder.as_ref().map(|f| f.read(cx).list.clone()),
+            Page::Editor(_) | Page::Review | Page::Team => None,
+        };
+        self.scrolled = page_list.map(|list| {
+            let at = list.scroll_px_offset_for_scrollbar().y;
+            (page_view.entity_id(), list, at)
+        });
+        let scrollbar = self.scrolled.as_ref().filter(|_| np < 1.).map(|(page, list, _)| {
+            let (w, x0) = (f32::from(window.viewport_size().width), sidebar::width(window));
+            // Where the side panels start, and the card only where it reaches the bar.
+            let x1 = x0 + detail::page_width(window, cx);
+            let track = f32::from(gpui_component::scroll::Scrollbar::width());
+            let foot = if playing { bar::under_card(x1 - track, x1, window, cx) } else { 0. };
+            scrollbar::over(list, w - x1, foot).id(("page-scrollbar", *page))
+        });
 
         // The side panels slide 32px in from the right as they fade (`fly x: 32`), and back out.
         let q = motion::follow("queue-panel", show_queue, normal, enter.clone(), false, window, cx);
@@ -1775,6 +1816,7 @@ impl Render for Shell {
             })
             // Hovers over the page, under everything that covers it (D24).
             .when(np < 1., |d| d.child(hover::layer(&cx.global::<Ui>().hover)))
+            .children(scrollbar)
             .when(np < 1. && page == Page::Home, |d| {
                 d.child(AnyView::from(self.home.read(cx).up.clone()))
             })

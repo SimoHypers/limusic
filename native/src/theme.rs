@@ -840,6 +840,10 @@ pub fn apply(preset: &str, dark: bool, cx: &mut App) {
         // shadcn's Switch is `bg-input` until it is on; its Dialog overlay is `bg-black/80`.
         (&mut k.switch, input),
         (&mut k.overlay, Hsla { h: 0., s: 0., l: 0., a: 0.8 }),
+        // The web's `::-webkit-scrollbar`: the kit's own thumb is the hover wash, unseen on the page.
+        (&mut k.scrollbar, gpui::transparent_black()),
+        (&mut k.scrollbar_thumb, alpha(c("muted-foreground"), 0.35)),
+        (&mut k.scrollbar_thumb_hover, alpha(c("muted-foreground"), 0.55)),
         (&mut k.sidebar, c("sidebar")),
         (&mut k.sidebar_foreground, c("sidebar-foreground")),
         (&mut k.sidebar_primary, c("sidebar-primary")),

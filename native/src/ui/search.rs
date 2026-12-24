@@ -212,7 +212,7 @@ pub struct SearchPage {
     cols: usize,
     /// The window is `lg`: song rows give their plays a column of their own.
     wide: bool,
-    list: ListState,
+    pub(super) list: ListState,
     shelf_scroll: Vec<ScrollHandle>,
     chip_scroll: ScrollHandle,
     now: Option<String>,

@@ -834,7 +834,7 @@ pub struct FolderPage {
     width: f32,
     /// When the page opened, so its rows of cards arrive as Home's shelves do.
     opened: Instant,
-    list: ListState,
+    pub(super) list: ListState,
     _subs: Vec<Subscription>,
 }
 

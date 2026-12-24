@@ -115,7 +115,7 @@ pub struct StatsPage {
     now: Option<String>,
     dates: Dates,
     rows: Vec<Row>,
-    list: ListState,
+    pub(super) list: ListState,
     hero: Option<(u64, Arc<RenderImage>)>,
     spent: Option<Arc<RenderImage>>,
     _subs: Vec<Subscription>,

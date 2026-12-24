@@ -72,6 +72,8 @@ pub(crate) struct StateInner {
     #[allow(clippy::type_complexity)]
     scroll_handler: Option<Box<dyn FnMut(&ListScrollEvent, &mut Window, &mut App)>>,
     scrollbar_drag_start_height: Option<Pixels>,
+    /// LIMUSIC: a scrollbar moved the list, and the scroll handler has not heard of it yet.
+    moved_by_scrollbar: bool,
     pub(crate) measuring_behavior: ListMeasuringBehavior,
     item_measurement_ready: Option<Box<dyn Fn(usize, &App) -> bool>>,
     pub(crate) follow_state: FollowState,
@@ -326,6 +328,7 @@ impl ListState {
             scroll_handler: None,
             reset: false,
             scrollbar_drag_start_height: None,
+            moved_by_scrollbar: false,
             measuring_behavior: ListMeasuringBehavior::default(),
             item_measurement_ready: None,
             follow_state: FollowState::default(),
@@ -795,6 +798,27 @@ impl ListState {
     pub fn set_offset_from_scrollbar(&self, point: Point<Pixels>) {
         crate::fast::layers::invalidate::list_offset_set(&self.0.borrow().version);
         self.0.borrow_mut().set_offset_from_scrollbar(point);
+    }
+
+    /// LIMUSIC: tells the scroll handler where a scrollbar moved the list, as [`StateInner::scroll`]
+    /// does for the wheel: a list that loads more near its end has to under a drag too.
+    fn scrolled_by_scrollbar(&self, window: &mut Window, cx: &mut App) {
+        let (event, handler) = {
+            let state = &mut *self.0.borrow_mut();
+            let height = state.last_layout_bounds.unwrap_or_default().size.height;
+            let top = state.logical_scroll_top();
+            let event = ListScrollEvent {
+                visible_range: StateInner::visible_range(&state.items, height, &top),
+                count: state.items.summary().count,
+                is_scrolled: state.scroll_anchor.is_some(),
+                is_following_tail: state.follow_state.is_following(),
+            };
+            (event, state.scroll_handler.take())
+        };
+        if let Some(mut handler) = handler {
+            handler(&event, window, cx);
+            self.0.borrow_mut().scroll_handler.get_or_insert(handler);
+        }
     }
 
     /// Returns the maximum scroll offset according to the items we have measured.
@@ -1477,12 +1501,44 @@ impl StateInner {
 
     // Scrollbar support
 
+    /// LIMUSIC: a row not laid out yet counts as tall as the middle one of those that were, not as
+    /// nothing: a scrollbar is sized for the whole list from its first frame and reaches any row
+    /// of it. Laying the row out puts its own height in.
+    fn estimate_unmeasured(&mut self) {
+        if !self.items.summary().has_unknown_height {
+            return;
+        }
+        // A row that drew nothing (an empty section) says nothing about the others.
+        let mut heights: Vec<Pixels> = self
+            .items
+            .iter()
+            .filter_map(|item| Some(item.size()?.height).filter(|height| *height > px(0.)))
+            .collect();
+        if heights.is_empty() {
+            return;
+        }
+        let middle = heights.len() / 2;
+        let height = *heights.select_nth_unstable(middle).1;
+        let items = self.items.iter().map(|item| match item {
+            ListItem::Unmeasured {
+                size_hint: None,
+                focus_handle,
+            } => ListItem::Unmeasured {
+                size_hint: Some(size(px(0.), height)),
+                focus_handle: focus_handle.clone(),
+            },
+            _ => item.clone(),
+        });
+        self.items = SumTree::from_iter(items.collect::<Vec<_>>(), ());
+    }
+
     fn set_offset_from_scrollbar(&mut self, point: Point<Pixels>) {
         let Some(bounds) = self.last_layout_bounds else {
             return;
         };
         let height = bounds.size.height;
 
+        self.moved_by_scrollbar = true;
         let padding = self.last_padding.unwrap_or_default();
         // Scrollbar drag positions are computed from the content height
         // captured at drag start, so map them back using the same height.
@@ -1713,6 +1769,11 @@ impl Element for List {
         state.last_layout_bounds = Some(bounds);
         state.last_padding = Some(padding);
         crate::fast::list_measure::end_prepaint(state, window);
+        state.estimate_unmeasured();
+        if std::mem::take(&mut state.moved_by_scrollbar) {
+            let list = self.state.clone();
+            window.defer(cx, move |window, cx| list.scrolled_by_scrollbar(window, cx));
+        }
         ListPrepaintState { hitbox, layout }
     }
 
@@ -1935,6 +1996,49 @@ mod test {
         );
         assert_eq!(scroll_top.item_ix, 0);
         assert_eq!(scroll_top.offset_in_item, px(10.));
+    }
+
+    /// LIMUSIC: the scrollbar of a list barely drawn covers all of it, and a drag tells the handler.
+    #[gpui::test]
+    fn test_scrollbar_reaches_rows_never_laid_out(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let state = ListState::new(100, crate::ListAlignment::Top, px(10.));
+        let seen = Rc::new(std::cell::Cell::new(0));
+        state.set_scroll_handler({
+            let (seen, state) = (seen.clone(), state.clone());
+            move |event, _, _| {
+                // The list is free to be changed from here.
+                state.splice(100..100, 0);
+                seen.set(event.visible_range.start);
+            }
+        });
+
+        struct TestView(ListState);
+        impl Render for TestView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                list(self.0.clone(), |_, _, _| {
+                    div().h(px(20.)).w_full().into_any()
+                })
+                .w_full()
+                .h_full()
+            }
+        }
+        let view = cx.update(|_, cx| cx.new(|_| TestView(state.clone())));
+        let mut draw = || {
+            let view = view.clone();
+            cx.draw(point(px(0.), px(0.)), size(px(100.), px(100.)), |_, _| {
+                view.into_any_element()
+            });
+            cx.run_until_parked();
+        };
+
+        draw();
+        assert_eq!(state.max_offset_for_scrollbar().y, px(1900.));
+
+        state.set_offset_from_scrollbar(point(px(0.), px(-1000.)));
+        draw();
+        assert_eq!(state.logical_scroll_top().item_ix, 50);
+        assert_eq!(seen.get(), 50);
     }
 
     #[gpui::test]
@@ -2475,7 +2579,8 @@ mod test {
                 (
                     "up",
                     |state| state.scroll_by(px(-5000.)),
-                    if measured { 0 } else { 6 },
+                    // LIMUSIC: 6 while rows not laid out counted as nothing.
+                    0,
                     0.,
                 ),
                 (

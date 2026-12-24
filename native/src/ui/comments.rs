@@ -18,6 +18,7 @@ use gpui::{
 };
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{Enter, Escape, InputEvent, Textarea, TextareaState};
+use gpui_component::scroll::Scrollbar;
 use gpui_component::skeleton::Skeleton;
 use gpui_component::{ActiveTheme as _, Disableable as _, WindowExt as _};
 use innertube::{
@@ -1567,11 +1568,21 @@ impl Render for CommentsView {
                         )),
                 )
         });
-        div().size_full().flex().flex_col().children(held).children(sorts).child(
-            list(self.list.clone(), cx.processor(|this, ix, window, cx| this.row(ix, window, cx)))
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .children(held)
+            .children(sorts)
+            .child(
+                list(
+                    self.list.clone(),
+                    cx.processor(|this, ix, window, cx| this.row(ix, window, cx)),
+                )
                 .flex_1()
                 .min_h_0(),
-        )
+            )
+            .child(Scrollbar::vertical(&self.list))
     }
 }
 
