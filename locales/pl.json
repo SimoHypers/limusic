@@ -21,7 +21,8 @@
 		"remove": "Usuń z tej playlisty",
 		"remove_confirm": "Usunąć {count}?",
 		"playlists_partial": "Dodano do {done} z {total} playlist. {error}",
-		"play_on_repeat": "Odtwarzaj tylko te, w pętli"
+		"play_on_repeat": "Odtwarzaj tylko te, w pętli",
+		"unlike_max": "Polubione piosenki są usuwane po kolei, więc wybierz do {count}."
 	},
 	"common": {
 		"loading": "Ładowanie...",
