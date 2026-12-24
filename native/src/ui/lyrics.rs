@@ -6,6 +6,8 @@
 //! ticks that change the line.
 
 mod footer;
+mod look;
+mod moves;
 mod sweep;
 mod voices;
 
@@ -17,9 +19,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     div, point, prelude::*, px, relative, AnyElement, AnyView, App, Context, ElementId, Entity,
-    FontWeight, Global, MouseButton, ScrollEvent, ScrollHandle, Task, Window,
+    FontWeight, Global, Hsla, MouseButton, Rgba, ScrollEvent, ScrollHandle, Task, Window,
 };
-use gpui_base::Easing;
+use gpui_base::{Easing, Interpolate, Transition};
 use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::ActiveTheme as _;
 use limusic_core::lyrics::{LyricLine, LyricWord, Lyrics};
@@ -31,6 +33,9 @@ use super::{engine, Models, Panels};
 use crate::i18n::t;
 use crate::model::{NowLyrics, Playback};
 use crate::theme;
+pub(super) use look::Look;
+pub use moves::Anim;
+use moves::Clock;
 use sweep::Ink;
 use voices::{guess, guess_line, scroll_ms, turns, voices};
 
@@ -40,23 +45,36 @@ pub(super) const ROMANIZED_KEY: &str = "native_lyrics_romanized";
 pub(super) const TRANSLATED_KEY: &str = "native_lyrics_translated";
 /// The text size, one of [`SIZES`].
 pub(super) const SIZE_KEY: &str = "native_lyrics_size";
-/// The footer's display popover: how the line being sung lights up ([`Fill`]), whether it takes
-/// the accent colour, and whether lyrics timed only by line light word by word at a guessed pace.
+/// The display panel ([`Look`]): how the line being sung lights up ([`Fill`]), its colour
+/// ([`Tint`]; the key is from when it was the accent or nothing), whether lyrics timed only by line
+/// light word by word at a guessed pace, how words move as they are sung ([`Anim`]) and how far, and
+/// how strongly every word glows.
 pub(super) const FILL_KEY: &str = "native_lyrics_fill";
-const ACCENT_KEY: &str = "native_lyrics_accent";
-const GUESS_KEY: &str = "native_lyrics_guess";
+pub(super) const TINT_KEY: &str = "native_lyrics_accent";
+pub(super) const GUESS_KEY: &str = "native_lyrics_guess";
+pub(super) const ANIM_KEY: &str = "native_lyrics_anim";
+pub(super) const STRENGTH_KEY: &str = "native_lyrics_anim_strength";
+pub(super) const GLOW_KEY: &str = "native_lyrics_glow";
+/// What the Tauri app's Enhanced Lyrics comes over as (`carry.rs`).
+pub(super) const LOOK_KEYS: [&str; 6] =
+    [FILL_KEY, TINT_KEY, GUESS_KEY, ANIM_KEY, STRENGTH_KEY, GLOW_KEY];
 /// Settings: the line under the cover reads in its romanization (`appearance.coverLyricRomanized`),
 /// apart from the footer's switch, which adds a reading under each line of the lyrics.
 pub(super) const COVER_ROMAN_KEY: &str = "native_cover_lyric_romanized";
 pub const SIZES: [f32; 5] = [0.85, 1., 1.15, 1.3, 1.5];
+/// The two sliders' ends, in percent, as the Tauri app had them.
+const STRENGTH: (f32, f32) = (25., 200.);
+const GLOW: (f32, f32) = (0., 100.);
 
-/// How the line being sung lights up: the Highlight picker (D115), in place of the Tauri app's
-/// Enhanced Lyrics styles and its whole-line switch (#825).
+/// How the line being sung lights up: the Highlight picker (D115, D151), the Tauri app's highlight
+/// styles and its whole-line switch (#825) in one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Fill {
     /// Each word fills in as it is sung, a held note letter by letter, cresting and glowing.
     #[default]
     Sweep,
+    /// The sweep with a hard edge, as a karaoke screen draws it.
+    Crisp,
     /// Each word lights up whole as it is reached, in a short fade.
     Word,
     /// The whole line lights up at once: nothing sweeps, glows or asks for frames.
@@ -64,11 +82,12 @@ pub enum Fill {
 }
 
 impl Fill {
-    pub const ALL: [Fill; 3] = [Fill::Sweep, Fill::Word, Fill::Line];
+    pub const ALL: [Fill; 4] = [Fill::Sweep, Fill::Crisp, Fill::Word, Fill::Line];
 
     fn key(self) -> &'static str {
         match self {
             Fill::Sweep => "sweep",
+            Fill::Crisp => "crisp",
             Fill::Word => "word",
             Fill::Line => "line",
         }
@@ -77,6 +96,7 @@ impl Fill {
     fn label(self) -> &'static str {
         match self {
             Fill::Sweep => "lyrics.highlight_sweep",
+            Fill::Crisp => "lyrics.highlight_crisp",
             Fill::Word => "lyrics.highlight_word",
             Fill::Line => "lyrics.highlight_line",
         }
@@ -85,37 +105,113 @@ impl Fill {
     fn hint(self) -> &'static str {
         match self {
             Fill::Sweep => "lyrics.highlight_sweep_hint",
+            Fill::Crisp => "lyrics.highlight_crisp_hint",
             Fill::Word => "lyrics.highlight_word_hint",
             Fill::Line => "lyrics.highlight_line_hint",
         }
     }
 }
 
+/// The colour of the line being sung.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tint {
+    /// The theme's text.
+    #[default]
+    Text,
+    /// The theme's accent, which follows the cover when the theme does.
+    Accent,
+    /// `0xrrggbb`, one of the accent swatches.
+    Own(u32),
+}
+
+impl Tint {
+    fn key(self) -> String {
+        match self {
+            Tint::Text => "0".into(),
+            Tint::Accent => "1".into(),
+            Tint::Own(rgb) => format!("#{rgb:06x}"),
+        }
+    }
+
+    fn of(key: &str) -> Self {
+        match key {
+            "1" => Tint::Accent,
+            _ => (key.strip_prefix('#').filter(|h| h.len() == 6))
+                .and_then(|h| u32::from_str_radix(h, 16).ok())
+                .map_or(Tint::Text, Tint::Own),
+        }
+    }
+
+    /// What the words are lit with: the colour at the brightness the theme's mode needs, a fifth of
+    /// the way to the foreground, so it reads on any theme.
+    fn ink(self, cx: &App) -> Hsla {
+        let theme = cx.theme();
+        let color = match self {
+            Tint::Text => return theme.foreground,
+            Tint::Accent => theme.primary,
+            Tint::Own(rgb) => {
+                let c = gpui::rgb(rgb);
+                let [r, g, b] = theme::to_accent([c.r, c.g, c.b], theme.is_dark());
+                Rgba { r, g, b, a: 1. }.into()
+            }
+        };
+        sweep::oklab_mix(color, theme.foreground, 0.2)
+    }
+}
+
 /// How every lyrics view draws, as the footer's switches and Settings left it.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Prefs {
     pub romanized: bool,
     pub translated: bool,
     pub size: f32,
     pub fill: Fill,
-    pub accent: bool,
+    pub tint: Tint,
     pub guess: bool,
+    pub anim: Anim,
+    /// How far words move, in percent.
+    pub strength: f32,
+    /// How strongly every word glows, in percent. At 0 only held notes do, on dark themes.
+    pub glow: f32,
     pub cover_romanized: bool,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Prefs {
+            romanized: false,
+            translated: true,
+            size: 1.,
+            fill: Fill::Sweep,
+            tint: Tint::Text,
+            guess: false,
+            anim: Anim::None,
+            strength: 100.,
+            glow: 0.,
+            cover_romanized: false,
+        }
+    }
 }
 
 impl Prefs {
     pub(super) fn load(db: &limusic_core::db::Db) -> Self {
-        let size = db.get_setting(SIZE_KEY).and_then(|v| v.parse::<f32>().ok());
+        let num = |k: &str| db.get_setting(k).and_then(|v| v.parse::<f32>().ok());
+        // A NaN fails both comparisons, so it is out of range too.
+        let within = |k: &str, (lo, hi): (f32, f32)| num(k).filter(|v| *v >= lo && *v <= hi);
+        let rest = Prefs::default();
         Prefs {
             romanized: db.get_setting(ROMANIZED_KEY).as_deref() == Some("1"),
             translated: db.get_setting(TRANSLATED_KEY).as_deref() != Some("0"),
-            size: size.filter(|s| SIZES.contains(s)).unwrap_or(1.),
+            size: num(SIZE_KEY).filter(|s| SIZES.contains(s)).unwrap_or(rest.size),
             fill: db
                 .get_setting(FILL_KEY)
                 .and_then(|v| Fill::ALL.into_iter().find(|f| f.key() == v))
                 .unwrap_or_default(),
-            accent: db.get_setting(ACCENT_KEY).as_deref() == Some("1"),
+            tint: db.get_setting(TINT_KEY).map(|v| Tint::of(&v)).unwrap_or_default(),
             guess: db.get_setting(GUESS_KEY).as_deref() == Some("1"),
+            anim: db.get_setting(ANIM_KEY).and_then(|v| Anim::of(&v)).unwrap_or_default(),
+            strength: within(STRENGTH_KEY, STRENGTH).unwrap_or(rest.strength),
+            glow: within(GLOW_KEY, GLOW).unwrap_or(rest.glow),
             cover_romanized: db.get_setting(COVER_ROMAN_KEY).as_deref() == Some("1"),
         }
     }
@@ -131,9 +227,22 @@ impl Prefs {
         db.set_setting(TRANSLATED_KEY, flag(self.translated));
         db.set_setting(SIZE_KEY, &self.size.to_string());
         db.set_setting(FILL_KEY, self.fill.key());
-        db.set_setting(ACCENT_KEY, flag(self.accent));
+        db.set_setting(TINT_KEY, &self.tint.key());
         db.set_setting(GUESS_KEY, flag(self.guess));
+        db.set_setting(ANIM_KEY, self.anim.key());
+        db.set_setting(STRENGTH_KEY, &self.strength.to_string());
+        db.set_setting(GLOW_KEY, &self.glow.to_string());
         db.set_setting(COVER_ROMAN_KEY, flag(self.cover_romanized));
+    }
+
+    /// These with the display panel's settings back at their defaults.
+    fn plain(self) -> Self {
+        Prefs {
+            romanized: self.romanized,
+            translated: self.translated,
+            cover_romanized: self.cover_romanized,
+            ..Prefs::default()
+        }
     }
 }
 
@@ -159,30 +268,46 @@ fn line_at(lines: &[LyricLine], ms: f64) -> isize {
     at
 }
 
-/// How the words are drawn: lit in the foreground, unsung in the foreground 55% of the way to the
-/// background, mixed in Oklab (`DIM` in lyricmotion.ts), both opaque. With the accent colour on,
-/// lit is the theme's primary a fifth of the way to the foreground, so it reads on any theme and
-/// follows the cover when the theme does; switching it fades every view over `normal`.
+/// A colour that turns into another in Oklab: hue by hue, a blue one would pass through magenta.
+#[derive(Clone, PartialEq)]
+struct Lit(Hsla);
+
+impl Interpolate for Lit {
+    fn interpolate(&self, to: &Self, t: f32) -> Self {
+        Lit(sweep::oklab_mix(self.0, to.0, t))
+    }
+}
+
+/// How the words are drawn: lit in the listener's colour ([`Tint`]), unsung in the foreground 55% of
+/// the way to the background, mixed in Oklab (`DIM` in lyricmotion.ts), both opaque; and how they
+/// move and glow. Another colour fades in over `normal` in every view.
 fn ink(window: &mut Window, cx: &mut App) -> Ink {
-    let accent = cx.try_global::<Prefs>().is_some_and(|p| p.accent);
-    let a = motion::follow(
-        "lyrics-accent",
-        accent,
-        motion::normal(cx),
-        motion::enter(cx),
-        false,
-        window,
-        cx,
-    );
+    let prefs = cx.try_global::<Prefs>().copied().unwrap_or_default();
+    let color = prefs.tint.ink(cx);
+    let fade = Transition::new(motion::normal(cx)).easing(motion::enter(cx));
+    let lit = gpui_base::transition("lyrics-lit", Lit(color), fade, window, cx).0;
     let theme = cx.theme();
+    let dark = theme.is_dark();
     let dim = sweep::oklab_mix(theme.foreground, theme.background, 0.45);
-    let lit = if a > 0. {
-        let target = sweep::oklab_mix(theme.primary, theme.foreground, 0.2);
-        sweep::oklab_mix(theme.foreground, target, a)
-    } else {
-        theme.foreground
-    };
-    Ink::new(dim, lit, theme.is_dark(), motion::still(cx))
+    Ink {
+        feather: if prefs.fill == Fill::Crisp { 0. } else { sweep::FEATHER },
+        anim: prefs.anim,
+        strength: prefs.strength / 100.,
+        glow: prefs.glow / 100.,
+        // A light theme's text is dark, and a dark glow is a smudge: the accent glows there. Never
+        // the fading colour, which would make a set of pictures for each step of the fade.
+        halo: if dark || prefs.tint != Tint::Text { color } else { theme.primary },
+        ..Ink::new(dim, lit, dark, motion::still(cx))
+    }
+}
+
+/// A line's colour in the mini player's column, which lights whole lines: `rest`, and `on` of the way
+/// to the listener's own ([`Tint`]).
+pub(super) fn line_ink(rest: Hsla, on: f32, db: &limusic_core::db::Db, cx: &App) -> Hsla {
+    match on > 0. {
+        true => sweep::oklab_mix(rest, Prefs::current(db, cx).tint.ink(cx), on),
+        false => rest,
+    }
 }
 
 /// How long a whole word takes to light: a real word quickly, so fast lines stay word by word; a
@@ -193,7 +318,7 @@ fn fade_for(fill: Fill, guessed: bool, cx: &App) -> Option<f64> {
         (Fill::Line, _) => None,
         (_, true) => Some(ms(motion::slow(cx))),
         (Fill::Word, false) => Some(ms(motion::fast(cx))),
-        (Fill::Sweep, false) => None,
+        (Fill::Sweep | Fill::Crisp, false) => None,
     }
 }
 
@@ -274,7 +399,7 @@ pub struct LyricsView {
 }
 
 /// A run of words on a line being sung or just sung, drawn by [`sweep::run`] at the song's clock.
-/// Its own view: while a word sweeps or a held note glows it asks for frames for itself, and
+/// Its own view: while a word sweeps, moves or glows it asks for frames for itself ([`Clock`]), and
 /// gpui-fast splices it into the lyrics' last frame instead of building every line again.
 pub(super) struct Run {
     playback: Entity<Playback>,
@@ -285,31 +410,24 @@ pub(super) struct Run {
     weight: FontWeight,
     /// Whole words, lighting over this many ms ([`Ink::fade`]).
     fade: Option<f64>,
-    /// The accent switch, so a flip while paused still redraws the run.
-    accent: bool,
-    /// Wakes the run when its first word comes up. Background vocals often start well into their
-    /// line, after the render that lit it, and nothing else would draw them until the next line.
-    wake: Option<Task<()>>,
+    /// What the display panel asks for, so a pick while paused still redraws the run.
+    prefs: Prefs,
+    clock: Clock,
+}
+
+impl Run {
+    fn ms(&self, cx: &App) -> f64 {
+        self.playback.read(cx).song_secs() * 1000. - self.offset_ms as f64
+    }
 }
 
 impl Render for Run {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ink = Ink { fade: self.fade, ..ink(window, cx) };
+        let ms = self.ms(cx);
         let pb = self.playback.read(cx);
-        let ms = pb.song_secs() * 1000. - self.offset_ms as f64;
-        let (playing, speed) = (pb.playing, pb.speed);
-        self.wake = None;
-        if playing && self.glow {
-            if sweep::busy(&self.words, ms, &ink) {
-                window.request_animation_frame();
-            } else if let Some(wait) = sweep::until_busy(&self.words, ms) {
-                let wait = Duration::from_secs_f64((wait / speed.max(0.01) + 1.) / 1000.);
-                self.wake = Some(cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(wait).await;
-                    let _ = this.update(cx, |_, cx| cx.notify());
-                }));
-            }
-        }
+        let speed = pb.playing.then_some(pb.speed);
+        self.clock.follow(&self.words, |w| ink.lasts(w), ms, speed, window, cx);
         let words: Vec<&LyricWord> = self.words.iter().collect();
         sweep::run(&words, ms, self.sung, self.glow, self.weight, &ink)
     }
@@ -393,27 +511,36 @@ impl LyricsView {
         }
         used.push(key);
         let playback = self.playback.clone();
-        let accent = cx.global::<Prefs>().accent;
+        let prefs = *cx.global::<Prefs>();
         let words: Vec<LyricWord> = words.iter().map(|w| (*w).clone()).collect();
         let run = self.runs.entry(key).or_insert_with(|| {
-            cx.new(|_| Run {
-                playback,
-                words: Vec::new(),
-                offset_ms,
-                sung,
-                glow,
-                weight,
-                fade,
-                accent,
-                wake: None,
+            cx.new(|cx| {
+                // A seek inside the line, while the run sleeps between two words.
+                crate::model::on_tick(&playback, cx, |this: &mut Run, cx| {
+                    if this.clock.stale(this.ms(cx)) {
+                        cx.notify();
+                    }
+                })
+                .detach();
+                Run {
+                    playback,
+                    words: Vec::new(),
+                    offset_ms,
+                    sung,
+                    glow,
+                    weight,
+                    fade,
+                    prefs,
+                    clock: Clock::default(),
+                }
             })
         });
         run.update(cx, |r, cx| {
-            if (&r.words, r.offset_ms, r.sung, r.glow, r.weight, r.fade, r.accent)
-                != (&words, offset_ms, sung, glow, weight, fade, accent)
+            if (&r.words, r.offset_ms, r.sung, r.glow, r.weight, r.fade, r.prefs)
+                != (&words, offset_ms, sung, glow, weight, fade, prefs)
             {
-                (r.words, r.offset_ms, r.sung, r.glow, r.weight, r.fade, r.accent) =
-                    (words, offset_ms, sung, glow, weight, fade, accent);
+                (r.words, r.offset_ms, r.sung, r.glow, r.weight, r.fade, r.prefs) =
+                    (words, offset_ms, sung, glow, weight, fade, prefs);
                 cx.notify();
             }
         });
@@ -1079,6 +1206,7 @@ pub struct CoverLyric {
     lyrics: Entity<NowLyrics>,
     panels: Entity<Panels>,
     drawn: (isize, bool),
+    clock: Clock,
 }
 
 impl CoverLyric {
@@ -1086,9 +1214,10 @@ impl CoverLyric {
         let follow = |this: &mut Self, cx: &mut Context<Self>| {
             let pb = this.playback.read(cx);
             let l = this.lyrics.read(cx);
-            let at = synced(l, pb)
-                .map_or(-1, |ly| line_at(&ly.lines, pb.song_secs() * 1000. - ly.offset_ms as f64));
-            if (at, pb.playing) != this.drawn {
+            let ly = synced(l, pb);
+            let ms = ly.map_or(0., |ly| pb.song_secs() * 1000. - ly.offset_ms as f64);
+            let at = ly.map_or(-1, |ly| line_at(&ly.lines, ms));
+            if (at, pb.playing) != this.drawn || this.clock.stale(ms) {
                 cx.notify();
             }
         };
@@ -1102,6 +1231,7 @@ impl CoverLyric {
             lyrics: models.lyrics.clone(),
             panels,
             drawn: (-2, false),
+            clock: Clock::default(),
         }
     }
 }
@@ -1120,9 +1250,9 @@ impl Render for CoverLyric {
         let prefs = cx.try_global::<Prefs>().copied().unwrap_or_default();
         let (fill, read_roman) = (prefs.fill, prefs.cover_romanized);
         let pb = self.playback.read(cx);
-        let playing = pb.playing;
-        let l = self.lyrics.read(cx);
-        let lyric = synced(l, pb);
+        let (playing, speed) = (pb.playing, pb.speed);
+        let l = self.lyrics.read(cx).lyrics.clone();
+        let lyric = synced(self.lyrics.read(cx), pb).and(l.as_deref());
         let ms = lyric.map_or(0., |ly| pb.song_secs() * 1000. - ly.offset_ms as f64);
         let at = lyric.map_or(-1, |ly| line_at(&ly.lines, ms));
         self.drawn = (at, playing);
@@ -1166,12 +1296,8 @@ impl Render for CoverLyric {
         };
         let words: Vec<&LyricWord> = if roman.is_some() { read.iter().collect() } else { sung };
         let sweeps = fill != Fill::Line;
-        if playing
-            && sweeps
-            && (sweep::busy(all, ms, &ink) || roman.is_some() && sweep::busy(&read, ms, &ink))
-        {
-            window.request_animation_frame();
-        }
+        let drawn = words.iter().copied().filter(|_| sweeps);
+        self.clock.follow(drawn, |w| ink.lasts(w), ms, playing.then_some(speed), window, cx);
         let text = line.map(|l| l.text.trim()).unwrap_or_default();
         let text = if text == "♪" { "" } else { text };
         let whole = roman.unwrap_or(text);
@@ -1259,8 +1385,31 @@ mod tests {
         let w = LyricWord { text: "a ".into(), start_ms: 1000, end_ms: 2000, bg: false };
         assert_eq!(sweep::progress(&w, 1500.), 0.5);
         assert_eq!(sweep::progress(&w, 0.), 0.);
-        let ink = Ink::new(gpui::black(), gpui::white(), true, false);
-        assert!(sweep::busy(&[w.clone()], 1999., &ink) && !sweep::busy(&[w], 2100., &ink));
+    }
+
+    /// The colour's key was the accent switch's, so what a listener chose before still holds.
+    #[test]
+    fn the_look_is_kept_and_reads_the_old_accent_switch() {
+        let db = limusic_core::db::Db::open(std::path::Path::new(":memory:")).unwrap();
+        assert_eq!(Prefs::load(&db), Prefs::default());
+        db.set_setting(TINT_KEY, "1");
+        db.set_setting(GLOW_KEY, "NaN");
+        db.set_setting(STRENGTH_KEY, "900");
+        let old = Prefs::load(&db);
+        assert_eq!((old.tint, old.glow, old.strength), (Tint::Accent, 0., 100.));
+        let mine = Prefs {
+            romanized: true,
+            size: 1.3,
+            fill: Fill::Crisp,
+            tint: Tint::Own(0x0d9488),
+            anim: Anim::Wave,
+            strength: 150.,
+            glow: 40.,
+            ..Prefs::default()
+        };
+        mine.save(&db);
+        assert_eq!(Prefs::load(&db), mine);
+        assert_eq!(mine.plain(), Prefs { romanized: true, ..Prefs::default() });
     }
 
     /// Lines 48 px apart, glides started one after another as fast lines come: at every moment

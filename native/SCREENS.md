@@ -56,7 +56,7 @@ the pinned crate.
 | Range input (seek, volume) | `widgets::range`; over a picture `range_in` with the colour it fills with there, white where the accent could match the picture; under Material You the bar, mini player and theater draw the seek as `ui::wave`, a cached view of its own (D130) |
 | shadcn `<Slider>` (Settings, effects, the editor's speed) | `widgets::slider`: the same as `range` until Material You draws its thicker track and pill thumb (D130) |
 | A setting of the native app's own (a `native_` key) | Named in core's `backup::NATIVE_KEYS` when it is a preference a backup should carry, `NATIVE_INTERNAL_KEYS` when it is where the app got to or a cache; a test fails on one in neither (D97) |
-| A lyric setting (`LyricsSourcesSettings`, whole lines, the cover line's reading) | How lyrics draw: a field of `lyrics::Prefs`, set with `cx.set_global` so every lyrics view and the cover line follow, its control in the footer's display popover (`Footer::display`: text size, Highlight `Fill`, accent, guessed timing), never a Settings row (D115); the player's layout (the cover line on or off): `Panels`. The sources list is `settings/sources.rs`. `EnhancedLyricsSettings` is not ported (D114) |
+| A lyric setting (`LyricsSourcesSettings`, whole lines, the cover line's reading) | How lyrics draw: a field of `lyrics::Prefs`, set with `cx.set_global` so every lyrics view and the cover line follow, its control a row of `lyrics::Look`, the one panel the footer's display popover and Settings › Playback both show (D151); the player's layout (the cover line on or off): `Panels`. The sources list is `settings/sources.rs`. `EnhancedLyricsSettings` is `Look` too |
 | Something the listener should learn of later (a release, an update, a reviewer's note) | A notice in the bell (`bell.rs`): an `Item` kept on disk, or an `Entry` drawn from state another module keeps; never a YouTube request of its own (D88) |
 | `Changelog.svelte`, a release's notes | `changelog::open(Some(version), window, cx)`, or `changelog::show` with no window at hand; never the release page in a browser (D116) |
 | A system notification (`notify.rs` in the Tauri app) | `crate::notify`, over notify-rust, never GPUI's `show_system_notification` (D116) |
@@ -516,6 +516,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   transparent colour.** `TextStyle::highlight` blends the highlight's colour over the text's, and a
   fully transparent one blends to no change: the span drew in the text's colour under whatever
   was painted over it (a lit copy of every cresting letter, the lyrics' third rejection).
+- **Text that moves is `Window::paint_glyph_moved`** (vendored, D151): the atlas' own glyph with a scale
+  and a shift in device pixels, placed by the GPU at fractions of a pixel. It costs what a glyph at rest
+  costs and works in every font and script. Leave the word clear in its `StyledText` and paint it over.
 - **Text that moves (a letter lifting, growing) is its outline as an SVG through `paint_svg` with a
   `TransformationMatrix`** (`unit().translate(t).scale(s)` maps a device point p to t + s p).
   The GPU places it by fractions of a pixel; a glyph's baseline snaps to whole pixels, so a lift
@@ -530,6 +533,11 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   fills under its box as well as round it, so a 14 px blur on a transparent text block, sized to
   its words (`items_start` on the parent), is a dark halo under them; a glyph-shaped glow still
   needs the bake above (artist cards, D71).
+- **A halo is made once at one size and scaled.** A blurred glyph has no detail to lose, so one picture at
+  20 px serves the lyrics, the cover line and every screen scale (`sweep::halo_image`). Blur the glyph's
+  own coverage (`Window::glyph_coverage`), not an SVG of its outline: a fallback font's glyph has no
+  outline to find. Key pictures by a colour's end value, never the one fading there, or each step of the
+  fade bakes a set (D151).
 - **`.opacity()` multiplies each primitive's alpha; it is not a group.** Each layer that fades on
   its own (a halo per letter) is its own `div().opacity(t)` holding its canvas.
 - **Following a row in a scroller: never move the rows.** `ScrollHandle::bounds_for_item` excludes
@@ -779,7 +787,8 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   notify there rebuilt the whole window four times a second (D95, 2026-12-17). So a view that
   asks for frames only while the clock is inside a span has to wake itself with a timer at the
   span's start: nothing else draws it then. Background vocals that start after their line sat
-  unlit until the next line (`sweep::until_busy`, 2026-12-20).
+  unlit until the next line (`moves::Clock`, 2026-12-20). `Clock` also sleeps between the words of a
+  line; its `stale` on each tick catches a seek.
 - **Shift turns the wheel into a sideways scroll in GPUI's Windows, X11 and Wayland backends:**
   the travel arrives in `delta.x` and `delta.y` is 0, so a wheel handler that reads only `y` does
   nothing while Shift is held. AppKit keeps it vertical. Read the axis the travel is on, as

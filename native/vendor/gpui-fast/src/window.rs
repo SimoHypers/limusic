@@ -4602,7 +4602,8 @@ impl Window {
         result
     }
 
-    pub(crate) fn with_element_opacity<R>(
+    /// LIMUSIC: public, for a canvas that paints several things at opacities of their own.
+    pub fn with_element_opacity<R>(
         &mut self,
         opacity: Option<f32>,
         f: impl FnOnce(&mut Self) -> R,
@@ -5281,6 +5282,115 @@ impl Window {
             }
         }
         Ok(())
+    }
+
+    /// LIMUSIC: [`Self::paint_glyph`] with the glyph's box scaled by `scale` and then moved by
+    /// `shift`, in device pixels from the window's corner, so it travels by fractions of a pixel
+    /// where a glyph steps a whole one. Its tile has a clear pixel all round: between two pixels
+    /// the sampler reads past the glyph's edge, into whatever the atlas packed beside it.
+    pub fn paint_glyph_moved(
+        &mut self,
+        origin: Point<Pixels>,
+        font_id: FontId,
+        glyph_id: GlyphId,
+        font_size: Pixels,
+        color: Hsla,
+        scale: f32,
+        shift: Point<ScaledPixels>,
+    ) -> Result<()> {
+        self.invalidator.debug_assert_paint();
+
+        let scale_factor = self.scale_factor();
+        let (integer_origin, subpixel_variant) =
+            crate::fast::glyphs::quantize_origin(origin.scale(scale_factor));
+        let subpixel_rendering = self.should_use_subpixel_rendering(font_id, font_size);
+        let params = RenderGlyphParams {
+            font_id,
+            glyph_id,
+            font_size,
+            subpixel_variant,
+            scale_factor,
+            is_emoji: false,
+            subpixel_rendering,
+            dilation: self.text_system().glyph_dilation_for_color(color),
+        };
+        let raster_bounds = self.text_system().raster_bounds(&params)?;
+        if raster_bounds.is_zero() {
+            return Ok(());
+        }
+        let tile = self
+            .sprite_atlas
+            .get_or_insert_with(crate::AtlasKey::MovedGlyph(params.clone()), &mut || {
+                let (size, bytes) = self.text_system().rasterize_glyph(&params)?;
+                let (size, bytes) = clear_edge(size, &bytes);
+                Ok(Some((size, Cow::Owned(bytes))))
+            })?
+            .expect("Callback above only errors or returns Some");
+        let rest = integer_origin
+            + raster_bounds
+                .origin
+                .map(|v| ScaledPixels::from(v - DevicePixels(1)));
+        let bounds = Bounds {
+            origin: rest.map(|v| v * scale) + shift,
+            size: tile.bounds.size.map(|v| ScaledPixels::from(v) * scale),
+        };
+        let content_mask = self.snapped_content_mask();
+        let color = color.opacity(self.element_opacity());
+        if subpixel_rendering {
+            self.next_frame.scene.insert_primitive(SubpixelSprite {
+                order: 0,
+                pad: 0,
+                bounds,
+                content_mask,
+                color,
+                tile,
+                transformation: TransformationMatrix::unit(),
+            });
+        } else {
+            self.next_frame.scene.insert_primitive(MonochromeSprite {
+                order: 0,
+                pad: 0,
+                bounds,
+                content_mask,
+                color,
+                tile,
+                transformation: TransformationMatrix::unit(),
+            });
+        }
+        Ok(())
+    }
+
+    /// LIMUSIC: how much of each pixel a glyph covers, a byte each, at `font_size` and a scale of
+    /// one, with the picture's place from the glyph's pen. None for a glyph with no ink.
+    pub fn glyph_coverage(
+        &self,
+        font_id: FontId,
+        glyph_id: GlyphId,
+        font_size: Pixels,
+    ) -> Option<(Bounds<DevicePixels>, Vec<u8>)> {
+        let params = RenderGlyphParams {
+            font_id,
+            glyph_id,
+            font_size,
+            subpixel_variant: Default::default(),
+            scale_factor: 1.,
+            is_emoji: false,
+            subpixel_rendering: false,
+            dilation: 0,
+        };
+        let bounds = self.text_system().raster_bounds(&params).ok()?;
+        if bounds.is_zero() {
+            return None;
+        }
+        let (size, bytes) = self.text_system().rasterize_glyph(&params).ok()?;
+        let whole = bytes.len() == size.width.0 as usize * size.height.0 as usize;
+        whole.then_some((
+            Bounds {
+                origin: bounds.origin,
+                size,
+            },
+            bytes,
+        ))
     }
 
     pub(crate) fn should_use_subpixel_rendering(&self, font_id: FontId, font_size: Pixels) -> bool {
@@ -10873,6 +10983,20 @@ mod inspector_tests {
         })
         .expect("closed inspector has no bookkeeping and no style overrides");
     }
+}
+
+/// LIMUSIC: a glyph's raster, one byte or four a pixel, with a clear pixel added on every side.
+fn clear_edge(size: Size<DevicePixels>, bytes: &[u8]) -> (Size<DevicePixels>, Vec<u8>) {
+    let (w, h) = (size.width.0 as usize, size.height.0 as usize);
+    let px = bytes.len() / (w * h).max(1);
+    let stride = (w + 2) * px;
+    let mut out = vec![0; stride * (h + 2)];
+    for (y, row) in bytes.chunks_exact((w * px).max(1)).take(h).enumerate() {
+        let at = (y + 1) * stride + px;
+        out[at..at + w * px].copy_from_slice(row);
+    }
+    let grown = size.map(|v| v + DevicePixels(2));
+    (grown, out)
 }
 
 /// LIMUSIC: an event from the platform, in screen pixels, in the window's zoomed pixels (see

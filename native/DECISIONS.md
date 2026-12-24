@@ -2275,6 +2275,7 @@ cover line at once.
 **Binds:** do not port `EnhancedLyricsSettings.svelte` or its keys (`lyrics_anim*`,
 `lyrics_style*`, `lyrics_glow*`, `enhanced_lyrics*`); the redesign is its own PARITY item. A new
 switch for how lyrics draw goes in `Prefs`; one that changes the player's layout goes in `Panels`.
+Superseded by D151 (2026-12-24): what the card could do is back, drawn on the native sweep.
 
 ### D115. Lyric styling is the footer's display popover: a Highlight of three, the accent, guessed timing (2026-12-19, maintainer's pick of three directions, packet E3)
 **Decision:** How the line being sung looks is set in the lyrics footer's display popover (the text
@@ -2297,6 +2298,7 @@ preview. The maintainer chose this over three named looks and over two switches 
 popover, never a Settings row; a guessed timing always draws as whole words; a word that moves per
 frame is measured under the frame probe before it ships. Overturns D114's whole-line switch in
 Settings.
+Its ban on moving words, glow and a Settings row is superseded by D151 (2026-12-24).
 
 ### D116. Release notes open in the app, and system notifications go through notify-rust (2026-12-19, packet F1: better than the Tauri app)
 **Decision:** The changelog is one dialog (`ui/changelog.rs`), every native release's GitHub
@@ -3249,6 +3251,49 @@ sound. One profile per sound output or per song, and sharing presets: later, if 
 while its values move. Anything that can raise the level goes before `@eqlevel` and into
 `Equalizer::level`. A stored equalizer that does not read whole is dropped for the default, never
 half applied; the two settings (`equalizer`, `equalizer_presets`) travel in a backup.
+
+### D151. Word animations, glow and colors are back in the lyrics, drawn on the GPU only while a word moves (2026-12-24, many listeners' ask)
+**Decision:** What the Tauri app's Enhanced Lyrics card offered is in this app, on top of the native
+sweep instead of in place of it. Everything is off by default.
+- **Highlight** gains Crisp (the sweep with a hard edge). Sweep, Word and Line stay as D115 has them.
+- **Word animation:** None, Bounce, Float, Wave, Pop, Slide, with an intensity from 25 to 200%. The
+  moves are larger than the Tauri app's, where the six could hardly be told apart. A held note (a
+  second or more, on Sweep and Crisp) keeps its crest and halo and takes no animation, a script whose
+  letters join moves in one piece, and reduced motion turns it off.
+- **Glow intensity,** 0 to 100%, on every word. At 0 only held notes glow, as before. A light theme's
+  text would glow as a smudge, so the accent glows there.
+- **Color:** the theme's text, its accent, or one of the eight accent picks, each brought to the
+  brightness the light or dark mode needs. It reuses `native_lyrics_accent` ("0", "1", "#rrggbb").
+  The mini player's column, which lights whole lines, takes the color and nothing else.
+- **One panel, two places** (`lyrics/look.rs`): the lyrics footer's popover and Settings › Playback ›
+  Lyrics display. A sample line at its top sings each pick, so Settings is no longer tuned blind, and a
+  reset appears once anything is off its default.
+- **Carried over:** whoever had Enhanced Lyrics on in the Tauri app gets it back at the next start,
+  also on a profile that came over before this existed (`carry.rs`, `native_classic_lyrics_carried`).
+
+**How it stays cheap:**
+- A moving word is left clear in the laid-out text and its glyphs are painted over it by
+  `Window::paint_glyph_moved` (vendored): the atlas' own glyph, moved and scaled by the GPU at fractions
+  of a pixel. Nothing is laid out, shaped or rasterized again, and every font and script works.
+- A run of words asks for frames only while one of its words changes and sleeps until the next one
+  (`moves::Clock`). Before this a sung line drew every frame from its first word to its last, so a line
+  with a pause in it, and every line on Word, got cheaper with no animation too.
+- A halo is one small picture per glyph and colour (`sweep::halo_image`), blurred once at 20 px from
+  the glyph itself and scaled to any size. It replaced a resvg filter per letter, size and screen. Past
+  240 of them, those not drawn for 5 s go.
+
+**Measured** (main thread CPU time of one line a frame, development build): the words take 0.03 ms at the
+defaults and 0.02 to 0.05 ms with Wave at 150%, the halos another 0.01 to 0.05 ms at a glow of 70%. The
+first time a letter glows costs 0.2 to 0.5 ms, once.
+
+**Why:** D114 and D115 dropped the card because it came from a rushed pull request, cost a lot in the
+web app and was tuned blind. Many listeners missed it after 2.0. The cost and the blind tuning were
+faults of how it was built, and both have an answer here. The panel is in Settings too because a small
+button in a footer is where people did not find it.
+**Binds:** a new way for lyrics to draw is a field of `Prefs`, a row of `Look` and, when it changes a word
+over time, part of `Ink::lasts`, or the run sleeps through it. Text that moves goes through
+`paint_glyph_moved`. Overturns D114's "not ported" and D115's "no word moves per frame, no glow or
+intensity slider" and "never a Settings row"; a guessed timing still draws as whole words.
 
 ### D154. Text that says something can be marked and copied; what a drag moves copies from its menu (2026-12-25, users' reports)
 **Decision:** three ways to the same clipboard, by what the pointer already does there:

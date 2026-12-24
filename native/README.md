@@ -214,7 +214,7 @@ New feature ideas go to [Ideas](https://github.com/SimoHypers/limusic/discussion
 | [AGENTS.md](AGENTS.md) | The same rules, written for AI coding tools (Claude Code reads it through `CLAUDE.md`) |
 | `src/` | The app. `ui/` holds the screens, `theme.rs` reads the themes from `theme.css` |
 | `vendor/gpui-component` | GPUI Kit 0.9.1 with the tab patches (D37) |
-| `vendor/gpui-fast` | GPUI 0.1.15 with the zoom (D103) |
+| `vendor/gpui-fast` | GPUI 0.1.15 with the zoom (D103) and glyphs the GPU moves (D151) |
 | `vendor/cosmic-text` | GPUI's text library on Linux with the font list kept on disk (D149) |
 | `assets/` | Fonts (OFL, licences beside them) and HugeIcons exported to SVG (MIT, `LICENSE-HugeIcons.md`) |
 | `fonts.py`, `icons.mjs` | Regenerate the fonts and icons from their npm packages (`package.json`, needs Node and pnpm) |

@@ -4,7 +4,7 @@
 //! take the web's rail, header or cards (D49).
 
 mod about;
-mod appearance;
+pub(super) mod appearance;
 mod contributing;
 
 pub(super) use contributing::compact as compact_count;
@@ -181,6 +181,9 @@ pub(super) struct Settings {
     lang_query: Entity<InputState>,
     /// Playback: every blocked artist listed, not only the first five.
     all_blocked: bool,
+    /// Playback: how lyrics look, the panel the lyrics footer opens. Made as the tab first draws,
+    /// so its sample line plays then.
+    lyrics_look: Option<Entity<super::lyrics::Look>>,
     /// Playback: the lyrics sources list, a row held and the rows' glide.
     sources: sources::Sources,
     /// Data and storage: the proxy field, the measured sizes, a clear in progress.
@@ -279,6 +282,7 @@ impl Settings {
             lang_open: false,
             lang_query,
             all_blocked: false,
+            lyrics_look: None,
             sources: Default::default(),
             proxy,
             usage: None,

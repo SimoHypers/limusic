@@ -1775,6 +1775,8 @@ pub fn get_gamma_correction_ratios(gamma: f32) -> [f32; 4] {
 #[expect(missing_docs)]
 pub enum AtlasKey {
     Glyph(RenderGlyphParams),
+    /// LIMUSIC: a glyph with a clear pixel all round, for `Window::paint_glyph_moved`.
+    MovedGlyph(RenderGlyphParams),
     Svg(RenderSvgParams),
     Image(RenderImageParams),
 }
@@ -1783,7 +1785,7 @@ impl AtlasKey {
     /// Returns the texture kind for this atlas key.
     pub fn texture_kind(&self) -> AtlasTextureKind {
         match self {
-            AtlasKey::Glyph(params) => {
+            AtlasKey::Glyph(params) | AtlasKey::MovedGlyph(params) => {
                 if params.is_emoji {
                     AtlasTextureKind::Polychrome
                 } else if params.subpixel_rendering {

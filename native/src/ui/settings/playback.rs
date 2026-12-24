@@ -9,6 +9,7 @@ use gpui_component::slider::{SliderEvent, SliderState};
 use gpui_component::ActiveTheme as _;
 use limusic_core::state::AppState;
 
+use super::super::lyrics::Look;
 use super::super::{nav, toast, widgets};
 use super::rows::{self, Row, Section};
 use super::{redraw, Settings};
@@ -39,8 +40,7 @@ impl Settings {
                     .hint("settings.playback.blocked_artists_hint")
                     .below(self.blocked_list(cx))],
             ),
-            // No Enhanced Lyrics card and no whole-line switch: how the sung line lights up is the
-            // lyrics footer's display popover, where the lyrics behind it show each pick (D115).
+            self.lyrics_look(window, cx),
             Section::new(
                 "settings.sections.lyrics",
                 vec![
@@ -60,6 +60,24 @@ impl Settings {
                 vec![Row::new("settings.general.stream_clients").below(self.clients(cx))],
             ),
         ]
+    }
+
+    /// How lyrics look: the panel behind the lyrics footer's button, here too because a button in a
+    /// footer is easy to miss (D151).
+    fn lyrics_look(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Section {
+        let state = self.state.clone();
+        let look = self
+            .lyrics_look
+            .get_or_insert_with(|| cx.new(|cx| Look::new(state, false, window, cx)))
+            .clone();
+        Section::bare(rows::place(
+            "lyrics.display".into(),
+            div()
+                .child(rows::label(t("lyrics.display"), cx))
+                .child(rows::card(vec![look.into_any_element()], cx)),
+            &self.places,
+            &self.scroll,
+        ))
     }
 
     // shortcut: no "paused in a Listen Together room" or "while you edit lyrics" crossfade hints:

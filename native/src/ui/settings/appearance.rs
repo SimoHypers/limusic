@@ -43,7 +43,7 @@ const MODES: [(&str, &str, &str); 3] = [
 ];
 
 /// Picked to hold up as a fill under white text in both modes. Anything else is in the picker.
-const ACCENTS: [&str; 8] =
+pub(in crate::ui) const ACCENTS: [&str; 8] =
     ["#e11d48", "#ea580c", "#d97706", "#16a34a", "#0d9488", "#2563eb", "#7c3aed", "#db2777"];
 
 /// The two face rows: the setting each keeps, its title and its hint.
@@ -649,15 +649,22 @@ impl Settings {
             }
         };
         let mut dots = vec![
-            swatch("accent-theme", Face::Colour(base.primary), now.is_none(), Some(choose("")))
-                .into_any_element(),
+            swatch(
+                "accent-theme",
+                28.,
+                Face::Colour(base.primary),
+                now.is_none(),
+                Some(choose("")),
+            )
+            .into_any_element(),
             div().mx(px(2.)).h_5().w(px(1.)).bg(border).into_any_element(),
         ];
         for (i, hex) in ACCENTS.iter().enumerate() {
             let c = theme::parse_hex(hex).unwrap_or_default();
             let on = now.as_deref() == Some(*hex);
             dots.push(
-                swatch(("accent", i), Face::Colour(c), on, Some(choose(hex))).into_any_element(),
+                swatch(("accent", i), 28., Face::Colour(c), on, Some(choose(hex)))
+                    .into_any_element(),
             );
         }
         // A colour wheel until a colour of the user's own is picked, then that colour.
@@ -678,6 +685,7 @@ impl Settings {
             .tooltip(t("a11y.choose_accent"))
             .child(swatch(
                 "accent-mine",
+                28.,
                 face,
                 mine.is_some() || picking,
                 None::<fn(&mut Window, &mut App)>,
@@ -1451,15 +1459,16 @@ impl Render for SquareDrag {
 }
 
 #[derive(Clone, Copy)]
-enum Face {
+pub(in crate::ui) enum Face {
     Colour(Hsla),
     Wheel,
 }
 
-/// A round swatch, ringed while chosen (`ring-2 ring-offset-2`) with a tick on it, the ring
+/// A round swatch `side` px across, ringed while chosen (`ring-2 ring-offset-2`) with a tick on it, the ring
 /// fading in on hover too. `pick` None: a face for a button that takes the click itself.
-fn swatch(
+pub(in crate::ui) fn swatch(
     id: impl Into<gpui::ElementId>,
+    side: f32,
     face: Face,
     on: bool,
     pick: Option<impl Fn(&mut Window, &mut App) + 'static>,
@@ -1486,7 +1495,7 @@ fn swatch(
         let el = div()
             .id(id.clone())
             .relative()
-            .size(px(28.))
+            .size(px(side))
             .flex_none()
             .rounded_full()
             .cursor_pointer()
@@ -1505,7 +1514,7 @@ fn swatch(
                     .absolute()
                     .top(px(-4.))
                     .left(px(-4.))
-                    .size(px(36.))
+                    .size(px(side + 8.))
                     .rounded_full()
                     .border_2()
                     .border_color(fg.opacity(ring)),
@@ -1520,7 +1529,7 @@ fn swatch(
                     .items_center()
                     .justify_center()
                     .opacity(mark_shown)
-                    .child(widgets::icon(mark).size(px(14.)).text_color(tick)),
+                    .child(widgets::icon(mark).size(px(side / 2.)).text_color(tick)),
             )
             .when_some(pick, |d, pick| d.on_click(move |_, window, cx| pick(window, cx)));
         h.track(el).into_any_element()
