@@ -52,7 +52,7 @@ pub struct HistoryPage {
     loading: bool,
     error: Option<String>,
     rows: Vec<Row>,
-    list: ListState,
+    pub(super) list: ListState,
     now: Option<String>,
     wash: BandWash,
     _subs: Vec<Subscription>,

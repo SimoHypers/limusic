@@ -1957,6 +1957,8 @@ impl Render for Sidebar {
                 .size_full()
                 // On a narrow window the player bar's card spans the sidebar's foot (D72).
                 .pb(px(super::BAR_H));
+        let foot =
+            if self.now.0 { super::bar::under_card(0., width(window), window, cx) } else { 0. };
         let root = div().id("sidebar").size_full().bg(bg).border_color(border);
         root.when(edge, |d| d.border_r_1())
             .child(
@@ -1972,7 +1974,9 @@ impl Render for Sidebar {
                     .child(nav_items)
                     .child(self.import.clone())
                     .children(self.library_head(window, cx))
-                    .child(div().mt_1().flex_1().min_h_0().child(rows)),
+                    .child(div().mt_1().flex_1().min_h_0().child(rows))
+                    // In the padding beside the rows, not over their ends.
+                    .child(super::scrollbar::over(&self.list, if rail { -8. } else { -12. }, foot)),
             )
             .context_menu(Self::own_menu(cx.entity().downgrade(), None))
     }

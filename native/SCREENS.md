@@ -282,7 +282,8 @@ the pinned crate.
    a `ScrollHandle` per shelf, `_subs`. `layout()` rebuilds `rows` from the data and the column
    count; `render` recomputes `cols` from the window and calls it on a change (Search does).
 4. `row(ix)` matches the `Row` and builds that one row, `w_full()`, with section-3 helpers.
-5. Wire the route: a `Page` variant in `ui/nav.rs`, the view in `Shell` (`ui/mod.rs`).
+5. Wire the route: a `Page` variant in `ui/nav.rs`, the view in `Shell` (`ui/mod.rs`), its list
+   in `page_list` there for the scrollbar (D148).
 6. Build: `cd native && cargo build 2>&1 | tail -20`. Look at it yourself: one cropped capture of
    the screen and the Tauri one (D21), not the whole window.
 7. Probe every hover surface and the scroll: run with `LIMUSIC_FRAME_PROBE=1` and read the frame
@@ -566,7 +567,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **GPUI draws no scrollbar of its own.** `overflow_y_scroll` only makes the node scrollable and
   reserves `scrollbar_width` (0 by default); a visible bar is the kit's `Scrollbar`, drawn only
   where a `Scrollable` attaches one (`vertical_scrollbar`, `overflow_y_scrollbar`, as Settings
-  does). A scroller that must show none attaches none, and sets `scrollbar_width(px(0.))` when
+  does). A page's list gets its bar from the shell, named in its `page_list`; a list in a view of
+  its own takes `Scrollbar::vertical(&self.list)` as a sibling, which finds its own place (D148). A
+  scroller that must show none attaches none, and sets `scrollbar_width(px(0.))` when
   its column should not reserve the gutter either (theater's lyrics, 2026-12-05).
 - **`vertical_scrollbar` goes on a box that does not scroll.** Its bar sizes itself to its own layout
   bounds, so hung on the `overflow_y_scroll` box it rides up with the rows and its track ends short

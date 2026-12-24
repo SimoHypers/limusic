@@ -95,7 +95,7 @@ pub struct HomePage {
     loading_more: bool,
     more_since: Instant,
     more_failed: bool,
-    list: ListState,
+    pub(super) list: ListState,
     /// What shows is the feed saved at the end of the last session (`saved_feed`), while the
     /// fresh one loads behind it.
     stale: bool,

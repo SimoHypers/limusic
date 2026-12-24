@@ -3173,6 +3173,21 @@ Discord card and the installers keep Limusic's own.
 logo in the app is `appicon::logo()`, never the bundled file. The systems cache an icon by its path,
 so a file one of them points at has the picture's stamp in its name.
 
+### D148. Every page's list has a scrollbar, drawn by the shell (2026-12-24, a tester's report)
+**Decision:** the shell draws one bar over the page on screen (`scrollbar::over`), from the page's
+`ListState`, above the hover layer; the sidebar, the queue and the comments draw their own. It ends
+where a side panel or the player bar's card starts. When it shows (while scrolling, under the
+pointer) is the system's setting, as the kit reads it. The thumb is the Tauri app's: the muted text
+colour at 35%, 55% under the pointer, on no track.
+Two edits in the vendored `gpui-fast` list (`LIMUSIC`) make it tell the truth:
+- A row not laid out yet counts as tall as the middle one of those that were, where it counted as
+  nothing: the thumb of a long playlist shrank as it was scrolled, and a drag stopped at the last row
+  drawn. Measuring every row instead (`measure_all`) lays out thousands of them at once.
+- A drag calls the list's scroll handler, as the wheel does: the next page of a long list loads.
+**Why:** only Settings had a bar, and the kit's own thumb colour is our hover wash, unseen on the
+page. Inside the page a lit card's copy would cover the bar, and its fade would draw the page again.
+**Binds:** a new page with a `list` adds it to `page_list` in the shell's `render`.
+
 ### D149. The system's font list is kept on disk on Linux, in a vendored cosmic-text (2026-12-24, maintainer's ask)
 **Decision:** `cosmic-text` 0.19.0, which GPUI draws text with on Linux, is vendored in
 `native/vendor/cosmic-text`, its edits marked `LIMUSIC`:

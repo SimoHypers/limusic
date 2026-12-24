@@ -22,6 +22,7 @@ use gpui::{
     UniformListScrollHandle, Window,
 };
 use gpui_component::button::ButtonVariants as _;
+use gpui_component::scroll::Scrollbar;
 use gpui_component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _};
 use innertube::SongItem;
 use limusic_core::state::AppState;
@@ -1476,6 +1477,7 @@ impl Render for QueueList {
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| this.end_drag(cx)),
                     )
+                    .child(Scrollbar::vertical(&self.scroll))
                     .children(pill),
             )
             .into_any_element()

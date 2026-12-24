@@ -97,7 +97,7 @@ pub struct DetailPage {
     data: Option<Data>,
     error: Option<String>,
     rows: Vec<Row>,
-    list: ListState,
+    pub(super) list: ListState,
     loading_more: bool,
     /// The last page of a long playlist failed: the footer offers a retry and nothing asks again
     /// by itself, or the end of the list would fetch for as long as it stayed in view.
