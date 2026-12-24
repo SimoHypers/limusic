@@ -1248,7 +1248,6 @@
 		"draft_hint": "전체 {total}줄 중 {done}줄 싱크 완료.",
 		"unison_rate": "Unison에서 이 가사 평가하기",
 		"text_size": "글자 크기",
-		"text_size_hint": "가사 글자 크기를 크게 또는 작게 조절합니다",
 		"text_size_larger": "글자 크게",
 		"text_size_smaller": "글자 작게",
 		"save_lrc": "LRC 파일로 저장",

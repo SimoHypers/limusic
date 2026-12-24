@@ -1188,7 +1188,6 @@
 			"lrcred": "Letras sincronizadas por pista, palabra por palabra si están disponibles."
 		},
 		"text_size": "Tamaño del texto",
-		"text_size_hint": "Hace las letras musicales más grandes o más pequeñas",
 		"text_size_larger": "Texto más grande",
 		"text_size_smaller": "Texto más pequeño",
 		"unison_rate": "Valora estas letras en Unison",

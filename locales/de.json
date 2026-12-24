@@ -955,7 +955,6 @@
 			"kugou": "Chinesischer Musikkatalog, besonders stark bei selteneren Titeln."
 		},
 		"text_size": "Textgröße",
-		"text_size_hint": "Mache den Liedtext größer oder kleiner",
 		"text_size_larger": "Größerer Text",
 		"text_size_smaller": "Kleinerer Text"
 	},

@@ -1255,7 +1255,6 @@
 		"feedback_banned": "此账号无法投票或报告。",
 		"feedback_failed": "无法连接 Limusic Lyrics，因此未保存。",
 		"text_size": "文字大小",
-		"text_size_hint": "放大或缩小歌词",
 		"text_size_larger": "增大文字",
 		"text_size_smaller": "减小文字",
 		"save_lrc": "保存为 LRC 文件",

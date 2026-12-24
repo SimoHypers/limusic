@@ -1180,7 +1180,6 @@
 			"lrcred": "Versuri sincronizate pentru fiecare piesa, cu precizie la nivel de cuvânt acolo unde este disponibilă."
 		},
 		"text_size": "Dimensiunea textului",
-		"text_size_hint": "Mărește sau micșorează textul versurilor",
 		"text_size_larger": "Text mai mare",
 		"text_size_smaller": "Text mai mic",
 		"via": "prin {source}",

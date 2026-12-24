@@ -1221,7 +1221,6 @@
 			"lrcred": "依曲目提供的同步歌詞，若有逐字版本則提供逐字歌詞。"
 		},
 		"text_size": "字體大小",
-		"text_size_hint": "讓歌詞文字放大或縮小",
 		"text_size_larger": "放大",
 		"text_size_smaller": "縮小",
 		"unison_rate": "對 Unison 的歌詞進行評分",

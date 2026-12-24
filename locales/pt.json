@@ -1646,7 +1646,6 @@
 		"search_reset": "Voltar a esta música",
 		"search_results": "Resultados para {query}",
 		"text_size": "Tamanho do texto",
-		"text_size_hint": "Aumenta ou diminui o tamanho da letra",
 		"text_size_larger": "Texto maior",
 		"text_size_smaller": "Texto mais pequeno",
 		"translation": "Tradução",
@@ -1683,7 +1682,6 @@
 		"highlight_line": "Linha",
 		"highlight_line_hint": "A linha inteira acende-se de uma vez",
 		"accent": "Cor de destaque",
-		"accent_hint": "A linha que está a ser cantada usa a cor de destaque do tema",
 		"guess_timing": "Adivinhar tempos das palavras",
 		"guess_timing_hint": "As letras com sincronização apenas por linha acendem-se palavra a palavra, a um ritmo estimado",
 		"draft_ready": "Todas as linhas estão sincronizadas. Pronta a enviar."

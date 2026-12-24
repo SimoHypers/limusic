@@ -1174,7 +1174,6 @@
 		},
 		"not_found": "Nie znaleziono",
 		"text_size": "Rozmiar tekstu",
-		"text_size_hint": "Powiększ lub pomniejsz tekst",
 		"text_size_larger": "Większy tekst",
 		"text_size_smaller": "Mniejszy tekst",
 		"synced_by": "Zsynchronizowane przez {names}",
