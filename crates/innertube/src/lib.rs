@@ -1,8 +1,8 @@
 //! Pure-Rust InnerTube transport + client identities + models + endpoints + rustypipe fallback.
 //!
-//! The boundary rule (context/11): this crate knows nothing about Tauri, webviews, mpv, or the
-//! OS. It is unit-testable against JSON fixtures with no network. Cipher/PoToken/WEB_REMIX
-//! streaming are Phase 2 and deliberately absent here.
+//! The boundary rule (context/11): this crate knows nothing about the window, webviews, mpv, or
+//! the OS. It is unit-testable against JSON fixtures with no network. The cipher and the PoToken live
+//! in `crates/core`.
 
 pub mod ailist;
 pub mod blocklist;

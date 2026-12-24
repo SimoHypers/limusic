@@ -1,6 +1,6 @@
 # The native app's decisions
 
-The native app (`native/`, package `limusic-native`, branch `feat/gpui-native`) and the shared
+The native app (`native/`, package `limusic-native`) and the shared
 engine (`crates/core`) under it. This file is the decision record: what was chosen, why, and what
 it binds. What is built and what is left is [PARITY.md](PARITY.md); the rules a screen follows,
 with the helpers to use, are [SCREENS.md](SCREENS.md). Read that one first: it points back here

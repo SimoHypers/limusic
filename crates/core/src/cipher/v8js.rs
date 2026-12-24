@@ -1,6 +1,5 @@
 //! The cipher's [`JsEngine`] on V8 (deno_core), no webview: player.js runs in a bare isolate on a
-//! V8 thread of its own. The Tauri app still defaults to its hidden webview (`LIMUSIC_CIPHER=v8`
-//! picks this one); a front-end without webviews has only this.
+//! V8 thread of its own.
 //!
 //! Threading follows `potoken::botguard`: `JsRuntime` is `!Send`, so it lives on one process-wide
 //! thread started by [`crate::v8thread`] and is driven over a channel. That thread holds at most
@@ -22,8 +21,8 @@ use super::{JsContext, JsEngine};
 /// `location.hostname` or `XMLHttpRequest.prototype` its IIFE throws partway through (measured on
 /// 21c1f4b5 and e7620c75) and never reaches the exports spliced into its end. Their values do not
 /// matter to sig or `n`; the rest of `location` is there so a player reading `href` next year
-/// still loads. `window` is the global object, as on the webview's harness page, so the
-/// `window._cipherSigFunc` the deobfuscator calls is the same name on both engines.
+/// still loads. `window` is the global object, so the deobfuscator's
+/// `window._cipherSigFunc` finds what player.js exported.
 const HARNESS_JS: &str = "globalThis.window=globalThis;globalThis.self=globalThis;\
 var _yt_player={};\
 globalThis.document={};\
@@ -54,7 +53,7 @@ fn host() -> &'static mpsc::UnboundedSender<Cmd> {
     HOST.get_or_init(|| {
         let (tx, mut rx) = mpsc::unbounded_channel::<Cmd>();
         // If the thread cannot start, `rx` drops with it and every send fails, which `create`
-        // reports as an error: the deobfuscator then degrades like a webview that would not build.
+        // reports as an error: the deobfuscator then degrades as it does when an isolate will not build.
         crate::v8thread::spawn("cipher-v8", move || {
             let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
                 return;

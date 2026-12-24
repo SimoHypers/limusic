@@ -1,5 +1,9 @@
 # Wallpaper palettes: Matugen, wallust and pywal
 
+> **Not in Limusic 2.0 yet.** Wallpaper palettes worked in 1.x; the new app does not read the file. It is
+> on the list in [`native/PARITY.md`](../native/PARITY.md) (Appearance: matugen). The rest of this page
+> describes 1.x, and the templates stay here for when it is back.
+
 Wallpaper palette support is **opt-in**. Limusic never reads or watches the palette file unless
 the **Wallpaper palette** switch under Settings ▸ Appearance is on.
 

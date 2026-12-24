@@ -1,14 +1,12 @@
 //! `CipherDeobfuscator` (context/05) — the signature/`n`-transform runtime the orchestrator calls.
 //!
 //! Ties [`fetcher`] (player.js) + [`extractor`]/[`config`] (function names) + a [`JsEngine`] that
-//! runs YouTube's own code. The Tauri app's engine is a hidden webview whose harness document
-//! carries the `_yt_player` global (`webview::HARNESS_HTML` there). Every public method degrades
-//! gracefully: a webview or extraction failure yields `None` / the original URL, and the
+//! runs YouTube's own code: [`V8Js`], a bare V8 isolate on a thread of its own. Every public method
+//! degrades gracefully: an engine or extraction failure yields `None` / the original URL, and the
 //! orchestrator falls through to the non-cipher fallback clients (context/06 §5).
 //!
-//! The webview is built on demand and torn down when idle (`teardown_if_idle`), never held for the
-//! life of the process: it is a second `WebKitWebProcess`, and STS — the one thing every /player
-//! request needs — comes from analysis alone.
+//! The isolate is built on demand and torn down when idle (`teardown_if_idle`), never held for the
+//! life of the process: STS, the one thing every /player request needs, comes from analysis alone.
 
 mod config;
 mod extractor;
@@ -40,7 +38,7 @@ pub trait JsEngine: Send + Sync {
 /// is in place before any later call starts. `load_player` relies on it, sending player.js and the
 /// discovery script without waiting on either.
 pub trait JsContext: Send + Sync {
-    /// Whether the context still exists (a webview can be closed under us).
+    /// Whether the context still exists (its isolate can be replaced under us).
     fn exists(&self) -> bool;
     /// Run JS, not waiting for anything it returns.
     fn eval(&self, js: &str) -> Result<(), String>;
@@ -99,13 +97,13 @@ struct Inner {
     /// player.js has been fetched and its config/STS resolved for `built_epoch`. This alone
     /// answers `signature_timestamp`, which is why it is separate from `discovered`: the /player
     /// request needs an STS on every resolve, and paying a whole web process for that would keep
-    /// the cipher webview resident on a machine that never plays anything. Invalidation
+    /// the cipher's isolate resident on a machine that never plays anything. Invalidation
     /// (self-heal) clears this to force a re-fetch + re-analysis.
     analyzed: bool,
     /// Discovery has run for `built_epoch`, so `sig_available`/`n_available` mean something.
-    /// False after an analysis-only pass; the first decipher call builds the webview and probes.
+    /// False after an analysis-only pass; the first decipher call builds the isolate and probes.
     discovered: bool,
-    /// When the webview last did work, for the idle teardown. `Some` whenever `bridge` is.
+    /// When the isolate last did work, for the idle teardown. `Some` whenever `bridge` is.
     last_used: Option<Instant>,
     /// When this player's hash was last looked up and not found. `Some` means the analysis
     /// completed but produced no way to decipher, and that verdict expires after
@@ -115,7 +113,7 @@ struct Inner {
 
 impl Inner {
     /// Whether [`CipherDeobfuscator::ensure_analyzed`] still owes work for `epoch`. `bridge_ok` is
-    /// whether the webview window is actually still up, which only the caller can ask Tauri.
+    /// whether the isolate is actually still up, which only the caller can ask the engine.
     fn owes_work(&self, epoch: u64, want_bridge: bool, bridge_ok: bool) -> bool {
         if !self.analyzed || self.built_epoch != epoch {
             return true;
@@ -129,14 +127,14 @@ impl Inner {
             return false; // STS is already in hand; no web process needed to hand it over
         }
         if !self.discovered {
-            return true; // an analysis-only pass got us here — the webview was never built
+            return true; // an analysis-only pass got us here: the isolate was never built
         }
-        // An undecipherable player owes no webview: discovery already proved there is nothing to
+        // An undecipherable player owes no isolate: discovery already proved there is nothing to
         // call, and a rebuild would find the same thing.
         keep_bridge(self.sig_available, self.n_available) && !bridge_ok
     }
 
-    /// Whether the webview has gone unused for `idle` (never-used counts as idle).
+    /// Whether the isolate has gone unused for `idle` (never-used counts as idle).
     fn idle_for(&self, idle: Duration) -> bool {
         !self.last_used.is_some_and(|t| t.elapsed() < idle)
     }
@@ -267,33 +265,27 @@ impl CipherDeobfuscator {
 
     /// Warm the player.js cache + analysis off the first-play path (context/04 §startup).
     ///
-    /// Analysis ONLY: it deliberately does not build the webview. That used to happen here, which
-    /// meant an app that was merely open (never played a note) carried a second
-    /// `WebKitWebProcess` for the whole session — measured at 91 MiB PSS / 234 MiB RSS on Fedora.
-    /// STS is what the /player request actually needs at startup, and analysis alone produces it;
-    /// the webview is built by the first call that has a signature to decipher.
+    /// Analysis ONLY: it deliberately does not build the isolate, so an app that is merely open
+    /// (never played a note) does not carry one. STS is what the /player request actually needs at
+    /// startup, and analysis alone produces it; the isolate is built by the first call that has a
+    /// signature to decipher.
     pub async fn prewarm(&self) {
         if let Err(e) = self.ensure_analyzed(false).await {
             tracing::warn!(error = %e, "cipher prewarm failed (will retry on demand)");
         }
     }
 
-    /// Drop the webview if sig/n haven't been needed for `idle` — the same mint-and-drop policy
-    /// the BotGuard isolate uses (Phase-0 hybrid decision), now that the webview is built on
-    /// demand rather than held for the life of the process. The analysis survives, so a rebuild is
+    /// Drop the isolate if sig/n haven't been needed for `idle`: the same mint-and-drop policy
+    /// the BotGuard isolate uses. The analysis survives, so a rebuild is
     /// a disk-cached player.js plus one injection (~400ms), and STS keeps answering meanwhile.
     ///
     /// The idle window has to outlast a track: sig/n run once per resolve, so a shorter one would
     /// tear down and rebuild once per song, with the rebuild landing on the play path.
     ///
-    /// **Never on Windows.** Building the webview back costs a `CreateCoreWebView2Controller`,
-    /// which wry runs on the app's main thread inside a nested message pump
-    /// (`webview2_com::wait_with_pump`), so the whole event loop stops until WebView2 answers. On a
-    /// cold machine that call has been measured at two minutes (issue #288: app frozen, evals
-    /// queued, the backlog draining the instant it returned). One idle web process is cheaper than
-    /// re-paying that once per listening gap. The fix that lets this come back is not needing a
-    /// webview at all (progress/notes/windows-cipher-webview.md).
-    // ponytail: called from the periodic task in lib.rs that already ticks for PoToken.
+    /// **Not on Windows, a leftover.** The Tauri app ran player.js in a WebView2, and building that
+    /// back could freeze the window for two minutes on a cold machine (#288), so it was kept. A V8
+    /// isolate has no such cost: the exception can go once a Windows run shows it.
+    // ponytail: called from the periodic task in boot.rs that already ticks for PoToken.
     pub async fn teardown_if_idle(&self, idle: Duration) {
         if cfg!(target_os = "windows") {
             return;
@@ -305,16 +297,16 @@ impl CipherDeobfuscator {
         if let Some(b) = inner.bridge.take() {
             let _ = b.destroy();
             inner.last_used = None;
-            tracing::debug!("cipher webview torn down (idle)");
+            tracing::debug!("cipher isolate torn down (idle)");
         }
     }
 
     /// Ensure player.js analysis (STS + config lookup) is fresh for the current config epoch.
     ///
-    /// With `want_bridge`, also ensure the cipher webview exists and discovery has run — but only
-    /// when the player is decipherable at all; otherwise the webview is destroyed/never built and
+    /// With `want_bridge`, also ensure the cipher's isolate exists and discovery has run, but only
+    /// when the player is decipherable at all; otherwise the isolate is destroyed/never built and
     /// the analysis alone satisfies `signature_timestamp`. Callers that only need STS pass `false`
-    /// and never pay for a web process (see [`Self::prewarm`]).
+    /// and never pay for an isolate (see [`Self::prewarm`]).
     async fn ensure_analyzed(&self, want_bridge: bool) -> Result<(), String> {
         let epoch = self.config.config_epoch();
         {
@@ -340,8 +332,8 @@ impl CipherDeobfuscator {
         // valid for the direct-URL clients even while deciphering is impossible.
         let sts = cfg.as_ref().and_then(|c| c.sts).or_else(|| extractor::extract_sts(&player.js));
         // No config for this player means `build_injection` splices no exports at all, so the
-        // webview could only discover what we already know. Skip it rather than spend a whole web
-        // process and a 2.9 MB injection proving it. Keep the analysis, which is where STS comes
+        // isolate could only discover what we already know. Skip it rather than spend one and a
+        // 2.9 MB injection proving it. Keep the analysis, which is where STS comes
         // from. Re-probed as soon as the answer could change: a rotated player.js, or a registry
         // entry landing for this hash (then `cfg` is `Some` and we fall through). context/05, KI-1.
         if cfg.is_none() {
@@ -360,12 +352,12 @@ impl CipherDeobfuscator {
             tracing::info!(
                 hash = player.hash,
                 ?sts,
-                "cipher: no player config for this hash, skipping the webview build (KI-1); \
+                "cipher: no player config for this hash, skipping the isolate (KI-1); \
                  re-checking the registries shortly"
             );
             return Ok(());
         }
-        // Analysis-only caller: record what we learned and stop short of the web process.
+        // Analysis-only caller: record what we learned and stop short of the isolate.
         // Discovery stays unset, so the first decipher call falls through to the build below.
         if !want_bridge {
             let mut inner = self.inner.lock().await;
@@ -378,14 +370,14 @@ impl CipherDeobfuscator {
             inner.analyzed = true;
             inner.discovered = false;
             inner.unknown_player_at = None;
-            tracing::info!(hash = player.hash, ?sts, "cipher: analysis complete (no webview)");
+            tracing::info!(hash = player.hash, ?sts, "cipher: analysis complete (no isolate)");
             return Ok(());
         }
 
-        tracing::info!(hash = player.hash, ?sts, "cipher: building webview");
+        tracing::info!(hash = player.hash, ?sts, "cipher: building the isolate");
         let injected = extractor::build_injection(&player.js, cfg.as_ref());
 
-        // Tear down any stale webview, then create fresh and load the player.
+        // Tear down any stale isolate, then create fresh and load the player.
         {
             let mut inner = self.inner.lock().await;
             if let Some(b) = inner.bridge.take() {
@@ -394,7 +386,7 @@ impl CipherDeobfuscator {
         }
         let bridge = self.js.create(CIPHER_LABEL).await?;
         if let Err(e) = Self::load_player(&*bridge, &injected).await {
-            let _ = bridge.destroy(); // don't orphan the hidden window on a failed load
+            let _ = bridge.destroy(); // don't leave the isolate behind on a failed load
             return Err(e);
         }
         let n_available = matches!(
@@ -412,7 +404,7 @@ impl CipherDeobfuscator {
             inner.last_used = Some(Instant::now());
         } else {
             tracing::info!(
-                "cipher: discovery found no usable sig/n on this player — dropping the webview \
+                "cipher: discovery found no usable sig/n on this player, dropping the isolate \
                  (KI-1; rebuilt on config-epoch change or self-heal)"
             );
             let _ = bridge.destroy();
@@ -431,7 +423,7 @@ impl CipherDeobfuscator {
     }
 
     /// Inject player.js + discovery into a freshly-built cipher `bridge` and wait for discovery to
-    /// finish. Split out so `ensure_analyzed` can destroy the webview on any of these failures.
+    /// finish. Split out so `ensure_analyzed` can destroy the isolate on any of these failures.
     async fn load_player(bridge: &dyn JsContext, injected: &str) -> Result<(), String> {
         bridge.eval(injected).map_err(|e| e.to_string())?;
         bridge.eval(DISCOVERY_JS).map_err(|e| e.to_string())?;
@@ -477,7 +469,7 @@ fn js_string(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
 }
 
-/// Whether a built webview is worth keeping resident (context/05 + Phase-0 hybrid decision).
+/// Whether a built isolate is worth keeping resident (context/05).
 fn keep_bridge(sig_available: bool, n_available: bool) -> bool {
     sig_available || n_available
 }
@@ -527,11 +519,11 @@ mod tests {
     }
 
     /// The state machine the memory win rests on: an analysis-only pass must satisfy an STS
-    /// caller without a webview, and must still leave the first decipher call to build one.
+    /// caller without an isolate, and must still leave the first decipher call to build one.
     #[test]
     fn analysis_only_pass_owes_a_bridge_to_the_first_decipher() {
         let analysed = Inner { analyzed: true, built_epoch: 7, ..Inner::default() };
-        assert!(!analysed.owes_work(7, false, false), "STS needs no webview");
+        assert!(!analysed.owes_work(7, false, false), "STS needs no isolate");
         assert!(analysed.owes_work(7, true, false), "decipher must build one");
         assert!(analysed.owes_work(8, false, false), "a new config epoch re-analyses");
     }
@@ -545,10 +537,10 @@ mod tests {
             built_epoch: 7,
             ..Inner::default()
         };
-        assert!(!discovered.owes_work(7, true, true), "webview is up — nothing owed");
+        assert!(!discovered.owes_work(7, true, true), "the isolate is up, nothing owed");
         assert!(discovered.owes_work(7, true, false), "torn down while idle — rebuild it");
 
-        // Discovery proved there is nothing callable, so a missing webview is not a debt.
+        // Discovery proved there is nothing callable, so a missing isolate is not a debt.
         let undecipherable = Inner { sig_available: false, ..discovered };
         assert!(!undecipherable.owes_work(7, true, false));
     }

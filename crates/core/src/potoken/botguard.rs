@@ -7,7 +7,7 @@
 //! headless Chromium, headed GPU Chromium, including an exact reproduction of Metrolist's Android
 //! recipe). So we mint here instead, and re-roll the bootstrap until the class is right, which the
 //! pot's own length tells us before it is ever attached to a URL. Evidence and the harness:
-//! `progress/KNOWN-ISSUES.md` KI-1, with the harness in `progress/active/webremix-403-harness/`.
+//! `progress/KNOWN-ISSUES.md` KI-1, with the harness in `progress/notes/webremix-403-harness/`.
 //!
 //! `deno_core::JsRuntime` is `!Send`, so the runtime lives on a thread of its own and is driven
 //! over a channel. That thread is a **process-wide singleton, created once and never replaced**,
@@ -310,7 +310,7 @@ mod tests {
 /// Live smoke test: stand up a real BotGuard runtime and mint a real pot. Hits YouTube, so it is
 /// `#[ignore]`d and never runs in the default suite (CLAUDE.md: the extraction integration test is
 /// invoked explicitly). Prints the pot so it can be HEAD-tested with
-/// `progress/active/webremix-403-harness/pot_head_test.py`.
+/// `progress/notes/webremix-403-harness/pot_head_test.py`.
 ///
 ///   cargo test -p limusic-core botguard_mints_an_accepted_token -- --ignored --nocapture
 #[cfg(test)]
