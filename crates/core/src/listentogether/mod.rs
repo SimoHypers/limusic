@@ -253,6 +253,15 @@ impl Inner {
         self.current_track = state.current_track.clone();
         self.queue = state.queue.clone();
     }
+
+    fn send_guest_control(&self, action: RemoteAction) -> bool {
+        if self.role != Role::Guest || !self.guest_control {
+            return false;
+        }
+        let Some(tx) = &self.outbound else { return false };
+        let action = serde_json::to_value(action).expect("serialize RemoteAction");
+        tx.send(ClientMessage::Remote { action, to: None }).is_ok()
+    }
 }
 
 pub struct LtSession {
@@ -332,13 +341,13 @@ impl LtSession {
     /// runs it and broadcasts the result. False otherwise (also while the socket is down), and the
     /// caller goes on as before.
     pub async fn guest_control(&self, action: RemoteAction) -> bool {
+        self.inner.lock().await.send_guest_control(action)
+    }
+
+    /// `(is_guest, guest_control_allowed)` under one lock, for transport routing (#988).
+    pub async fn guest_transport_state(&self) -> (bool, bool) {
         let inner = self.inner.lock().await;
-        if inner.role != Role::Guest || !inner.guest_control {
-            return false;
-        }
-        let Some(tx) = &inner.outbound else { return false };
-        let action = serde_json::to_value(action).expect("serialize RemoteAction");
-        tx.send(ClientMessage::Remote { action, to: None }).is_ok()
+        (inner.role == Role::Guest, inner.guest_control && inner.outbound.is_some())
     }
 
     /// True when we're in a room in any role.
@@ -1187,6 +1196,47 @@ mod tests {
         // A guest's own preference is not theirs to apply.
         let mut g = Inner { role: Role::Guest, allow_guests: true, ..Inner::default() };
         assert!(!g.admit_guest(&RemoteAction::Pause, t0));
+    }
+
+    #[test]
+    fn guest_control_sends_pause_and_play_only_when_room_allows() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut guest = Inner {
+            role: Role::Guest,
+            guest_control: false,
+            outbound: Some(tx),
+            ..Inner::default()
+        };
+        assert!(!guest.send_guest_control(RemoteAction::Pause));
+        assert!(rx.try_recv().is_err());
+
+        guest.guest_control = true;
+        assert!(guest.send_guest_control(RemoteAction::Pause));
+        assert!(guest.send_guest_control(RemoteAction::Play));
+        match rx.try_recv().unwrap() {
+            ClientMessage::Remote { action, to } => {
+                assert!(to.is_none());
+                assert_eq!(
+                    serde_json::from_value::<RemoteAction>(action).unwrap(),
+                    RemoteAction::Pause
+                );
+            }
+            other => panic!("unexpected message: {other:?}"),
+        }
+        match rx.try_recv().unwrap() {
+            ClientMessage::Remote { action, to } => {
+                assert!(to.is_none());
+                assert_eq!(
+                    serde_json::from_value::<RemoteAction>(action).unwrap(),
+                    RemoteAction::Play
+                );
+            }
+            other => panic!("unexpected message: {other:?}"),
+        }
+
+        // Socket down: never counts as sent.
+        guest.outbound = None;
+        assert!(!guest.send_guest_control(RemoteAction::Pause));
     }
 
     #[tokio::test]
