@@ -42,7 +42,12 @@ impl PlayerJsFetcher {
     }
 
     /// Return the current `player.js` (cached if fresh, else fetched fresh and cached).
-    pub async fn fetch(&self) -> Result<PlayerJs, Error> {
+    pub async fn fetch(&self, prewarmed: Option<String>) -> Result<PlayerJs, Error> {
+        if let Some(hash) = prewarmed {
+            if let Some(js) = read_if_fresh(&self.cache_dir.join(format!("player_{hash}.js"))) {
+                return Ok(PlayerJs { js, hash });
+            }
+        }
         let hash = self.current_hash().await?;
         let cached = self.cache_dir.join(format!("player_{hash}.js"));
         if let Some(js) = read_if_fresh(&cached) {
