@@ -2695,7 +2695,7 @@ dependencies = [
 
 [[package]]
 name = "innertube"
-version = "2.0.0-beta.5"
+version = "2.0.0-beta.6"
 dependencies = [
  "base64",
  "futures-util",
@@ -2883,7 +2883,7 @@ dependencies = [
 
 [[package]]
 name = "karaoke"
-version = "2.0.0-beta.5"
+version = "2.0.0-beta.6"
 dependencies = [
  "anyhow",
  "flacenc",
@@ -3009,7 +3009,7 @@ dependencies = [
 
 [[package]]
 name = "limusic-core"
-version = "2.0.0-beta.5"
+version = "2.0.0-beta.6"
 dependencies = [
  "any_ascii",
  "base64",
@@ -3057,7 +3057,7 @@ dependencies = [
 
 [[package]]
 name = "limusic-login"
-version = "2.0.0-beta.5"
+version = "2.0.0-beta.6"
 dependencies = [
  "dirs",
  "innertube",
@@ -3335,7 +3335,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "listen-protocol"
-version = "2.0.0-beta.5"
+version = "2.0.0-beta.6"
 dependencies = [
  "serde",
  "serde_json",
@@ -4207,7 +4207,7 @@ checksum = "19f132c84eca552bf34cab8ec81f1c1dcc229b811638f9d283dceabe58c5569e"
 
 [[package]]
 name = "player"
-version = "2.0.0-beta.5"
+version = "2.0.0-beta.6"
 dependencies = [
  "anyhow",
  "hound",
@@ -5655,7 +5655,7 @@ dependencies = [
 
 [[package]]
 name = "sync-server"
-version = "2.0.0-beta.5"
+version = "2.0.0-beta.6"
 dependencies = [
  "futures-util",
  "listen-protocol",

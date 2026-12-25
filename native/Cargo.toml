@@ -1,6 +1,6 @@
 [package]
 name = "limusic-native"
-version = "2.0.0-beta.5"
+version = "2.0.0-beta.6"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Limusic: the app's window, on GPUI, over the engine in crates/core"
