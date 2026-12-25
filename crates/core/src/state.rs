@@ -1686,7 +1686,11 @@ impl AppState {
                 self.sync_active_account();
                 tracing::debug!("session keep-alive successful");
             }
-            Ok(_) => tracing::warn!("session keep-alive: the session did not authenticate"),
+            // A 200 without the account header, so the transport saw nothing wrong.
+            Ok(_) => {
+                tracing::warn!("session keep-alive: the session did not authenticate");
+                self.it.reject_session();
+            }
             Err(error) => tracing::warn!(%error, "session keep-alive failed"),
         }
     }

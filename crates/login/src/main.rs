@@ -9,7 +9,8 @@
 //!   KI-2).
 //!
 //! The app keeps stdin open for as long as it wants the window, and the window closes when it shuts
-//! (the app quit or crashed), so none is left behind with nobody to hand the cookie to.
+//! (the app quit or crashed), so none is left behind with nobody to hand the cookie to. On Windows
+//! it stays a while after printing, hidden, until the profile is saved ([`SAVE`]).
 //!
 //! `LIMUSIC_LOGIN_PROXY` carries the app's proxy (an environment variable, not an argument: other
 //! users can read a process's arguments). Exit codes: 0 printed a jar, [`CANCELLED`],
@@ -52,6 +53,10 @@ const REFRESH_URL: &str = "https://music.youtube.com/";
 /// How long a refresh waits for the page.
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(45);
 const POLL: Duration = Duration::from_millis(500);
+/// WebView2 writes its cookies to disk every 30 seconds, and closing it throws away what is still
+/// waiting. Closed right after a sign-in, the profile kept the session before it, and a refresh
+/// had nothing to renew. So on Windows the window stays, hidden, until the new one is saved.
+const SAVE: Duration = Duration::from_secs(35);
 
 /// Safari on a Mac for WebKitGTK and WKWebView: the same engine, so the least likely to trip
 /// Google's "this browser may not be secure". Windows keeps WebView2's own Edge UA, which agrees
@@ -78,6 +83,8 @@ enum Ev {
     Poll(u32),
     /// Refresh: the page never came.
     GiveUp,
+    /// The cookies are on disk ([`SAVE`]).
+    Saved,
 }
 
 #[derive(Debug, PartialEq)]
@@ -198,12 +205,20 @@ fn run(args: Args, current: String) -> Result<(), Box<dyn std::error::Error>> {
     // with no page load of its own to say so (the owner's first Add account sat on a signed-in YTM).
     let (mut round, mut tries, mut on_ytm) = (0u32, 0u32, false);
     let mut seen = String::new();
+    // The jar is printed and the window only waits for [`Ev::Saved`].
+    let mut saving = false;
     event_loop.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         // Owned by the loop so they live as long as it: the profile must outlast its webview.
         #[cfg(target_os = "macos")]
         let _ = &menu;
         let _ = (&window, &context);
+        if saving {
+            if let Event::UserEvent(Ev::Saved) = event {
+                *flow = ControlFlow::ExitWithCode(0);
+            }
+            return;
+        }
         let poll = match event {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 *flow = ControlFlow::ExitWithCode(CANCELLED);
@@ -233,7 +248,19 @@ fn run(args: Args, current: String) -> Result<(), Box<dyn std::error::Error>> {
             seen = names;
         }
         if let Some(code) = check(&jar, mode, &current) {
-            *flow = ControlFlow::ExitWithCode(code);
+            if code == 0 && cfg!(windows) {
+                saving = true;
+                window.set_visible(false);
+                // Off the page, or it goes on rotating the session the app now holds.
+                let _ = webview.load_url("about:blank");
+                let p = proxy.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(SAVE);
+                    let _ = p.send_event(Ev::Saved);
+                });
+            } else {
+                *flow = ControlFlow::ExitWithCode(code);
+            }
             return;
         }
         tries += 1;
@@ -248,6 +275,12 @@ fn run(args: Args, current: String) -> Result<(), Box<dyn std::error::Error>> {
 
 /// What the jar says: `Some(code)` ends the run, having printed it when the code is 0.
 fn check(jar: &str, mode: Mode, current: &str) -> Option<i32> {
+    // YouTube answers a dead session by clearing its cookies, all but the `__Secure-3P*` ones, and
+    // the page may sign itself in again a moment later. What is left in between is no session,
+    // though `cookie_sapisid` would take its `__Secure-3PAPISID`.
+    if !jar.split("; ").any(|kv| kv.starts_with("SAPISID=")) {
+        return None;
+    }
     let found = innertube::cookie_sapisid(jar)?;
     if mode == Mode::Refresh {
         // Add account replaced the profile's session with another account's: handing that one
@@ -500,5 +533,9 @@ mod tests {
         assert_eq!(check("PREF=x", Mode::Refresh, now), None);
         // Signing in waits for SAPISID, whatever the app held before.
         assert_eq!(check("PREF=x", Mode::SignIn, ""), None);
+        // What YouTube leaves of a dead session.
+        let cleared = "__Secure-3PAPISID=a; __Secure-3PSID=x; __Secure-3PSIDTS=new";
+        assert_eq!(check(cleared, Mode::Refresh, now), None);
+        assert_eq!(check(cleared, Mode::SignIn, ""), None);
     }
 }
