@@ -678,6 +678,12 @@ native release workflow exists. A webview fix in `src-tauri/src/session.rs` or t
 `run()` (user agent, WebGL off, the NVIDIA variables) is a question for `crates/login` too. Only
 one helper runs at a time (one profile); a sign-in the user starts stops a heal. The helper exits
 when its stdin closes, so the app keeps that pipe open for as long as it wants the window.
+**Update (2026-12-25):** on Windows the helper does not exit with the jar. It hides and stays 35 s,
+because WebView2 writes cookies every 30 s and drops the rest when it closes: the profile kept the
+session before the sign-in, and every heal failed until the user signed in again. The app takes the
+jar from the first line of stdout, never from the exit, and the helper keeps its turn on the profile
+until it ends or the user opens the window. A jar without a plain `SAPISID` is not a session: YouTube
+clears a dead one down to its `__Secure-3P*` cookies.
 
 ### D44. Music videos: mpv renders off screen, the window draws one picture per frame, capped at 1280x720 (2026-12-03, maintainer's pick)
 **Decision:** `crates/player/src/frames.rs` (`Player::video_frames`) runs a thread of its own with an

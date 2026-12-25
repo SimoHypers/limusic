@@ -911,6 +911,33 @@ mod tests {
         assert_eq!(file_family(b"not a font"), None);
     }
 
+    /// The subsets `fonts.py` merges repeat a few letters, and the merge used to swap each for its
+    /// unhinted copy: A, B and C a pixel short beside the other capitals.
+    #[test]
+    fn no_bundled_face_swaps_a_plain_letter() {
+        use ttf_parser::gsub::SubstitutionSubtable as Sub;
+        for (family, face) in SEMIBOLD.iter().chain(&BOLD) {
+            let face = ttf_parser::Face::parse(face, 0).unwrap();
+            let Some(gsub) = face.tables().gsub else { continue };
+            let latin = gsub.scripts.find(ttf_parser::Tag::from_bytes(b"latn"));
+            let Some(lang) = latin.and_then(|s| s.default_language) else { continue };
+            for feature in lang.feature_indices.into_iter().filter_map(|i| gsub.features.get(i)) {
+                if feature.tag != ttf_parser::Tag::from_bytes(b"locl") {
+                    continue;
+                }
+                let lookups = feature.lookup_indices.into_iter();
+                for lookup in lookups.filter_map(|i| gsub.lookups.get(i)) {
+                    for sub in lookup.subtables.into_iter::<Sub>() {
+                        for c in ('A'..='Z').chain('a'..='z') {
+                            let glyph = face.glyph_index(c).unwrap();
+                            assert!(sub.coverage().get(glyph).is_none(), "{family}: {c}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn alpha_scales_a_translucent_color() {
         let border = Hsla { h: 0., s: 0., l: 1., a: 0.1 };
