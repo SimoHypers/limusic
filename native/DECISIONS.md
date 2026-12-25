@@ -3421,3 +3421,17 @@ of switches would not show an order that runs sideways; a copy of the bar is how
 later shows by itself. A new icon is an `Item`, drawn in `Shell::bar_item`; one that reports something shows only while it
 is on (`Item::is_service`) unless the listener wants it always. The top bar comes as D77 left it: a new `Item` that is not
 part of that starts under Add to the bar.
+
+### D159. Limusic's lyrics are rated and reported in the source picker (2026-12-26)
+**Decision:**
+- **Rating is a row of the source picker** (`lyrics/footer/rate.rs`), under Timing: a pill with a thumb up, a thumb
+  down and a flag, each count beside its thumb. It shows only when the lyrics on screen are the revision Limusic has
+  live: a vote on a newer one would land on words the listener has not seen. Unison's row still leads to its own site,
+  which takes the votes, and the other providers take none.
+- **Nobody signs in for it.** The engine makes an anonymous account with the first vote or report.
+- **A vote shows at once** and goes back when the service refuses it. A click while one is on its way is sent after it.
+  Votes belong to a revision: another song, source or revision on screen asks again and drops the late answer.
+- **The author sees the counts** with nothing to press: the service takes no vote or report on one's own lyric.
+- **A report asks for one of four reasons and an optional note**, in the picker, which hides its lower rows meanwhile so
+  the form fits a short window. After it the row says a reviewer will look at it and the flag is gone, for that
+  revision, until the app is restarted.

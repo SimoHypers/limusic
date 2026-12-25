@@ -438,7 +438,8 @@ Theater mode opens from the titlebar, as in the Tauri app.
 - [ ] Footer: decimal mark, percent and the credited names' "and" in the app's language (a point,
       "115%" and commas for now)
 - [ ] LRC save and load
-- [ ] Rate and report
+- [x] Rate and report, past the Tauri app (D159): the author sees the counts too, a second click on a
+      thumb is never lost, and what was reported stays reported when the picker is opened again
 - [x] Lyric settings: sources list (by mouse, pen or finger, or a row's menu), cover-line switches
       (c6c7a300)
 - [x] Whole-line highlighting switch (#825, from dev 2026-12-12) (c6c7a300)

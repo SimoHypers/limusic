@@ -4,6 +4,8 @@
 //! display popover ([`Look`]). Its own view, so the lyrics redrawing every frame of a sweep never
 //! rebuilds it, and its popovers never redraw the lyrics.
 
+mod rate;
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -116,6 +118,8 @@ pub struct Footer {
     nudge_gen: Arc<AtomicU64>,
     /// Karaoke's switch: singing is what the lyrics are open for (`KaraokeButton.svelte`).
     karaoke: Entity<karaoke::Switcher>,
+    /// The votes and reports on a lyric of Limusic's.
+    rate: rate::Rate,
     /// Whether the footer was last laid out narrower than `FOLD_PX`.
     narrow: std::rc::Rc<std::cell::Cell<bool>>,
     _subs: Vec<gpui::Subscription>,
@@ -143,7 +147,9 @@ impl Footer {
                 this.search(cx);
             }
         };
+        let (rate, rate_sub) = rate::Rate::new(window, cx);
         let subs = vec![
+            rate_sub,
             cx.subscribe_in(&title, window, enter),
             cx.subscribe_in(&artists, window, enter),
             cx.observe(&playback, |this, pb, cx| {
@@ -159,7 +165,13 @@ impl Footer {
                     cx.notify();
                 }
             }),
-            cx.observe(&lyrics, |_, _, cx| cx.notify()),
+            cx.observe(&lyrics, |this, _, cx| {
+                // Another source or revision on screen: its votes, not the old one's.
+                if this.open {
+                    this.ask_votes(cx);
+                }
+                cx.notify();
+            }),
             cx.observe_global::<Prefs>(|_, cx| cx.notify()),
         ];
         let shown_for =
@@ -183,6 +195,7 @@ impl Footer {
             shown_for,
             nudge_gen: Arc::default(),
             karaoke,
+            rate,
             narrow: Default::default(),
             _subs: subs,
         }
@@ -216,8 +229,10 @@ impl Footer {
     /// already said no: the title search is the useful part, so it opens with it.
     pub(super) fn set_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.open = open;
+        self.rate.close_form();
         if open {
             self.refresh(cx);
+            self.ask_votes(cx);
             if self.shown(cx).is_none() && self.query.is_none() {
                 self.open_search(window, cx);
             }
@@ -1018,6 +1033,7 @@ impl Footer {
             .into_any_element()
         };
 
+        let reporting = self.rate.form();
         // `max-h-[min(40rem, available)]`: the window can be shorter than the list.
         let max_h = (f32::from(window.viewport_size().height) - 120.).clamp(240., 640.);
         div()
@@ -1029,10 +1045,11 @@ impl Footer {
             .text_color(fg)
             .child(header)
             .child(list)
-            .children(timing)
-            .children(site)
-            .children(self.editor_row(cx))
-            .child(search)
+            .children(timing.filter(|_| !reporting))
+            .children(self.rate_rows(cx))
+            // The report form takes the room of what is under it: in a short window both would
+            // leave the sources none.
+            .when(!reporting, |d| d.children(site).children(self.editor_row(cx)).child(search))
             .into_any_element()
     }
 
