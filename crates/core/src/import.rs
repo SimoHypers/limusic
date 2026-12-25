@@ -1675,7 +1675,8 @@ async fn run_update(state: Arc<AppState>, gen: u64, playlist_id: String) {
         old.map(|r| (r.key.clone(), r.track.clone())).collect()
     })
     .unwrap_or_default();
-    lost.retain(|(key, _)| state.db.get_import_match(key).is_none());
+    // Not the ones YouTube Music didn't have, but a saved match that no longer reads back is lost too.
+    lost.retain(|(k, _)| state.db.get_import_match(k).is_none_or(|m| m.video_id.is_some()));
     for (key, song) in rematch(lost, &here) {
         let answer = (Tier::Matched, Some(song), Vec::new());
         remember(&state, &key, &answer, false);
