@@ -1,22 +1,28 @@
 //! The window's titlebar (`Titlebar.svelte`), past the web's (D77). The browser's group at the
 //! left; in the middle a search field with the typeahead under it, which also opens a pasted link
-//! and offers a copied one, and names Ctrl+K for the palette; at the right what is live (Discord
-//! and Last.fm, each only once it is switched on), the views (Listen Together, theater, mini
-//! player), then the account beside the window's buttons.
+//! and offers a copied one, and names Ctrl+K for the palette; at the right what is live (Discord,
+//! Last.fm and ListenBrainz, each only once it is switched on), the views (Listen Together,
+//! theater, mini player), then the account beside the window's buttons. That is how it comes: what
+//! it holds and where is the listener's (`layout::Bar`, D157).
+
+mod customize;
+mod layout;
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::Focusable as _;
 use gpui::{
-    div, img, prelude::*, px, Anchor, AnyElement, AnyView, App, Context, Entity, EventEmitter,
-    FontWeight, Global, Hsla, MouseButton, StyleRefinement, Window,
+    div, img, prelude::*, px, Anchor, AnyElement, AnyView, App, ClickEvent, Context, Decorations,
+    Entity, EventEmitter, FontWeight, Global, Hsla, MouseButton, StyleRefinement, Subscription,
+    Window,
 };
 use gpui_base::ElementExt as _;
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_component::popover::Popover;
-use gpui_component::{ActiveTheme as _, TitleBar};
+use gpui_component::{ActiveTheme as _, Icon, TitleBar};
 use innertube::BrowseItem;
 use limusic_core::state::AppState;
 use serde_json::Value;
@@ -25,12 +31,18 @@ use super::home::Search;
 use super::nav::Page;
 use super::settings::Tab;
 use super::suggest::{self, Host, Typeahead};
+use super::tracks::Hi;
 use super::widgets::{button, ghost, icon};
 use super::{
-    account, cards, close_main, mini, motion, nav, palette, theater, toast, together, Shell,
+    account, bell, cards, close_main, devices, effects, equalizer, mini, motion, nav, palette,
+    settings, sleep, theater, toast, together, Models, Shell,
 };
 use crate::i18n::{t, tf};
 use crate::theme;
+
+pub(super) use customize::Editor;
+pub(super) use layout::Bar;
+use layout::{Item, Side};
 
 /// What the status buttons show. App-wide, so Settings and the engine's events can change it; the
 /// shell observes it.
@@ -41,14 +53,60 @@ pub(super) struct Status {
     discord_live: bool,
     /// The Last.fm account scrobbled to, when one is connected.
     lastfm: Option<String>,
+    /// The ListenBrainz account listens go to, when one is connected.
+    listenbrainz: Option<String>,
+    /// ListenBrainz is refusing them.
+    listenbrainz_problem: bool,
+    lit: Lit,
     /// The status menu open, by its id.
     open: Option<&'static str>,
 }
 
 impl Global for Status {}
 
+/// What the listener can have a button for up here, and is on.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Lit {
+    effects: bool,
+    equalizer: bool,
+    sleep: bool,
+    /// The bar plays another device: the equalizer and the sleep timer are this one's.
+    remote: bool,
+}
+
+/// Look again at what is on; only a changed answer redraws.
+pub(super) fn relight(cx: &mut App) {
+    let lit = Lit {
+        effects: effects::effects_on(cx.global::<nav::Ui>().playback.read(cx)),
+        equalizer: equalizer::on(cx),
+        sleep: sleep::running(cx),
+        remote: devices::model(cx).read(cx).remote(),
+    };
+    if cx.global::<Status>().lit != lit {
+        cx.update_global::<Status, _>(|s, _| s.lit = lit);
+    }
+}
+
+/// What the shell redraws the bar for.
+pub(super) fn watch(models: &Models, cx: &mut Context<Shell>) -> Vec<Subscription> {
+    relight(cx);
+    vec![
+        cx.observe_global::<Status>(|_, cx| cx.notify()),
+        cx.observe_global::<Bar>(|_, cx| cx.notify()),
+        cx.observe(&bell::model(cx), |_, _, cx| {
+            if cx.global::<Bar>().has(Item::Bell) {
+                cx.notify();
+            }
+        }),
+        cx.observe(&models.playback, |_, _, cx| relight(cx)),
+        cx.observe(&sleep::model(cx), |_, _, cx| relight(cx)),
+        cx.observe(&devices::model(cx), |_, _, cx| relight(cx)),
+    ]
+}
+
 const DISCORD: &str = "title-discord";
 const LASTFM: &str = "title-lastfm";
+const LISTENBRAINZ: &str = "title-listenbrainz";
 
 /// Read the switches once, then follow Discord: the presence thread opens its socket when the
 /// Discord app starts and drops it when it quits, and tells nobody, so this looks every few
@@ -57,9 +115,13 @@ pub(super) fn init(state: &Arc<AppState>, cx: &mut App) {
     cx.set_global(Status {
         discord_on: state.db.get_setting("discord_rpc").as_deref() == Some("true"),
         discord_live: state.discord_connected(),
-        lastfm: lastfm_user(&limusic_core::lastfm::status(state)),
+        lastfm: user(&limusic_core::lastfm::status(state)),
+        listenbrainz: user(&limusic_core::listenbrainz::status(state)),
+        listenbrainz_problem: false,
+        lit: Lit::default(),
         open: None,
     });
+    cx.set_global(Bar::load(&state.db));
     let st = state.clone();
     cx.spawn(async move |cx| loop {
         cx.background_executor().timer(Duration::from_secs(3)).await;
@@ -73,20 +135,57 @@ pub(super) fn init(state: &Arc<AppState>, cx: &mut App) {
     .detach();
 }
 
-fn lastfm_user(v: &Value) -> Option<String> {
+fn user(v: &Value) -> Option<String> {
     (v["connected"].as_bool() == Some(true))
         .then(|| v["username"].as_str().unwrap_or_default().to_owned())
 }
 
-/// Last.fm connected or let go, from Settings or this menu (`lastfm-state`).
+/// Last.fm or ListenBrainz connected or let go, from Settings or this menu, and ListenBrainz
+/// refusing what it is sent.
 pub(super) fn on_event(name: &str, v: &Value, cx: &mut App) {
-    if name != "lastfm-state" {
+    if !matches!(name, "lastfm-state" | "listenbrainz-state" | "listenbrainz-problem") {
         return;
     }
-    let user = lastfm_user(v);
-    if cx.global::<Status>().lastfm != user {
-        cx.update_global::<Status, _>(|s, _| s.lastfm = user);
+    cx.update_global::<Status, _>(|s, _| match name {
+        "lastfm-state" => s.lastfm = user(v),
+        "listenbrainz-state" => (s.listenbrainz, s.listenbrainz_problem) = (user(v), false),
+        _ => s.listenbrainz_problem = v.is_string(),
+    });
+}
+
+/// Change what the bar holds: kept and drawn at once.
+fn arrange(f: impl FnOnce(&mut Bar), cx: &mut App) {
+    let mut bar = cx.global::<Bar>().clone();
+    f(&mut bar);
+    if *cx.global::<Bar>() != bar {
+        bar.save(&nav::state(cx).db);
+        cx.set_global(bar);
     }
+}
+
+/// Whether what `item` stands for is on: a service with nothing to say takes no room, unless the
+/// listener wants it there always.
+fn on(item: Item, cx: &App) -> bool {
+    let s = cx.global::<Status>();
+    match item {
+        Item::Discord => s.discord_on,
+        Item::LastFm => s.lastfm.is_some(),
+        Item::ListenBrainz => s.listenbrainz.is_some(),
+        _ => true,
+    }
+}
+
+fn shows(item: Item, cx: &App) -> bool {
+    on(item, cx) || cx.global::<Bar>().always(item)
+}
+
+/// Discord presence on or off, from here.
+fn switch_discord(on: bool, cx: &mut App) {
+    let st = nav::state(cx);
+    st.db.set_setting("discord_rpc", if on { "true" } else { "false" });
+    st.set_discord_enabled(on);
+    discord_switched(on, cx);
+    toast::success(cx, t(if on { "integrations.discord_on" } else { "integrations.discord_off" }));
 }
 
 /// The Discord switch flipped, in Settings or here.
@@ -104,21 +203,46 @@ fn set_open(id: Option<&'static str>, cx: &mut App) {
     }
 }
 
-/// A plain button in the bar: an icon on the bar's height, the accent washing in on hover. The
-/// browser's group draws stronger (`strong`); off, it fades to a quarter and takes no click.
+/// How a plain button draws.
+#[derive(Clone, Copy, PartialEq)]
+enum Ink {
+    /// The browser's group: wider, in a stronger ink.
+    Strong,
+    Quiet,
+    /// What it opens is on, or on screen: the primary.
+    Lit,
+}
+
+impl Ink {
+    fn lit(on: bool) -> Ink {
+        if on {
+            Ink::Lit
+        } else {
+            Ink::Quiet
+        }
+    }
+}
+
+/// A plain button in the bar: an icon on the bar's height, the accent washing in on hover. Off, it
+/// fades to a quarter and takes no click.
 fn plain(
     id: &'static str,
     glyph: &'static str,
     size: f32,
     label: String,
-    strong: bool,
+    ink: Ink,
     on: bool,
     go: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     motion::hovered(id, move |h, _, cx| {
         let theme = cx.theme();
         let t = if on { h.t } else { 0. };
-        let rest = if strong { theme.foreground.opacity(0.8) } else { theme.muted_foreground };
+        let strong = ink == Ink::Strong;
+        let (rest, over) = match ink {
+            Ink::Strong => (theme.foreground.opacity(0.8), theme.foreground),
+            Ink::Quiet => (theme.muted_foreground, theme.foreground),
+            Ink::Lit => (theme.primary, theme.primary),
+        };
         let el = div()
             .id(id)
             .when(strong, |d| d.w_9())
@@ -143,7 +267,7 @@ fn plain(
                     go(window, cx)
                 }
             })
-            .child(icon(glyph).size(px(size)).text_color(motion::mix(rest, theme.foreground, t)));
+            .child(icon(glyph).size(px(size)).text_color(motion::mix(rest, over, t)));
         h.track(el).into_any_element()
     })
 }
@@ -202,6 +326,8 @@ pub(super) struct TopSearch {
     input: Entity<InputState>,
     /// The free space between the bar's sides, from the shell's last frame (`place`).
     pub(super) room: std::rc::Rc<std::cell::Cell<Option<(f32, f32)>>>,
+    /// How wide the account's button was drawn last.
+    account_w: std::rc::Rc<std::cell::Cell<f32>>,
     typeahead: Typeahead,
 }
 
@@ -229,7 +355,12 @@ impl TopSearch {
             }
         })
         .detach();
-        TopSearch { input, room: Default::default(), typeahead: Typeahead::default() }
+        TopSearch {
+            input,
+            room: Default::default(),
+            account_w: Default::default(),
+            typeahead: Typeahead::default(),
+        }
     }
 
     /// The field's offset and width this frame, or `None` while it folds to a button.
@@ -424,10 +555,13 @@ mod tests {
 fn status_button(
     id: &'static str,
     glyph: &'static str,
-    badge: AnyElement,
+    badge: Option<AnyElement>,
     label: String,
     cx: &App,
 ) -> Button {
+    // Off, and there only because the listener wants it to be: quiet, with nothing to say.
+    let theme = cx.theme();
+    let ink = if badge.is_some() { theme.foreground } else { theme.muted_foreground.opacity(0.7) };
     button(id)
         .custom(ghost(cx.theme().foreground, cx))
         .h_full()
@@ -443,9 +577,21 @@ fn status_button(
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon(glyph).size(px(16.)).text_color(cx.theme().foreground))
-                .child(badge),
+                .child(icon(glyph).size(px(16.)).text_color(ink))
+                .children(badge),
         )
+}
+
+/// A tick over a button's lower right corner: the account behind it is connected.
+fn tick(cx: &App) -> AnyElement {
+    div()
+        .absolute()
+        .bottom_0()
+        .right_0()
+        .rounded_full()
+        .bg(cx.theme().title_bar)
+        .child(icon("CheckmarkCircle02Icon").size(px(12.)).text_color(cx.theme().primary))
+        .into_any_element()
 }
 
 /// A dot over a button's top right corner, ringed in the bar's colour so it reads over the icon.
@@ -467,10 +613,11 @@ fn status_menu(
     id: &'static str,
     trigger: Button,
     content: fn(&mut Window, &mut App) -> AnyElement,
+    side: Side,
     cx: &App,
-) -> impl IntoElement {
+) -> AnyElement {
     Popover::new(id)
-        .anchor(Anchor::TopRight)
+        .anchor(under(side))
         .open(cx.global::<Status>().open == Some(id))
         .on_open_change(move |open, _, cx| set_open(open.then_some(id), cx))
         .trigger(trigger)
@@ -478,6 +625,15 @@ fn status_menu(
         .p_3()
         .rounded(theme::radius_xl())
         .content(move |_, window, cx| content(window, cx))
+        .into_any_element()
+}
+
+/// The corner a card under the bar hangs by: it opens towards the middle.
+fn under(side: Side) -> Anchor {
+    match side {
+        Side::Left => Anchor::TopLeft,
+        Side::Right => Anchor::TopRight,
+    }
 }
 
 /// The card's head: the service, and how it is in one line, after its dot.
@@ -518,94 +674,343 @@ fn head(glyph: &'static str, name: &'static str, line: String, live: Hsla, cx: &
         .into_any_element()
 }
 
-fn discord_line(live: bool) -> String {
-    t(if live { "integrations.discord_live" } else { "integrations.discord_waiting" })
+fn discord_line(cx: &App) -> String {
+    let s = cx.global::<Status>();
+    t(match (s.discord_on, s.discord_live) {
+        (false, _) => "integrations.discord_off",
+        (true, true) => "integrations.discord_live",
+        (true, false) => "integrations.discord_waiting",
+    })
 }
 
-fn discord_colour(live: bool, cx: &App) -> Hsla {
-    if live {
-        cx.theme().green
-    } else {
-        cx.theme().warning
+fn discord_colour(cx: &App) -> Hsla {
+    let s = cx.global::<Status>();
+    match (s.discord_on, s.discord_live) {
+        (false, _) => cx.theme().muted_foreground,
+        (true, true) => cx.theme().green,
+        (true, false) => cx.theme().warning,
     }
 }
 
-fn discord_card(_: &mut Window, cx: &mut App) -> AnyElement {
-    let live = cx.global::<Status>().discord_live;
+/// A card: the service and how it is, then what can be done about it.
+fn card(head: AnyElement, actions: [AnyElement; 2]) -> AnyElement {
     div()
         .flex()
         .flex_col()
-        .child(head("DiscordIcon", "Discord", discord_line(live), discord_colour(live, cx), cx))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(account::action(
-                    "title-discord-settings",
-                    "Settings02Icon",
-                    t("integrations.discord_settings"),
-                    |window, cx| {
-                        set_open(None, cx);
-                        super::open_settings_at(Tab::Discord, window, cx);
-                    },
-                ))
-                .child(account::action(
-                    "title-discord-off",
-                    "Logout01Icon",
-                    t("integrations.discord_turn_off"),
-                    |_, cx| {
-                        set_open(None, cx);
-                        let st = nav::state(cx);
-                        st.db.set_setting("discord_rpc", "false");
-                        st.set_discord_enabled(false);
-                        discord_switched(false, cx);
-                        toast::success(cx, t("integrations.discord_off"));
-                    },
-                )),
-        )
+        .child(head)
+        .child(div().flex().flex_col().gap_2().children(actions))
         .into_any_element()
+}
+
+/// The card's way to its tab in Settings.
+fn to_settings(id: &'static str, label: String, tab: Tab) -> AnyElement {
+    account::action(id, "Settings02Icon", label, move |window, cx| {
+        set_open(None, cx);
+        super::open_settings_at(tab, window, cx);
+    })
+    .into_any_element()
+}
+
+fn discord_card(_: &mut Window, cx: &mut App) -> AnyElement {
+    let on = cx.global::<Status>().discord_on;
+    let (glyph, label) = if on {
+        ("Logout01Icon", "integrations.discord_turn_off")
+    } else {
+        ("Tick02Icon", "integrations.discord_turn_on")
+    };
+    card(
+        head("DiscordIcon", "Discord", discord_line(cx), discord_colour(cx), cx),
+        [
+            to_settings("title-discord-settings", t("integrations.discord_settings"), Tab::Discord),
+            account::action("title-discord-switch", glyph, t(label), move |_, cx| {
+                set_open(None, cx);
+                switch_discord(!on, cx);
+            })
+            .into_any_element(),
+        ],
+    )
 }
 
 fn lastfm_card(_: &mut Window, cx: &mut App) -> AnyElement {
-    let user = cx.global::<Status>().lastfm.clone().unwrap_or_default();
+    let Some(user) = cx.global::<Status>().lastfm.clone() else {
+        return not_connected("LastFmIcon", "Last.fm", cx);
+    };
     let line = tf("integrations.lastfm_scrobbling_as", &[("user", &user)]);
+    card(
+        head("LastFmIcon", "Last.fm", line, cx.theme().green, cx),
+        [
+            to_settings(
+                "title-lastfm-settings",
+                t("integrations.lastfm_settings"),
+                Tab::Scrobbling,
+            ),
+            // The engine says so (`lastfm-state`): the toast, and this button going.
+            disconnect("title-lastfm-off", |cx| {
+                limusic_core::lastfm::disconnect(&nav::state(cx));
+            }),
+        ],
+    )
+}
+
+fn listenbrainz_card(_: &mut Window, cx: &mut App) -> AnyElement {
+    let s = cx.global::<Status>();
+    let Some(user) = s.listenbrainz.clone() else {
+        return not_connected("ListenBrainzIcon", "ListenBrainz", cx);
+    };
+    let line = settings::listenbrainz_problem(cx)
+        .unwrap_or_else(|| tf("integrations.listenbrainz_connected_as", &[("user", &user)]));
+    let live = if s.listenbrainz_problem { cx.theme().warning } else { cx.theme().green };
+    card(
+        head("ListenBrainzIcon", "ListenBrainz", line, live, cx),
+        [
+            to_settings(
+                "title-listenbrainz-settings",
+                t("integrations.lastfm_settings"),
+                Tab::Scrobbling,
+            ),
+            disconnect("title-listenbrainz-off", |cx| {
+                limusic_core::listenbrainz::disconnect(&nav::state(cx));
+            }),
+        ],
+    )
+}
+
+fn disconnect(id: &'static str, go: fn(&mut App)) -> AnyElement {
+    account::action(id, "Logout01Icon", t("integrations.disconnect"), move |_, cx| {
+        set_open(None, cx);
+        go(cx);
+    })
+    .into_any_element()
+}
+
+/// The card of a scrobbling account kept in the bar with nobody connected.
+fn not_connected(glyph: &'static str, name: &'static str, cx: &App) -> AnyElement {
+    let muted = cx.theme().muted_foreground;
     div()
         .flex()
         .flex_col()
-        .child(head("LastFmIcon", "Last.fm", line, cx.theme().green, cx))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(account::action(
-                    "title-lastfm-settings",
-                    "Settings02Icon",
-                    t("integrations.lastfm_settings"),
-                    |window, cx| {
-                        set_open(None, cx);
-                        super::open_settings_at(Tab::Scrobbling, window, cx);
-                    },
-                ))
-                // The engine says so (`lastfm-state`): the toast, and this button going.
-                .child(account::action(
-                    "title-lastfm-off",
-                    "Logout01Icon",
-                    t("integrations.disconnect"),
-                    |_, cx| {
-                        set_open(None, cx);
-                        limusic_core::lastfm::disconnect(&nav::state(cx));
-                    },
-                )),
-        )
+        .child(head(glyph, name, t("integrations.not_connected"), muted, cx))
+        .child(to_settings("title-connect", t("settings.scrobbling.connect"), Tab::Scrobbling))
         .into_any_element()
 }
 
+/// The window's own buttons at the bar's right (none on macOS, whose lights are at the left).
+const CONTROLS: f32 = if cfg!(target_os = "macos") { 0. } else { 102. };
+/// The bar's padding at the left, the kit's (`TITLE_BAR_LEFT_PADDING`).
+const LEAD: f32 = if cfg!(target_os = "macos") { 80. } else { 12. };
+/// Kept free in the middle however many icons there are: the search button, and room to drag the
+/// window by.
+const MIDDLE: f32 = 76.;
+
+/// The bar is drawn from what the last frame measured, and that has changed: draw it once more. A
+/// `refresh` while the window draws does nothing, so it waits for the next frame.
+fn draw_again(window: &mut Window) {
+    window.on_next_frame(|window, _| window.refresh());
+}
+
+/// An icon's own menu, on a right-click: take it off, and Customize top bar.
+fn item_menu(item: Item) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu {
+    move |m, _, _| {
+        let name = item.name();
+        let m = match item {
+            Item::Account => m,
+            _ => m.item(
+                PopupMenuItem::new(tf("sidebar.hide_named", &[("name", &name)]))
+                    .icon(Icon::new(Hi("ViewOffSlashIcon")))
+                    .on_click(move |_: &ClickEvent, _, cx: &mut App| {
+                        arrange(|bar| bar.remove(item), cx);
+                        toast::info(cx, tf("customize.hidden_toast", &[("name", &name)]));
+                    }),
+            ),
+        };
+        m.item(
+            PopupMenuItem::new(t("customize.topbar_menu"))
+                .icon(Icon::new(Hi("DashboardSquareEditIcon")))
+                .on_click(|_: &ClickEvent, window, cx: &mut App| {
+                    super::customize::open(super::customize::Tab::TopBar, window, cx)
+                }),
+        )
+    }
+}
+
 impl Shell {
+    /// One of the bar's icons, on the side it stands.
+    fn bar_item(
+        &self,
+        item: Item,
+        side: Side,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let s = cx.global::<Status>();
+        let lit = s.lit;
+        let name = item.name();
+        let el = match item {
+            Item::Logo => {
+                img(crate::appicon::logo()).size_4().ml_1().mr_1().flex_none().into_any_element()
+            }
+            Item::Divider(_) => {
+                return div()
+                    .flex_none()
+                    .w_px()
+                    .h_4()
+                    .mx_1()
+                    .bg(cx.theme().border)
+                    .into_any_element()
+            }
+            Item::Search => return div().into_any_element(),
+            Item::Back => {
+                let on = self.nav.read(cx).can_back();
+                plain("title-back", item.icon(), 20., name, Ink::Strong, on, |_, cx| {
+                    nav::back(cx);
+                })
+                .into_any_element()
+            }
+            Item::Forward => {
+                let on = self.nav.read(cx).can_forward();
+                plain("title-forward", item.icon(), 20., name, Ink::Strong, on, |_, cx| {
+                    nav::forward(cx);
+                })
+                .into_any_element()
+            }
+            // Never off: the page it fetches is always there.
+            Item::Refresh => {
+                plain("title-refresh", item.icon(), 16., name, Ink::Strong, true, |_, cx| {
+                    nav::refresh(cx);
+                })
+                .into_any_element()
+            }
+            Item::Discord => {
+                let badge = s.discord_on.then(|| dot(discord_colour(cx), cx));
+                let label = format!("Discord: {}", discord_line(cx));
+                let trigger = status_button(DISCORD, item.icon(), badge, label, cx);
+                status_menu(DISCORD, trigger, discord_card, side, cx)
+            }
+            Item::LastFm => {
+                let label = match &s.lastfm {
+                    Some(user) => tf("integrations.lastfm_scrobbling_as", &[("user", user)]),
+                    None => t("integrations.not_connected"),
+                };
+                let badge = s.lastfm.is_some().then(|| tick(cx));
+                let label = format!("Last.fm: {label}");
+                let trigger = status_button(LASTFM, item.icon(), badge, label, cx);
+                status_menu(LASTFM, trigger, lastfm_card, side, cx)
+            }
+            Item::ListenBrainz => {
+                let label = match (&s.listenbrainz, settings::listenbrainz_problem(cx)) {
+                    (None, _) => t("integrations.not_connected"),
+                    (_, Some(problem)) => problem,
+                    (Some(user), None) => {
+                        tf("integrations.listenbrainz_connected_as", &[("user", user)])
+                    }
+                };
+                let badge = s.listenbrainz.is_some().then(|| match s.listenbrainz_problem {
+                    true => dot(cx.theme().warning, cx),
+                    false => tick(cx),
+                });
+                let label = format!("ListenBrainz: {label}");
+                let trigger = status_button(LISTENBRAINZ, item.icon(), badge, label, cx);
+                status_menu(LISTENBRAINZ, trigger, listenbrainz_card, side, cx)
+            }
+            Item::Together => together::title_button(cx).into_any_element(),
+            // Off with nothing playing: there would be nothing to show.
+            Item::Theater => {
+                let playing = self.showing.is_some();
+                plain("title-theater", item.icon(), 16., name, Ink::Quiet, playing, |window, cx| {
+                    theater::set_open(true, window, cx)
+                })
+                .into_any_element()
+            }
+            Item::Mini => {
+                let models = self.models.clone();
+                let label = t("a11y.toggle_mini");
+                plain("title-mini", item.icon(), 16., label, Ink::Quiet, true, move |window, cx| {
+                    mini::open(models.clone(), window, cx)
+                })
+                .into_any_element()
+            }
+            Item::Account => {
+                let width = self.top_search.read(cx).account_w.clone();
+                div()
+                    .flex_none()
+                    .when(side == Side::Right, |d| d.pr_1())
+                    // How wide the name or Sign in is, for what the bar has room for.
+                    .on_prepaint(move |b, window, _| {
+                        let w = f32::from(b.size.width);
+                        if (width.get() - w).abs() > 0.5 {
+                            width.set(w);
+                            draw_again(window);
+                        }
+                    })
+                    .child(account::control(under(side), window, cx))
+                    .into_any_element()
+            }
+            Item::Go(link) => {
+                let page = link.page();
+                let here = page.as_ref() == Some(&self.nav.read(cx).page);
+                let id = match item.key() {
+                    "home" => "title-home",
+                    "library" => "title-library",
+                    "history" => "title-history",
+                    "stats" => "title-stats",
+                    _ => "title-settings",
+                };
+                plain(
+                    id,
+                    item.icon(),
+                    16.,
+                    name,
+                    Ink::lit(here),
+                    true,
+                    move |window, cx| match page.clone() {
+                        Some(page) => nav::go(page, cx),
+                        None => super::open_settings(window, cx),
+                    },
+                )
+                .into_any_element()
+            }
+            Item::Bell => bell::title_button(under(side), window, cx).into_any_element(),
+            Item::Palette => {
+                plain("title-palette", item.icon(), 16., name, Ink::Quiet, true, palette::toggle)
+                    .into_any_element()
+            }
+            Item::Effects => {
+                let ink = Ink::lit(lit.effects);
+                plain("title-effects", item.icon(), 16., name, ink, true, effects::open)
+                    .into_any_element()
+            }
+            Item::Equalizer => {
+                let ink = Ink::lit(lit.equalizer);
+                plain("title-equalizer", item.icon(), 16., name, ink, !lit.remote, equalizer::open)
+                    .into_any_element()
+            }
+            Item::Sleep => {
+                let ink = Ink::lit(lit.sleep);
+                plain("title-sleep", item.icon(), 16., name, ink, !lit.remote, sleep::open)
+                    .into_any_element()
+            }
+            Item::Theme => {
+                let glyph = if cx.theme().is_dark() { "Moon02Icon" } else { "Sun01Icon" };
+                let label = t("a11y.toggle_theme");
+                plain("title-theme", glyph, 16., label, Ink::Quiet, true, |_, cx| {
+                    theme::flip(&nav::state(cx).db, cx)
+                })
+                .into_any_element()
+            }
+        };
+        div()
+            .id(item.key())
+            .h_full()
+            .flex_none()
+            .flex()
+            .items_center()
+            .child(el)
+            .context_menu(item_menu(item))
+            .into_any_element()
+    }
+
     pub(super) fn titlebar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let nav = self.nav.read(cx);
-        let (can_back, can_forward) = (nav.can_back(), nav.can_forward());
         // Where there is no room for the field, a search button that opens the palette.
         let search = self.top_search.clone();
         // On the Search page the page's own field is the one: two of them, one under the other, only
@@ -614,48 +1019,25 @@ impl Shell {
             nav.page == Page::Search && !(self.panels.read(cx).player && self.showing.is_some());
         let folded = !on_page && search.read(cx).place(window).is_none();
         let room = search.read(cx).room.clone();
-        let status = cx.global::<Status>();
-        let (discord, live, lastfm) =
-            (status.discord_on, status.discord_live, status.lastfm.clone());
-        let border = cx.theme().border;
-        let rule = move || div().flex_none().w_px().h_4().mx_1().bg(border);
-
-        let discord = discord.then(|| {
-            let trigger = status_button(
-                DISCORD,
-                "DiscordIcon",
-                dot(discord_colour(live, cx), cx),
-                format!("Discord: {}", discord_line(live)),
-                cx,
-            );
-            status_menu(DISCORD, trigger, discord_card, cx)
-        });
-        let lastfm = lastfm.map(|user| {
-            let tick = div()
-                .absolute()
-                .bottom_0()
-                .right_0()
-                .rounded_full()
-                .bg(cx.theme().title_bar)
-                .child(icon("CheckmarkCircle02Icon").size(px(12.)).text_color(cx.theme().primary))
-                .into_any_element();
-            let label =
-                format!("Last.fm: {}", tf("integrations.lastfm_scrobbling_as", &[("user", &user)]));
-            status_menu(
-                LASTFM,
-                status_button(LASTFM, "LastFmIcon", tick, label, cx),
-                lastfm_card,
-                cx,
-            )
-        });
-        let live_group = discord.is_some() || lastfm.is_some();
-
-        let models = self.models.clone();
-        let playing = self.showing.is_some();
         // Under Windows' own caption (Use system title bar) its buttons are the window's. Linux
         // needs nothing: the kit reads what the compositor granted, and keeps them where it
         // refused (GNOME).
         let own_buttons = !(cfg!(windows) && super::system_frame(&nav::state(cx).db));
+        let framed = cfg!(target_os = "linux")
+            && !matches!(window.window_decorations(), Decorations::Client { .. });
+        let controls = if own_buttons && !framed { CONTROLS } else { 0. };
+        let bar = cx.global::<Bar>();
+        let account_w = search.read(cx).account_w.get();
+        let space = f32::from(window.viewport_size().width) - LEAD - controls - account_w - MIDDLE;
+        // The account's own width is out of the sum already.
+        let width = |i: Item| if i == Item::Account { 0. } else { i.width() };
+        let [left, right] = bar.fit(space, |i| shows(i, cx), width);
+        let field = bar.has(Item::Search);
+        let mut draw = |items: Vec<Item>, side: Side| -> Vec<AnyElement> {
+            items.into_iter().map(|i| self.bar_item(i, side, window, cx)).collect()
+        };
+        let (left, right) = (draw(left, Side::Left), draw(right, Side::Right));
+
         let bar = TitleBar::new()
             .h(px(36.))
             .window_controls(own_buttons)
@@ -667,41 +1049,7 @@ impl Shell {
                 .h_full()
                 .flex()
                 .items_center()
-                .child(img(crate::appicon::logo()).size_4().ml_1().mr_1().flex_none())
-                .child(plain(
-                    "title-back",
-                    "ArrowLeft01Icon",
-                    20.,
-                    t("common.back"),
-                    true,
-                    can_back,
-                    |_, cx| {
-                        nav::back(cx);
-                    },
-                ))
-                .child(plain(
-                    "title-forward",
-                    "ArrowRight01Icon",
-                    20.,
-                    t("common.forward"),
-                    true,
-                    can_forward,
-                    |_, cx| {
-                        nav::forward(cx);
-                    },
-                ))
-                // Third in the browser's own group, never off: the page it fetches is always there.
-                .child(plain(
-                    "title-refresh",
-                    "Refresh03Icon",
-                    16.,
-                    t("common.refresh"),
-                    true,
-                    true,
-                    |_, cx| {
-                        nav::refresh(cx);
-                    },
-                ))
+                .children(left)
                 // The free space between the sides, the window still dragging by it. Measured
                 // each frame: the field centres on the window from it (`place`).
                 .child(
@@ -715,16 +1063,16 @@ impl Shell {
                             let at = (f32::from(b.origin.x), f32::from(b.origin.x + b.size.width));
                             if room.get() != Some(at) {
                                 room.set(Some(at));
-                                window.refresh();
+                                draw_again(window);
                             }
                         })
-                        .when(folded, |d| {
+                        .when(folded && field, |d| {
                             d.child(plain(
                                 "title-search-narrow",
                                 "Search01Icon",
                                 16.,
                                 t("dialogs.link.search_or_paste"),
-                                true,
+                                Ink::Strong,
                                 true,
                                 palette::toggle,
                             ))
@@ -732,38 +1080,14 @@ impl Shell {
                         // Cached: a text field writes to its own state as it draws, which counts as a
                         // change for a view that is not, and built the field again on every frame
                         // anything in the window moved.
-                        .when(!folded && !on_page, |d| {
+                        .when(field && !folded && !on_page, |d| {
                             d.child(
                                 AnyView::from(search)
                                     .cached(StyleRefinement::default().size_full()),
                             )
                         }),
                 )
-                .children(discord)
-                .children(lastfm)
-                .when(live_group, |d| d.child(rule()))
-                .child(together::title_button(cx))
-                // Theater mode, off with nothing playing: there would be nothing to show.
-                .child(plain(
-                    "title-theater",
-                    "CameraVideoIcon",
-                    16.,
-                    t("player.theater_mode"),
-                    false,
-                    playing,
-                    |window, cx| theater::set_open(true, window, cx),
-                ))
-                .child(plain(
-                    "title-mini",
-                    "MinimizeScreenIcon",
-                    16.,
-                    t("a11y.toggle_mini"),
-                    false,
-                    true,
-                    move |window, cx| mini::open(models.clone(), window, cx),
-                ))
-                .child(rule())
-                .child(div().flex_none().pr_1().child(account::control(window, cx))),
+                .children(right),
         )
     }
 }

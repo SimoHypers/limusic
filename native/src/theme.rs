@@ -679,6 +679,12 @@ pub fn apply_saved(db: &limusic_core::db::Db, cx: &mut App) {
     apply(&preset, dark, cx);
 }
 
+/// Light to dark and back, kept.
+pub fn flip(db: &limusic_core::db::Db, cx: &mut App) {
+    db.set_setting(MODE_KEY, if Theme::global(cx).is_dark() { "light" } else { "dark" });
+    apply_saved(db, cx);
+}
+
 static CUSTOM: RwLock<Option<Custom>> = RwLock::new(None);
 
 /// The playing cover's colour (red, green and blue 0..1) while "Adapt colors to artwork" is on and

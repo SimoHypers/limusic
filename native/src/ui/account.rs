@@ -255,8 +255,8 @@ fn ask_remove(id: String, name: String, window: &mut Window, cx: &mut App) {
     });
 }
 
-/// The button in the titlebar and the menu under it.
-pub fn control(window: &Window, cx: &App) -> impl IntoElement {
+/// The button in the titlebar and the menu under it, hanging by its corner `anchor`.
+pub fn control(anchor: Anchor, window: &Window, cx: &App) -> impl IntoElement {
     let acc = account(cx);
     let a = acc.read(cx);
     let theme = cx.theme();
@@ -317,7 +317,7 @@ pub fn control(window: &Window, cx: &App) -> impl IntoElement {
                 .when(!invite && (wide || a.busy != Busy::No), |d| d.child(trailing)),
         );
     Popover::new("account-menu")
-        .anchor(Anchor::TopRight)
+        .anchor(anchor)
         .open(a.open)
         .on_open_change(move |open, _, cx| {
             let open = *open;

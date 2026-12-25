@@ -19,7 +19,7 @@ use gpui_component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::popover::Popover;
 use gpui_component::slider::{SliderEvent, SliderState};
-use gpui_component::{oklch, ActiveTheme as _, Disableable as _, Icon};
+use gpui_component::{oklch, ActiveTheme as _, Disableable as _, Icon, WindowExt as _};
 use limusic_core::state::AppState;
 
 use super::super::detail::{BLUR_HEADER_KEY, NOW_PILL_KEY};
@@ -28,7 +28,7 @@ use super::super::now::{
     TABBED_KEY,
 };
 use super::super::tracks::Hi;
-use super::super::{motion, nav::Ui, room, toast, widgets, Panels};
+use super::super::{customize, motion, nav::Ui, room, toast, widgets, Panels};
 use super::rows::{self, Row, Section};
 use super::{redraw, Settings};
 use crate::appicon;
@@ -431,14 +431,17 @@ impl Settings {
                 |p, on| p.now_pill = on,
                 cx,
             ),
-            Row::new("settings.themes.sidebar")
-                .hint("settings.themes.sidebar_hint")
-                .wide_desc()
-                .control(rows::outline(
+            Row::new("settings.themes.bars").hint("settings.themes.bars_hint").wide_desc().control(
+                rows::outline(
                     "sidebar-customize",
                     t("settings.themes.sidebar_customize"),
-                    |_, window, cx| crate::ui::customize_sidebar(window, cx),
-                )),
+                    // Settings closes: it would cover the sidebar and the bar the changes show in.
+                    |_, window, cx| {
+                        window.close_dialog(cx);
+                        customize::open(customize::Tab::Sidebar, window, cx)
+                    },
+                ),
+            ),
             self.hide_switch(HIDE_LIKED_KEY, "hide_liked", cx),
             self.hide_switch(HIDE_REPEAT_KEY, "hide_on_repeat", cx),
         ];

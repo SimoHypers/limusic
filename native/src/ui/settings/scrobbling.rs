@@ -116,6 +116,11 @@ pub(in crate::ui) fn on_event(name: &str, v: &Value, cx: &mut App) {
     }
 }
 
+/// Why ListenBrainz refuses listens, while it does.
+pub(in crate::ui) fn listenbrainz_problem(cx: &App) -> Option<String> {
+    cx.try_global::<Accounts>()?.lb_problem.as_deref().map(problem_text)
+}
+
 fn problem_text(p: &str) -> String {
     if p == "email" {
         t("settings.scrobbling.lb_problem_email")

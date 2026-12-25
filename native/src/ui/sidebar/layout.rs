@@ -1,4 +1,4 @@
-//! How the listener arranged the sidebar (D137): the order of its links and of the library's
+//! How the listener arranged the sidebar (D138): the order of its links and of the library's
 //! parts, and what is switched on or off. Only what was touched is kept, so a link or a part added
 //! later shows up by itself.
 
@@ -14,8 +14,8 @@ const ORDER_KEY: &str = "native_sidebar_order";
 const SHOWN_KEY: &str = "native_sidebar_shown";
 
 /// A link over the library.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Link {
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(in crate::ui) enum Link {
     Home,
     Search,
     Library,
@@ -78,7 +78,7 @@ impl Link {
 /// The sidebar's buttons: key, icon, and the translation key of the name. Folding is not one of
 /// them: folded, its button is the way back.
 pub(super) const TOOLS: [(&str, &str, &str); 7] = [
-    ("customize", "DashboardSquareEditIcon", "sidebar.customize"),
+    ("customize", "DashboardSquareEditIcon", "customize.title"),
     ("discord", "DiscordIcon", "settings.tabs.discord"),
     ("theme", "Moon02Icon", "sidebar.light_dark"),
     ("find", "Search01Icon", "sidebar.find"),
