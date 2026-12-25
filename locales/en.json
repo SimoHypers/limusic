@@ -1053,6 +1053,8 @@
 			"app_icon_filter": "PNG image",
 			"mode": "Light or dark",
 			"mode_hint": "System follows your computer's setting and switches with it.",
+			"material_scheme": "Color scheme",
+			"material_scheme_hint": "How Material You derives accents and surfaces from the seed color.",
 			"match": "Match my other devices",
 			"match_hint": "Take your linked phone's theme and follow its changes. Turn it on there too and changes here go to the phone.",
 			"mode_light": "Light",

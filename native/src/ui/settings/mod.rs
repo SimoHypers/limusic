@@ -420,13 +420,24 @@ impl Settings {
         // Gap 2px, row 36px: the lit pill glides between them rather than jumping.
         const STEP: f32 = 38.;
         let ix = Tab::ALL.iter().position(|t| *t == self.tab).unwrap_or(0);
-        let y = gpui_base::transition(
-            gpui::ElementId::from("settings-pill-y"),
-            ix as f32 * STEP,
-            gpui_base::Transition::new(motion::normal(cx)).easing(motion::moving(cx)),
-            window,
-            cx,
-        );
+        let material = crate::theme::extra(cx).material;
+        let y = if material {
+            gpui_base::spring(
+                gpui::ElementId::from("settings-pill-y"),
+                ix as f32 * STEP,
+                gpui_component::material::DEFAULT_SPATIAL,
+                window,
+                cx,
+            )
+        } else {
+            gpui_base::transition(
+                gpui::ElementId::from("settings-pill-y"),
+                ix as f32 * STEP,
+                gpui_base::Transition::new(motion::normal(cx)).easing(motion::moving(cx)),
+                window,
+                cx,
+            )
+        };
         let shown = motion::follow(
             "settings-pill-on",
             !searching,
@@ -439,7 +450,6 @@ impl Settings {
         let theme = cx.theme();
         // Material You's rail (`[data-settings-nav]`, D130): in the sidebar's colour, the open tab
         // a secondary pill, every tab 20px round squeezing to 12 under a press.
-        let material = crate::theme::extra(cx).material;
         let pill =
             div().absolute().top(px(y)).left_0().w_full().h(px(36.)).opacity(shown).map(|d| {
                 match material {
@@ -462,7 +472,7 @@ impl Settings {
                 });
                 let squeeze = press.as_ref().map(|p| {
                     let id = ("settings-tab-squeeze", i);
-                    gpui_component::material::ease(id, p.on, 260, window, cx)
+                    gpui_component::material::spring_fast(id, p.on, window, cx)
                 });
                 let theme = cx.theme();
                 let (fg, muted, primary) = match material {
@@ -481,7 +491,7 @@ impl Settings {
                         .items_center()
                         .gap(px(10.))
                         .rounded(match squeeze {
-                            Some(s) => px(motion::lerp(20., 12., s)),
+                            Some(s) => px(motion::lerp(20., 12., s).max(0.)),
                             None => theme::radius_lg(),
                         })
                         .cursor_pointer()

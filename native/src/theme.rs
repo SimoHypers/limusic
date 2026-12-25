@@ -502,6 +502,8 @@ pub struct Custom {
     /// Family names; "System" or none is the preset's.
     pub sans: Option<String>,
     pub heading: Option<String>,
+    /// Material 3 scheme variant (`tonal_spot` when unset).
+    pub material_scheme: Option<crate::m3::Variant>,
 }
 
 /// Where the custom layer is kept. Native keys: the web keeps its own in the webview's storage.
@@ -510,6 +512,7 @@ pub const HUE_KEY: &str = "native_hue";
 pub const RADIUS_KEY: &str = "native_radius";
 pub const SANS_KEY: &str = "native_font_sans";
 pub const HEADING_KEY: &str = "native_font_heading";
+pub const MATERIAL_SCHEME_KEY: &str = "native_material_scheme";
 /// "Adapt colors to artwork" (`appearance.artworkAccent`), "1" or "0"; off unless set.
 pub const ARTWORK_KEY: &str = "native_artwork_accent";
 
@@ -525,6 +528,7 @@ impl Custom {
             radius: num(RADIUS_KEY).map(|r| r.clamp(0., 1.5)),
             sans: text(SANS_KEY),
             heading: text(HEADING_KEY),
+            material_scheme: text(MATERIAL_SCHEME_KEY).and_then(|s| crate::m3::Variant::parse(&s)),
         }
     }
 }
@@ -576,15 +580,51 @@ pub struct Palette {
     pub heading: SharedString,
 }
 
+fn m3_scheme(custom: &Custom, art: Option<[f32; 3]>, dark: bool) -> crate::m3::Scheme {
+    let rgb = |c: Hsla| {
+        let c = gpui::Rgba::from(c);
+        [c.r, c.g, c.b]
+    };
+    let (hue, chroma) = if let Some(a) = art {
+        crate::m3::seed_from_rgb(a)
+    } else if let Some(h) = custom.hue {
+        (h as f64, crate::m3::DEFAULT_CHROMA)
+    } else if let Some(c) = custom.accent.as_deref().and_then(parse_hex) {
+        crate::m3::seed_from_rgb(rgb(c))
+    } else {
+        (crate::m3::DEFAULT_HUE, crate::m3::DEFAULT_CHROMA)
+    };
+    crate::m3::scheme(hue, chroma, custom.material_scheme.unwrap_or_default(), dark)
+}
+
 pub fn palette(preset: &str, dark: bool, custom: &Custom) -> Palette {
     let all = tokens(preset, dark);
     let get = |name: &str| all.iter().rev().find(|(n, _)| *n == name).map(|(_, v)| *v);
+    let (sans, heading) = faces(&get, custom);
+    if preset == "material" {
+        let s = m3_scheme(custom, None, dark);
+        return Palette {
+            background: s.surface,
+            foreground: s.on_surface,
+            card: s.surface_container,
+            muted: s.surface_container_highest,
+            muted_foreground: s.on_surface_variant,
+            primary: s.primary,
+            primary_foreground: s.on_primary,
+            border: s.outline_variant,
+            sidebar: s.surface_container_low,
+            sidebar_accent: s.surface_container_high,
+            sidebar_border: s.outline_variant,
+            radius: rem(&get, custom) * 16.,
+            hue: s.hue,
+            sans: sans.unwrap_or_else(|| SYSTEM_FACE.into()),
+            heading,
+        };
+    }
     let set = inline(preset, get("hue").and_then(|h| h.parse().ok()), custom, None);
     let vars = Vars { tokens: &all, set: &set };
     let c = |name: &str| vars.color(name).unwrap_or_default();
-    // Material You's accent seeds its palette rather than replacing the primary.
-    let accent = custom.accent.as_deref().and_then(parse_hex).filter(|_| preset != "material");
-    let (sans, heading) = faces(&get, custom);
+    let accent = custom.accent.as_deref().and_then(parse_hex);
     Palette {
         background: c("background"),
         foreground: c("foreground"),
@@ -643,6 +683,12 @@ pub fn preset_faces(preset: &str) -> (Option<&'static str>, Option<&'static str>
 pub fn swatch(preset: &str, dark: bool) -> (Hsla, Hsla) {
     let p = palette(preset, dark, &Custom::default());
     (p.background, p.primary)
+}
+
+/// A Material 3 variant's background and accent for the current seed, for its chip.
+pub fn m3_swatch(variant: crate::m3::Variant, custom: &Custom, dark: bool) -> (Hsla, Hsla) {
+    let s = m3_scheme(&Custom { material_scheme: Some(variant), ..custom.clone() }, None, dark);
+    (s.surface, s.primary)
 }
 
 /// A dot split corner to corner, `bg` above and `primary` below (the web's preset chips).
@@ -788,16 +834,84 @@ pub fn apply(preset: &str, dark: bool, cx: &mut App) {
         .or_else(|| custom.accent.as_deref().and_then(parse_hex))
         .filter(|_| !material);
 
-    cx.set_global(Extra { card: c("card"), material });
+    let m3 = material.then(|| m3_scheme(&custom, art, dark));
+    let card = m3.map_or_else(|| c("card"), |s| s.surface_container);
+    cx.set_global(Extra { card, material });
 
     // Through the kit's own theme file, so every color its controls derive (button hovers, tab
     // bars, switches, the dialog overlay) follows ours. Setting `theme.colors` alone leaves those
     // at the kit's defaults.
-    let (bg, fg, secondary, muted, input) =
-        (c("background"), c("foreground"), c("secondary"), c("muted"), c("input"));
-    let primary = accent.unwrap_or_else(|| c("primary"));
-    let primary_fg = accent.map_or_else(|| c("primary-foreground"), on_accent);
-    let wash = hover_wash(accent.unwrap_or_else(|| c("accent")), bg, fg);
+    let (bg, fg, secondary, secondary_fg, muted, muted_fg, input, border, popover, popover_fg) =
+        if let Some(s) = m3 {
+            (
+                s.surface,
+                s.on_surface,
+                s.secondary_container,
+                s.on_secondary_container,
+                s.surface_container_highest,
+                s.on_surface_variant,
+                s.outline_variant,
+                s.outline_variant,
+                s.surface_container_high,
+                s.on_surface,
+            )
+        } else {
+            (
+                c("background"),
+                c("foreground"),
+                c("secondary"),
+                c("secondary-foreground"),
+                c("muted"),
+                c("muted-foreground"),
+                c("input"),
+                c("border"),
+                c("popover"),
+                c("popover-foreground"),
+            )
+        };
+    let primary = m3.map(|s| s.primary).or(accent).unwrap_or_else(|| c("primary"));
+    let primary_fg = m3
+        .map(|s| s.on_primary)
+        .unwrap_or_else(|| accent.map_or_else(|| c("primary-foreground"), on_accent));
+    let (primary_hover, secondary_hover, wash) = if let Some(s) = m3 {
+        (
+            crate::m3::state_layer(s.primary, s.on_primary, crate::m3::STATE_HOVER),
+            crate::m3::state_layer(
+                s.secondary_container,
+                s.on_secondary_container,
+                crate::m3::STATE_HOVER,
+            ),
+            alpha(s.on_surface, crate::m3::STATE_HOVER),
+        )
+    } else {
+        (
+            bg.blend(alpha(primary, 0.8)),
+            bg.blend(alpha(secondary, 0.8)),
+            hover_wash(accent.unwrap_or_else(|| c("accent")), bg, fg),
+        )
+    };
+    let (danger, ring, sidebar, sidebar_fg, sidebar_accent, sidebar_accent_fg, sidebar_border) =
+        if let Some(s) = m3 {
+            (
+                s.error,
+                s.primary,
+                s.surface_container_low,
+                s.on_surface,
+                s.surface_container_high,
+                s.on_surface,
+                s.outline_variant,
+            )
+        } else {
+            (
+                c("destructive"),
+                c("ring"),
+                c("sidebar"),
+                c("sidebar-foreground"),
+                c("sidebar-accent"),
+                c("sidebar-accent-foreground"),
+                c("sidebar-border"),
+            )
+        };
     let mut cfg = ThemeConfig::default();
     cfg.name = preset.into();
     cfg.mode = if dark { ThemeMode::Dark } else { ThemeMode::Light };
@@ -806,52 +920,57 @@ pub fn apply(preset: &str, dark: bool, cx: &mut App) {
     for (field, value) in [
         (&mut k.background, bg),
         (&mut k.foreground, fg),
-        (&mut k.border, c("border")),
+        (&mut k.border, border),
         (&mut k.input, input),
-        (&mut k.ring, c("ring")),
+        (&mut k.ring, ring),
         (&mut k.caret, fg),
         (&mut k.selection, alpha(primary, 0.35)),
         (&mut k.primary, primary),
         (&mut k.primary_foreground, primary_fg),
-        // shadcn's `hover:bg-primary/80` and `hover:bg-secondary/80`.
-        (&mut k.primary_hover, bg.blend(alpha(primary, 0.8))),
+        (&mut k.primary_hover, primary_hover),
         (&mut k.secondary, secondary),
-        (&mut k.secondary_foreground, c("secondary-foreground")),
-        (&mut k.secondary_hover, bg.blend(alpha(secondary, 0.8))),
+        (&mut k.secondary_foreground, secondary_fg),
+        (&mut k.secondary_hover, secondary_hover),
         (&mut k.muted, muted),
-        (&mut k.muted_foreground, c("muted-foreground")),
+        (&mut k.muted_foreground, muted_fg),
         // `accent` is the web UI's hover wash, `bg-accent/10` with the text left as it is: rows,
         // cards and the kit's menu items all hover with it.
         (&mut k.accent, wash),
         (&mut k.accent_foreground, fg),
         (&mut k.list_hover, wash),
         (&mut k.list_active, wash),
-        (&mut k.danger, c("destructive")),
+        (&mut k.danger, danger),
         // The web UI's toast icons: success in primary, a notice in muted text.
         (&mut k.success, primary),
-        (&mut k.info, c("muted-foreground")),
-        (&mut k.popover, c("popover")),
-        (&mut k.popover_foreground, c("popover-foreground")),
+        (&mut k.info, muted_fg),
+        (&mut k.popover, popover),
+        (&mut k.popover_foreground, popover_fg),
         // shadcn's Tabs: a muted track, the open tab on the background, the others dimmed.
         (&mut k.tab_bar_segmented, muted),
         // `text-foreground/60`, in dark `text-muted-foreground`.
-        (&mut k.tab_foreground, if dark { c("muted-foreground") } else { alpha(fg, 0.6) }),
+        (&mut k.tab_foreground, if dark { muted_fg } else { alpha(fg, 0.6) }),
         (&mut k.tab_active_foreground, fg),
         // shadcn's Switch is `bg-input` until it is on; its Dialog overlay is `bg-black/80`.
         (&mut k.switch, input),
         (&mut k.overlay, Hsla { h: 0., s: 0., l: 0., a: 0.8 }),
-        (&mut k.sidebar, c("sidebar")),
-        (&mut k.sidebar_foreground, c("sidebar-foreground")),
-        (&mut k.sidebar_primary, c("sidebar-primary")),
-        (&mut k.sidebar_primary_foreground, c("sidebar-primary-foreground")),
-        (&mut k.sidebar_accent, c("sidebar-accent")),
-        (&mut k.sidebar_accent_foreground, c("sidebar-accent-foreground")),
-        (&mut k.sidebar_border, c("sidebar-border")),
+        (&mut k.sidebar, sidebar),
+        (&mut k.sidebar_foreground, sidebar_fg),
+        (&mut k.sidebar_primary, primary),
+        (&mut k.sidebar_primary_foreground, primary_fg),
+        (&mut k.sidebar_accent, sidebar_accent),
+        (&mut k.sidebar_accent_foreground, sidebar_accent_fg),
+        (&mut k.sidebar_border, sidebar_border),
         // `Titlebar.svelte`: the page's background over a faint rule; Material You's frame, none.
-        (&mut k.title_bar, if material { c("sidebar") } else { bg }),
-        (&mut k.title_bar_border, alpha(c("border"), if material { 0. } else { 0.6 })),
+        (&mut k.title_bar, if material { sidebar } else { bg }),
+        (&mut k.title_bar_border, alpha(border, if material { 0. } else { 0.6 })),
     ] {
         *field = Some(hex(value));
+    }
+    if material {
+        // Transparent overlay track prevents a dark background strip on lighter dialogs/cards.
+        k.scrollbar = Some(hex(gpui::transparent_black()));
+        k.scrollbar_thumb = Some(hex(alpha(fg, 0.25)));
+        k.scrollbar_thumb_hover = Some(hex(alpha(fg, 0.42)));
     }
     Theme::update(cx, |theme| {
         theme.apply_config(&Rc::new(cfg));
@@ -864,7 +983,7 @@ pub fn apply(preset: &str, dark: bool, cx: &mut App) {
         // No 3 px halo round a focused control (maintainer, 2026-12-13): a field's border takes
         // the ring colour instead, and a borderless control shows its line on keyboard focus only.
         theme.focus_ring = false;
-        theme.material = material.then(|| c("outline"));
+        theme.material = m3.map(|s| s.outline);
         motion(&mut theme.motion);
     });
 }
@@ -979,25 +1098,28 @@ mod tests {
 
     #[test]
     fn material_you_reads_its_seed() {
-        // Unseeded: the preset's violet, as the web draws it before any accent or cover.
         let p = palette("material", false, &Custom::default());
-        let want = oklch(0.4955, 0.135, 294.);
-        assert!((p.primary.h - want.h).abs() < 1e-3 && (p.primary.s - want.s).abs() < 1e-3);
+        let want = crate::m3::scheme(
+            crate::m3::DEFAULT_HUE,
+            crate::m3::DEFAULT_CHROMA,
+            crate::m3::Variant::TonalSpot,
+            false,
+        );
+        assert_eq!(p.primary, want.primary);
         assert_ne!(p.card, p.background, "card is the surface container, not the page");
-        // An accent seeds the hue and keeps the preset's lightness; it never replaces the primary.
         let green = Custom { accent: Some("#2e9e44".into()), ..Default::default() };
         let g = palette("material", true, &green);
-        let (h, c) = m3_seed([46. / 255., 158. / 255., 68. / 255.]);
-        assert!((g.hue - h).abs() < 1e-3 && (130. ..160.).contains(&h), "{h}");
-        // `.dark.theme-material`'s primary at the seed.
-        let want = oklch(0.835, 0.098 * c, h);
-        assert!((g.primary.h - want.h).abs() < 1e-3 && (g.primary.l - want.l).abs() < 1e-3);
-        // A grey seed keeps the violet; the chroma scale stays in the web's bounds.
-        assert_eq!(m3_seed([0.5, 0.5, 0.5]), (294., 0.15));
-        assert!(m3_seed([1., 0., 0.]).1 <= 1.35);
-        // A hue of the user's wins over the accent's.
+        let (h, ch) = crate::m3::seed_from_rgb([46. / 255., 158. / 255., 68. / 255.]);
+        assert!((g.hue as f64 - h).abs() < 1e-3 && (130. ..160.).contains(&h), "{h}");
+        assert_eq!(
+            g.primary,
+            crate::m3::scheme(h, ch, crate::m3::Variant::TonalSpot, true).primary
+        );
+        assert_eq!(crate::m3::seed_from_rgb([0.5, 0.5, 0.5]).0, crate::m3::DEFAULT_HUE);
         let both = Custom { hue: Some(20.), ..green };
         assert_eq!(palette("material", true, &both).hue, 20.);
+        let expr = Custom { material_scheme: Some(crate::m3::Variant::Expressive), ..Default::default() };
+        assert_ne!(palette("material", true, &expr).primary, palette("material", true, &Custom::default()).primary);
     }
 
     #[test]

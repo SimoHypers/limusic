@@ -1218,15 +1218,8 @@ impl Render for Chrome {
         };
         let (back, forward) = (episode.then(|| skip(true, cx)), episode.then(|| skip(false, cx)));
         // Material You's play button squares off while playing (`button[data-theater-play]`).
-        let m3_playing = motion::follow(
-            "theater-shape",
-            playing,
-            motion::slow(cx),
-            motion::moving(cx),
-            false,
-            window,
-            cx,
-        );
+        let m3_playing =
+            gpui_component::material::spring_default("theater-shape", playing, window, cx);
         let transport = div()
             .flex_none()
             .flex()

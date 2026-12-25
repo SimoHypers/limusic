@@ -453,6 +453,13 @@ fn mode(
 
 /// One chip of the views' group (lyrics, the queue, the player): open, it fills with a wash of
 /// the primary colour and its icon takes the colour, fading in; shut, a quiet icon in the group.
+#[derive(Clone, Copy)]
+enum ChipPos {
+    First,
+    Middle,
+    Last,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn view_chip(
     id: &'static str,
@@ -460,23 +467,51 @@ fn view_chip(
     label: String,
     keys: Option<&'static str>,
     open: bool,
+    pos: ChipPos,
     window: &mut Window,
     cx: &mut gpui::App,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
-    let t = motion::follow(
-        motion::key(id, "open"),
-        open,
-        motion::fast(cx),
-        motion::hover_curve(),
-        false,
-        window,
-        cx,
-    );
-    let (fg, primary) = (cx.theme().foreground, cx.theme().primary);
-    let chip = bare(id, name, 18., motion::mix(fg.opacity(0.75), primary, t), cx, on_click)
-        .size(px(CHIP))
-        .when(t > 0., |b| b.bg(primary.opacity(0.16 * t)));
+    let material = theme::extra(cx).material;
+    let t = if material {
+        gpui_component::material::spring_fast(motion::key(id, "open"), open, window, cx)
+            .clamp(0., 1.)
+    } else {
+        motion::follow(
+            motion::key(id, "open"),
+            open,
+            motion::fast(cx),
+            motion::hover_curve(),
+            false,
+            window,
+            cx,
+        )
+    };
+    let theme = cx.theme();
+    let (fg, primary) = (theme.foreground, theme.primary);
+    let chip = if material {
+        let icon_c = motion::mix(fg.opacity(0.8), theme.secondary_foreground, t);
+        let fill_c = motion::mix(theme.muted, theme.secondary, t);
+        let pill = px(CHIP * 0.5);
+        let inner = px(6.);
+        let (l_base, r_base) = match pos {
+            ChipPos::First => (pill, inner),
+            ChipPos::Middle => (inner, inner),
+            ChipPos::Last => (inner, pill),
+        };
+        let l = l_base + (pill - l_base) * t;
+        let r = r_base + (pill - r_base) * t;
+        bare(id, name, 18., icon_c, cx, on_click)
+            .size(px(CHIP))
+            .bg(fill_c)
+            .squeeze_corners((l, r, r, l), inner)
+    } else {
+        let icon_c = motion::mix(fg.opacity(0.75), primary, t);
+        let fill_c = primary.opacity(0.16 * t);
+        bare(id, name, 18., icon_c, cx, on_click)
+            .size(px(CHIP))
+            .when(t > 0., |b| b.bg(fill_c))
+    };
     hint(id, label, keys, chip)
 }
 
@@ -770,16 +805,8 @@ impl Render for PlayerBar {
         );
         // Material You's play button: a circle that squares off while playing (`.theme-material`).
         let round = theme::extra(cx).material.then(|| {
-            let t = motion::follow(
-                "bar-shape",
-                playing,
-                motion::slow(cx),
-                motion::moving(cx),
-                false,
-                window,
-                cx,
-            );
-            px(motion::lerp(PLAY / 2., PLAY / 3., t))
+            let t = gpui_component::material::spring_default("bar-shape", playing, window, cx);
+            px(motion::lerp(PLAY / 2., PLAY / 3., t).max(0.))
         });
 
         let saved = song
@@ -1180,10 +1207,10 @@ impl Render for PlayerBar {
             .flex()
             .flex_none()
             .items_center()
-            .gap_0p5()
-            .p(px(2.))
-            .rounded(theme::radius_4xl())
-            .bg(wash)
+            .gap(px(2.))
+            .when(!theme::extra(cx).material, |d| {
+                d.p(px(2.)).rounded(theme::radius_4xl()).bg(wash)
+            })
             .child({
                 // Karaoke's switch is in the lyrics footer; the dot says it is on, and where.
                 let dot = super::karaoke::dot(now_id.as_deref(), cx);
@@ -1198,6 +1225,7 @@ impl Render for PlayerBar {
                     label,
                     None,
                     lyrics_lit,
+                    ChipPos::First,
                     window,
                     cx,
                     self.panels(Panels::toggle_lyrics),
@@ -1211,6 +1239,7 @@ impl Render for PlayerBar {
                 t("player.queue"),
                 None,
                 queue_lit,
+                ChipPos::Middle,
                 window,
                 cx,
                 self.panels(Panels::toggle_queue),
@@ -1221,6 +1250,7 @@ impl Render for PlayerBar {
                 t(if player_open { "player.minimize_player" } else { "player.open_player" }),
                 Some("secondary-e"),
                 player_open,
+                ChipPos::Last,
                 window,
                 cx,
                 self.panels(|p| p.set_player(!p.player)),

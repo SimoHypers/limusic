@@ -12,6 +12,7 @@ mod bidi_tests;
 mod front;
 mod hotkeys;
 mod i18n;
+mod m3;
 mod model;
 mod notify;
 mod pointer;

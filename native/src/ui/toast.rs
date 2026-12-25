@@ -77,21 +77,26 @@ fn show_with(cx: &mut App, kind: Kind, msg: SharedString, link: Option<(String, 
 
 fn note(kind: Kind, msg: SharedString, cx: &App) -> Notification {
     let theme = cx.theme();
+    let material = crate::theme::extra(cx).material;
     // Opaque: it floats over covers and the player bar (D47).
     let base = Hsla { a: 1., ..theme.popover };
     let ink = ink(kind, cx);
-    Notification::new()
+    let n = Notification::new()
         .content(move |_, _, cx| face(kind, &msg, cx).into_any_element())
-        .rounded(crate::theme::radius_xl())
-        .border_color(theme.border.blend(ink.opacity(0.25)))
-        .bg(linear_gradient(
-            90.,
-            linear_color_stop(base.blend(ink.opacity(0.14)), 0.),
-            linear_color_stop(base, 0.55),
-        ))
         .py_3()
         .pl_3()
-        .pr_4()
+        .pr_4();
+    if material {
+        n.rounded(px(16.)).border_color(theme.border).bg(base)
+    } else {
+        n.rounded(crate::theme::radius_xl())
+            .border_color(theme.border.blend(ink.opacity(0.25)))
+            .bg(linear_gradient(
+                90.,
+                linear_color_stop(base.blend(ink.opacity(0.14)), 0.),
+                linear_color_stop(base, 0.55),
+            ))
+    }
 }
 
 /// The kind's colour: the web's icon colours (success in primary, a notice in muted text).

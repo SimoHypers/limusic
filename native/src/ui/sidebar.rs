@@ -1039,16 +1039,15 @@ impl Sidebar {
         let (fill, ink, radius) = if material {
             let press =
                 gpui_component::material::Press::new(motion::key(id.clone(), "press"), window, cx);
-            let t = gpui_component::material::ease(
+            let t = gpui_component::material::spring_fast(
                 motion::key(id, "squeeze"),
                 press.on,
-                260,
                 window,
                 cx,
             );
             squeeze = Some(press);
             let theme = cx.theme();
-            (theme.secondary, theme.secondary_foreground, px(motion::lerp(18., 12., t)))
+            (theme.secondary, theme.secondary_foreground, px(motion::lerp(18., 12., t).max(0.)))
         } else {
             (primary.opacity(0.1), primary, crate::theme::radius_lg())
         };
@@ -1070,7 +1069,7 @@ impl Sidebar {
             .font_weight(if material && active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
             .cursor_pointer()
             .text_color(color)
-            .bg(fill.opacity(lit))
+            .when(!material, |d| d.bg(fill.opacity(lit)))
             .when(h > 0., |d| {
                 d.child(div().absolute().inset_0().rounded(radius).bg(wash).opacity(h))
             })
@@ -1941,17 +1940,51 @@ impl Render for Sidebar {
         // Folding swaps the whole layout: it fades in rather than cutting.
         let shown =
             motion::arrive("sb-mode", rail, motion::normal(cx), &motion::enter(cx), window, cx);
-        let links: Vec<AnyElement> = self
-            .arranged
-            .links()
-            .into_iter()
-            .filter_map(|l| {
-                let active = !player && l.page().is_some_and(|p| p == page);
-                self.nav_item(l, active, window, cx)
-            })
-            .collect();
+        let material = crate::theme::extra(cx).material;
+        let mut active_ix = None;
+        let mut links: Vec<AnyElement> = Vec::new();
+        for l in self.arranged.links() {
+            let active = !player && l.page().is_some_and(|p| p == page);
+            if let Some(el) = self.nav_item(l, active, window, cx) {
+                if active {
+                    active_ix = Some(links.len());
+                }
+                links.push(el);
+            }
+        }
+        let nav_pill = material.then(|| {
+            let last = window.use_keyed_state("sidebar-nav-last", cx, |_, _| 0usize);
+            if let Some(i) = active_ix {
+                if *last.read(cx) != i {
+                    last.update(cx, |v, _| *v = i);
+                }
+            }
+            let target_y = *last.read(cx) as f32 * 44. + 4.;
+            let y = gpui_base::spring(
+                "sidebar-nav-pill",
+                target_y,
+                gpui_component::material::DEFAULT_SPATIAL,
+                window,
+                cx,
+            );
+            let shown = gpui_component::material::spring_effects(
+                "sidebar-nav-pill-on",
+                active_ix.is_some(),
+                window,
+                cx,
+            );
+            div()
+                .absolute()
+                .top(px(y))
+                .left_0()
+                .w_full()
+                .h(px(40.))
+                .rounded(px(20.))
+                .bg(cx.theme().secondary)
+                .opacity(shown)
+        });
         // Each link carries the 4 px over it, so it takes them along as it folds away.
-        let nav_items = div().mt_1().flex().flex_col().children(links);
+        let nav_items = div().relative().mt_1().flex().flex_col().children(nav_pill).children(links);
         let rows =
             list(self.list.clone(), cx.processor(|this, ix, window, cx| this.row(ix, window, cx)))
                 .size_full()

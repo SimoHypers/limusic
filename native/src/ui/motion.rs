@@ -54,11 +54,6 @@ pub fn card_curve() -> Easing {
     curve(0.25, 0.1, 0.25, 1.)
 }
 
-/// Material You's `cubic-bezier(0.2, 0, 0, 1)`: its corners squeezing, its thumbs growing (D130).
-pub fn material_curve() -> Easing {
-    curve(0.2, 0., 0., 1.)
-}
-
 /// A lyric line lighting up under the pointer (`LyricsView.svelte`: 500 ms on [`line_curve`]).
 pub const LINE_HOVER: Duration = Duration::from_millis(500);
 

@@ -1,23 +1,55 @@
-//! LIMUSIC: Material You's shapes (the app's D130), for the controls that draw them while
-//! [`crate::Theme::material`] is set: corners that squeeze under a press, and what follows a
-//! press or a state on Material's curve.
+//! LIMUSIC: Material 3 Expressive shapes and spring motion (the app's D130), for controls drawn
+//! while [`crate::Theme::material`] is set.
 
 use std::time::Duration;
 
 use gpui::{App, ElementId, Entity, InteractiveElement, MouseButton, Window};
-use gpui_base::{Easing, ReducedMotion, Transition};
+use gpui_base::{Easing, Spring};
+
+/// AndroidX M3 Expressive fast spatial spring (damping 0.6, stiffness 800).
+pub const FAST_SPATIAL: Spring = Spring::new(Duration::from_millis(222)).with_damping(0.6);
+
+/// AndroidX M3 Expressive default spatial spring (damping 0.8, stiffness 380).
+pub const DEFAULT_SPATIAL: Spring = Spring::new(Duration::from_millis(322)).with_damping(0.8);
+
+/// AndroidX M3 Expressive fast effects spring (damping 1.0, stiffness 3800, no overshoot).
+pub const FAST_EFFECTS: Spring = Spring::new(Duration::from_millis(102)).with_damping(1.0);
 
 /// Material's `cubic-bezier(0.2, 0, 0, 1)`.
 pub fn curve() -> Easing {
     Easing::cubic_bezier(0.2, 0., 0., 1.).expect("a valid curve")
 }
 
-/// 0..1 following `on` over `ms` on [`curve`]. Shapes, not travel: reduced motion keeps it.
+/// 0..1 spatial morph on the M3E fast spatial spring (slight bounce).
+pub fn spring_fast(id: impl Into<ElementId>, on: bool, window: &mut Window, cx: &mut App) -> f32 {
+    gpui_base::spring(id.into(), if on { 1f32 } else { 0. }, FAST_SPATIAL, window, cx)
+}
+
+/// 0..1 spatial morph on the M3E default spatial spring.
+pub fn spring_default(
+    id: impl Into<ElementId>,
+    on: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    gpui_base::spring(id.into(), if on { 1f32 } else { 0. }, DEFAULT_SPATIAL, window, cx)
+}
+
+/// 0..1 color/opacity effect on the M3E fast effects spring (critically damped, clamped 0..1).
+pub fn spring_effects(
+    id: impl Into<ElementId>,
+    on: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    gpui_base::spring(id.into(), if on { 1f32 } else { 0. }, FAST_EFFECTS, window, cx)
+        .clamp(0., 1.)
+}
+
+/// 0..1 following `on` on an M3E spatial spring chosen from the caller's nominal timing.
 pub fn ease(id: impl Into<ElementId>, on: bool, ms: u64, window: &mut Window, cx: &mut App) -> f32 {
-    let policy = Transition::new(Duration::from_millis(ms))
-        .easing(curve())
-        .reduced_motion(ReducedMotion::Continue);
-    gpui_base::transition(id.into(), if on { 1f32 } else { 0. }, policy, window, cx)
+    let policy = if ms <= 220 { FAST_SPATIAL } else { DEFAULT_SPATIAL };
+    gpui_base::spring(id.into(), if on { 1f32 } else { 0. }, policy, window, cx)
 }
 
 /// A left press on an element, held until it is let go, wherever that is.

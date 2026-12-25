@@ -285,13 +285,21 @@ impl Settings {
             set_theme(&st, theme::MODE_KEY, id, cx);
             redraw(&view, cx);
         });
-        let theme_rows = vec![
+        let mut theme_rows = vec![
             Row::new("settings.sections.theme").untitled().below(self.presets(cx)),
             Row::new("settings.themes.mode")
                 .hint("settings.themes.mode_hint")
                 .wide_desc()
                 .below(div().flex().child(mode)),
         ];
+        if preset == "material" {
+            theme_rows.push(
+                Row::new("settings.themes.material_scheme")
+                    .hint("settings.themes.material_scheme_hint")
+                    .wide_desc()
+                    .below(self.material_schemes(cx)),
+            );
+        }
 
         let saved = theme::custom();
         // While a song's cover colours the app, the swatches do not show: say so (the web's note).
@@ -584,6 +592,7 @@ impl Settings {
             let (bg, primary) = theme::swatch(id, dark);
             motion::hovered(("preset", i), move |h, _, cx| {
                 let theme = cx.theme();
+                let material = theme::extra(cx).material;
                 let (fg, muted, wash, primary_c, border) = (
                     theme.foreground,
                     theme.muted_foreground,
@@ -604,7 +613,19 @@ impl Settings {
                     .cursor_pointer()
                     .text_sm()
                     .map(|d| {
-                        if on {
+                        if material {
+                            if on {
+                                d.border_color(theme.transparent)
+                                    .bg(theme.secondary)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.secondary_foreground)
+                            } else {
+                                let hover = crate::m3::state_layer(wash, fg, crate::m3::STATE_HOVER);
+                                d.border_color(theme.transparent)
+                                    .bg(motion::mix(wash, hover, h.t))
+                                    .text_color(fg)
+                            }
+                        } else if on {
                             d.border_color(primary_c)
                                 .bg(primary_c.opacity(0.1))
                                 .font_weight(FontWeight::MEDIUM)
@@ -623,6 +644,60 @@ impl Settings {
                             this.reseat(window, cx);
                             cx.notify();
                         });
+                    });
+                h.track(el).into_any_element()
+            })
+        });
+        div().flex().flex_wrap().gap_2().children(chips).into_any_element()
+    }
+
+    fn material_schemes(&self, cx: &mut Context<Self>) -> AnyElement {
+        let saved = theme::custom();
+        let current = saved.material_scheme.unwrap_or_default();
+        let dark = cx.theme().is_dark();
+        let view = cx.entity().downgrade();
+        let chips = crate::m3::Variant::ALL.into_iter().enumerate().map(|(i, variant)| {
+            let on = variant == current;
+            let (st, view) = (self.state.clone(), view.clone());
+            let (bg, primary) = theme::m3_swatch(variant, &saved, dark);
+            motion::hovered(("m3-scheme", i), move |h, _, cx| {
+                let theme = cx.theme();
+                let (fg, wash) = (theme.foreground, theme.muted);
+                let el = div()
+                    .id(("m3-scheme", i))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .py(px(6.))
+                    .pl_2()
+                    .pr(px(14.))
+                    .rounded(theme::radius_4xl())
+                    .border_1()
+                    .cursor_pointer()
+                    .text_sm()
+                    .map(|d| {
+                        if on {
+                            d.border_color(theme.transparent)
+                                .bg(theme.secondary)
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.secondary_foreground)
+                        } else {
+                            let hover = crate::m3::state_layer(wash, fg, crate::m3::STATE_HOVER);
+                            d.border_color(theme.transparent)
+                                .bg(motion::mix(wash, hover, h.t))
+                                .text_color(fg)
+                        }
+                    })
+                    .child(theme::split_dot(bg, primary, px(16.), fg.opacity(0.2)))
+                    .child(variant.label())
+                    .on_click(move |_, _, cx| {
+                        let value = if variant == crate::m3::Variant::default() {
+                            ""
+                        } else {
+                            variant.as_str()
+                        };
+                        set_theme(&st, theme::MATERIAL_SCHEME_KEY, value, cx);
+                        redraw(&view, cx);
                     });
                 h.track(el).into_any_element()
             })
@@ -1271,6 +1346,7 @@ impl Settings {
             theme::RADIUS_KEY,
             theme::SANS_KEY,
             theme::HEADING_KEY,
+            theme::MATERIAL_SCHEME_KEY,
         ] {
             self.state.db.set_setting(key, "");
         }

@@ -169,27 +169,21 @@ impl Render for Wave {
         let fill = theme.primary;
         let rest = if self.art { gpui::white().opacity(0.35) } else { theme.secondary };
         let id = ElementId::from(("wave", cx.entity_id()));
-        let curve = motion::material_curve();
-        let hover = motion::follow(
+        let hover = gpui_component::material::spring_fast(
             motion::key(id.clone(), "hover"),
             self.hovered,
-            motion::HOVER,
-            curve.clone(),
-            false,
             window,
             cx,
         );
-        let press = motion::follow(
+        let press = gpui_component::material::spring_fast(
             motion::key(id.clone(), "press"),
             self.held,
-            motion::HOVER,
-            curve,
-            false,
             window,
             cx,
         );
-        // `scaleY(1.12)` under the pointer, `scaleX(1.35) scaleY(1.18)` held.
-        let (sx, sy) = (1. + 0.35 * press, 1. + 0.12 * hover.max(press) + 0.06 * press);
+        // M3E slider handle: thins from 4px to 2px while pressed and grows slightly on hover/press.
+        let sx = (1. - 0.5 * press).max(0.4);
+        let sy = (1. + 0.12 * hover.max(press) + 0.06 * press).max(0.5);
         let (look, amp, phase) = (self.look, self.amp, self.phase);
         let x0 = (look.stroke / 2.).ceil();
         div()
@@ -256,6 +250,10 @@ fn paint(
     }
 
     let mut solid = PathBuilder::fill();
+    // M3E stop indicator dot at the end of the inactive track.
+    if ux2 > ux1 + look.stroke * 2.5 {
+        capsule(&mut solid, at(ux2, cy), at(ux2, cy), r);
+    }
     let x1 = thumb_x - gap;
     if x1 > left + 0.5 {
         // Smoothstep, so the swell eases at both ends.
