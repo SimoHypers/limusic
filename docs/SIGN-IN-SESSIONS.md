@@ -58,7 +58,9 @@ copy in SQLite.
 
 The app has no webview of its own. It signs in through `limusic-login`
 (`crates/login`), a small program next to the app binary that opens the sign-in window on
-this profile, prints the youtube.com cookies to the app over a pipe and exits. If the window
+this profile, prints the youtube.com cookies to the app over a pipe and exits. On Windows it stays another
+35 seconds, hidden: WebView2 writes cookies to disk every 30 seconds and drops the unwritten ones
+when it closes, which left this profile on the session before the sign-in. If the window
 cannot open (no WebKitGTK or WebView2), the app offers to sign in with a pasted `Cookie` header
 instead.
 
@@ -93,9 +95,9 @@ a backup. The window only gets display fields plus opaque selectors (`id`, `sele
   the `session_cookie` projection *and* the account's own row, so a switch away and back, or a
   restart, never revives a dead cookie. A half-hourly `account_menu` ping keeps the jar rolling
   while the app is idle, since rotation only happens on requests the app actually makes. If
-  YouTube rejects the session outright, `refresh_session` re-mints it from the login webview, but
-  only when that webview still holds the same Google account, so healing can never move the app to
-  a different account behind the user's back.
+  YouTube rejects the session outright, or the ping comes back signed out, `heal_session` re-mints
+  it from the login webview, but only when that webview still holds the same Google account, so
+  healing can never move the app to a different account behind the user's back.
 - **Add account** (`login_webview` with `add_account: true`): webview signed out of Google, then
   Google's `accounts.google.com/AddSession` screen. If the cookie store cannot be cleared the flow
   stops with a `login-error` rather than signing in as the account already there.

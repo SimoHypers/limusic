@@ -1674,19 +1674,24 @@ impl AppState {
             return;
         }
         let Some(client) = self.clients.get(innertube::METADATA_CLIENT) else { return };
-        match self.it.account_menu(client).await {
+        let answer = self.it.account_menu(client).await;
+        let live = self.it.cookie().and_then(|c| crate::db::account_key(&c));
+        if live.as_deref() != Some(active.as_str())
+            || self.db.get_setting("active_account").as_deref() != Some(active.as_str())
+        {
+            return;
+        }
+        match answer {
             Ok(info) if info.name.is_some() => {
-                let live = self.it.cookie().and_then(|c| crate::db::account_key(&c));
-                if live.as_deref() != Some(active.as_str())
-                    || self.db.get_setting("active_account").as_deref() != Some(active.as_str())
-                {
-                    return;
-                }
                 self.persist_visitor_data(info.visitor_data.as_deref());
                 self.sync_active_account();
                 tracing::debug!("session keep-alive successful");
             }
-            Ok(_) => tracing::warn!("session keep-alive: the session did not authenticate"),
+            // A 200 without the account header, so the transport saw nothing wrong.
+            Ok(_) => {
+                tracing::warn!("session keep-alive: the session did not authenticate");
+                self.it.reject_session();
+            }
             Err(error) => tracing::warn!(%error, "session keep-alive failed"),
         }
     }

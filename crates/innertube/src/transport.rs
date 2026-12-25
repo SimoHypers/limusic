@@ -310,9 +310,10 @@ impl InnerTube {
         self.cookie_changed.clone()
     }
 
-    /// The session no longer authenticates. Both callers (transport 401/403 and the logged-out
-    /// browse payload) route through here so the healer hears about either one.
-    pub(crate) fn reject_session(&self) -> Error {
+    /// The session no longer authenticates. Every place that finds out (transport 401/403, the
+    /// logged-out browse payload, the app's keep-alive) routes through here so the healer hears
+    /// about it.
+    pub fn reject_session(&self) -> Error {
         self.session_rejected.notify_one();
         Error::SessionExpired
     }
