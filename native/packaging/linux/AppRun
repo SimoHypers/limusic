@@ -14,13 +14,19 @@ BIN="$HERE/usr/bin/limusic-native"
 # With --self-check it is the classic app testing a download (S4), which shows the loader's own line
 # if it sees one, else the last: it gets the dialog's words instead, on one line, and no dialog.
 CHECK=
-if [ "$1" = --self-check ]; then
-  CHECK=1
-  "$BIN" --self-check 2>/dev/null
-else
-  "$BIN" "$@"
+[ "$1" != --self-check ] || CHECK=1
+start() {
+  if [ -n "$CHECK" ]; then "$BIN" --self-check 2>/dev/null; else "$BIN" "$@"; fi
+  status=$?
+}
+start "$@"
+# A system without a package manager of its own has mpv from Homebrew, where the loader does not
+# look. This folder links to that libmpv alone: it finds its own libraries, the rest stay the
+# system's (#1044).
+if [ "$status" = 127 ] && [ -e "$HERE/usr/lib/homebrew/libmpv.so.2" ]; then
+  export LD_LIBRARY_PATH="$HERE/usr/lib/homebrew${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  start "$@"
 fi
-status=$?
 have_glibc=
 old_glibc() {
   have_glibc="$(getconf GNU_LIBC_VERSION 2>/dev/null | cut -d' ' -f2)"
@@ -38,7 +44,7 @@ package() {
   case "$1:$2" in
     apt:libmpv.so.2 | zypper:libmpv.so.2) echo libmpv2 ;;
     dnf:libmpv.so.2) echo mpv-libs ;;
-    pacman:libmpv.so.2) echo mpv ;;
+    pacman:libmpv.so.2 | brew:libmpv.so.2) echo mpv ;;
     # Arch moved to OpenSSL 4 and keeps 3 as its own package.
     pacman:libssl.so.3 | pacman:libcrypto.so.3) echo openssl-3 ;;
     apt:libxkbcommon-x11.so.0 | zypper:libxkbcommon-x11.so.0) echo libxkbcommon-x11-0 ;;
@@ -57,6 +63,7 @@ manager() {
     *" fedora "* | *" rhel "*) echo dnf ;;
     *" arch "*) echo pacman ;;
     *suse*) echo zypper ;;
+    *) [ ! -x /home/linuxbrew/.linuxbrew/bin/brew ] || echo brew ;;
   esac
 }
 
@@ -67,6 +74,7 @@ install_line() {
     dnf) if [ -e /run/ostree-booted ]; then echo "rpm-ostree install --apply-live $2"; else echo "sudo dnf install $2"; fi ;;
     pacman) echo "sudo pacman -S $2" ;;
     zypper) echo "sudo zypper install $2" ;;
+    brew) echo "brew install $2" ;;
   esac
 }
 

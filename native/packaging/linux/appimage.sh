@@ -32,6 +32,9 @@ glibc="$(grep -aoE 'GLIBC_2\.[0-9]+(\.[0-9]+)?' "$BIN/limusic-native" | cut -d_ 
 [ -n "$glibc" ] || { echo "no glibc version found in limusic-native" >&2; exit 1; }
 sed "s/@GLIBC@/$glibc/" "$HERE/AppRun" > "$app/AppRun"
 chmod 755 "$app/AppRun"
+# For AppRun's second try, on a system whose mpv is Homebrew's: a link, dangling anywhere else.
+mkdir -p "$app/usr/lib/homebrew"
+ln -s /home/linuxbrew/.linuxbrew/lib/libmpv.so.2 "$app/usr/lib/homebrew/"
 cp "$HERE/limusic-native.desktop" "$app/"
 cp "$HERE/../../../assets/icons/128x128@2x.png" "$app/limusic-native.png"
 ln -s limusic-native.png "$app/.DirIcon"
