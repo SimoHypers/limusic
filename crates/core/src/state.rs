@@ -7662,7 +7662,7 @@ fn merge_radio(
 /// What the skip toast blames. "unavailable" is right for a video YouTube would not serve, and
 /// wrong for an upload: the file is still there, the session is what failed. Issue #71.
 ///
-/// `Unreachable` and `SignInRequired` no longer reach here: `ResolveError::affects_every_track`
+/// The outages and `SignInRequired` no longer reach here: `ResolveError::affects_every_track`
 /// stops both call sites before they skip anything, because neither says anything about the track.
 fn skip_reason(e: &ResolveError) -> &'static str {
     match e {

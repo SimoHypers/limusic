@@ -238,6 +238,7 @@
 	},
 	"errors": {
 		"unreachable": "Can't reach YouTube Music. Check your connection.",
+		"streams_unreachable": "YouTube's audio servers didn't answer. Check your connection, VPN or firewall, then press play.",
 		"offline_title": "No connection",
 		"offline_body": "Limusic can't reach YouTube Music. Check your internet connection, then try again.",
 		"generic_title": "Something went wrong"
