@@ -436,8 +436,11 @@ impl SearchPage {
 
     /// The next page of `cat`'s own search, or its first: one at a time.
     fn load(&mut self, cat: Cat, cx: &mut Context<Self>) {
+        // While a new search is out, what is `found` is the last one's: a page of that would land in
+        // this one's feed.
+        let found = self.found.is_some() && self.searched == self.latest;
         let (run, feed) = (self.run, &mut self.feeds[cat as usize]);
-        if cat == Cat::All || self.found.is_none() || feed.loading || !feed.open() {
+        if cat == Cat::All || !found || feed.loading || !feed.open() {
             return;
         }
         feed.loading = true;
@@ -604,7 +607,9 @@ impl SearchPage {
     pub(super) fn layout(&mut self) {
         let mut rows = vec![Row::Field];
         let found = self.found.as_ref().filter(|_| !self.searching && self.error.is_none());
-        let some = found.is_some_and(|f| !nothing_in(f) || !self.videos.is_empty());
+        let some = found.is_some_and(|f| {
+            !nothing_in(f) || !self.song_rows.is_empty() || !self.videos.is_empty()
+        });
         if (some || self.searching) && self.related.as_ref().is_none_or(|r| !r.is_empty()) {
             rows.push(Row::Related);
         }

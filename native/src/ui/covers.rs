@@ -202,6 +202,8 @@ impl Asset for Collage {
             for cover in all {
                 match cover.await {
                     Ok(art) => arts.push(art),
+                    // One that may pass on a retry outranks a 404, which is final.
+                    Err(ImageCacheError::BadStatus { .. }) if failed.is_some() => {}
                     Err(e) => failed = Some(e),
                 }
             }

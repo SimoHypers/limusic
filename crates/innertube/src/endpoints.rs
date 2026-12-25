@@ -260,8 +260,8 @@ impl InnerTube {
         Ok(browse::parse_search_cards(&self.search_continuation(client, token).await?))
     }
 
-    /// `search` with a paging token, in the query as every `ctoken` is. Anonymous like the page
-    /// before it, and it names no query, so nothing here can reach a search history.
+    /// `search` with a paging token, in the query as every `ctoken` is. Anonymous, for the token of
+    /// a search that recorded no history; it names no query, so nothing here can reach one either.
     async fn search_continuation(
         &self,
         client: &YouTubeClient,
