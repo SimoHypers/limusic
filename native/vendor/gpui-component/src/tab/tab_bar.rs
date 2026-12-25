@@ -214,10 +214,11 @@ impl TabBar {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<(AnyElement, u64)> {
-        let has_indicator = matches!(
-            self.variant,
-            TabVariant::Segmented | TabVariant::Pill | TabVariant::Underline
-        );
+        let has_indicator = match self.variant {
+            TabVariant::Segmented => cx.theme().material.is_none(),
+            TabVariant::Pill | TabVariant::Underline => true,
+            _ => false,
+        };
         let num_tabs = self.children.len();
         let selected_ix = self.selected_index.unwrap_or(usize::MAX);
 
@@ -253,17 +254,22 @@ impl TabBar {
         // switched again mid-slide is redirected from where the indicator
         // actually is rather than restarted from the tab it left.
         let indicator_key = format!("{}-tab-indicator", self.id);
+        let motion_spring = if cx.theme().material.is_some() {
+            crate::material::DEFAULT_SPATIAL
+        } else {
+            cx.theme().motion_tokens().spring_move
+        };
         let left = spring(
             (indicator_key.clone(), "left"),
             to_left,
-            cx.theme().motion_tokens().spring_move,
+            motion_spring,
             window,
             cx,
         );
         let width = spring(
             (indicator_key, "width"),
             to_width,
-            cx.theme().motion_tokens().spring_move,
+            motion_spring,
             window,
             cx,
         );
@@ -412,19 +418,23 @@ impl RenderOnce for TabBar {
                 (cx.theme().transparent.into(), padding, px(4.))
             }
             TabVariant::Segmented => {
-                // LIMUSIC: the web's tabs list is `p-[3px]`, its picker `p-0.5`.
-                let padding_x = match self.size {
-                    Size::XSmall | Size::Small => px(2.),
-                    _ => px(3.),
-                };
-                let padding = Edges {
-                    left: padding_x,
-                    right: padding_x,
-                    ..Default::default()
-                };
+                if cx.theme().material.is_some() {
+                    (cx.theme().transparent.into(), Edges::all(px(0.)), px(2.))
+                } else {
+                    // LIMUSIC: the web's tabs list is `p-[3px]`, its picker `p-0.5`.
+                    let padding_x = match self.size {
+                        Size::XSmall | Size::Small => px(2.),
+                        _ => px(3.),
+                    };
+                    let padding = Edges {
+                        left: padding_x,
+                        right: padding_x,
+                        ..Default::default()
+                    };
 
-                // LIMUSIC: the web's segments touch.
-                (cx.theme().tokens.tab_bar_segmented.into(), padding, px(0.))
+                    // LIMUSIC: the web's segments touch.
+                    (cx.theme().tokens.tab_bar_segmented.into(), padding, px(0.))
+                }
             }
             TabVariant::Underline => {
                 // This gap is same as the tab inner_paddings
@@ -452,10 +462,11 @@ impl RenderOnce for TabBar {
             _ => px(0.),
         };
 
-        let has_indicator = matches!(
-            self.variant,
-            TabVariant::Segmented | TabVariant::Pill | TabVariant::Underline
-        );
+        let has_indicator = match self.variant {
+            TabVariant::Segmented => cx.theme().material.is_none(),
+            TabVariant::Pill | TabVariant::Underline => true,
+            _ => false,
+        };
         let num_tabs = self.children.len();
 
         // Bounds tracking for tab indicator animation.
@@ -539,6 +550,8 @@ impl RenderOnce for TabBar {
             tab.indicator_active = has_indicator;
             tab.indicator_ready = indicator_ready;
             tab.indicator_epoch = indicator_epoch;
+            tab.group_count = num_tabs;
+            tab.bar_id = Some(self.id.clone());
             tab.hovered = hovered_ix == Some(ix);
             tab.separator = self.variant == TabVariant::Folder
                 && ix + 1 < num_tabs

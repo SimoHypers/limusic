@@ -230,26 +230,30 @@ impl RenderOnce for Switch {
         // at the default size): 44x26 with a 2px border, off a muted track ringed in the outline
         // under a small outline thumb, on a primary track under a full thumb in
         // primary-foreground; a press grows the thumb.
-        let material = cx
-            .theme()
-            .material
-            .filter(|_| matches!(self.size, Size::Medium))
-            .map(|outline| {
-                let id = self.id.clone();
-                let press = crate::material::Press::new((id.clone(), "m3-press"), window, cx);
-                let t = crate::material::ease((id.clone(), "m3"), checked, 200, window, cx);
-                let p = crate::material::ease((id, "m3-pressed"), press.on, 200, window, cx);
-                let theme = cx.theme();
-                let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
-                // Even sides at rest: a quad snaps to whole pixels, and an odd one sits off centre.
-                let side = lerp(lerp(14., 17., p), lerp(18., 20., p), t);
-                // Its centre inside the border (an absolute child starts there): 40x22.
-                let x = lerp(11., 29., t) - side / 2.;
-                let fill = self.color.unwrap_or(theme.primary).mix_oklab(theme.muted, t);
-                let ring = theme.primary.mix_oklab(outline, t);
-                let knob = theme.primary_foreground.mix_oklab(outline, t);
-                (press, fill, ring, knob, side, x)
-            });
+        let material = cx.theme().material.and_then(|outline| {
+            let (track_w, track_h, off, off_p, on, on_p) = match self.size {
+                Size::Medium => (44., 26., 14., 17., 18., 20.),
+                Size::Small => (36., 22., 10., 13., 14., 16.),
+                _ => return None,
+            };
+            let id = self.id.clone();
+            let press = crate::material::Press::new((id.clone(), "m3-press"), window, cx);
+            let t = crate::material::spring_fast((id.clone(), "m3"), checked, window, cx);
+            let p = crate::material::spring_fast((id.clone(), "m3-pressed"), press.on, window, cx);
+            let c = crate::material::spring_effects((id, "m3-color"), checked, window, cx);
+            let theme = cx.theme();
+            let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+            // Even sides at rest: a quad snaps to whole pixels, and an odd one sits off centre.
+            let side = lerp(lerp(off, off_p, p), lerp(on, on_p, p), t).max(8.);
+            // Inner box inside the 2px border: pill end centres sit at r and inner_w - r.
+            let inner_w = track_w - 4.;
+            let r = (track_h - 4.) / 2.;
+            let x = lerp(r, inner_w - r, t) - side / 2.;
+            let fill = self.color.unwrap_or(theme.primary).mix_oklab(theme.muted, c);
+            let ring = theme.primary.mix_oklab(outline, c);
+            let knob = theme.primary_foreground.mix_oklab(outline, c);
+            Some((press, track_w, track_h, fill, ring, knob, side, x))
+        });
 
         div().refine_style(&self.style).child(
             BaseSwitch::new(self.id.clone())
@@ -274,35 +278,37 @@ impl RenderOnce for Switch {
                 .items_start()
                 .when(self.label_side.is_left(), |this| this.flex_row_reverse())
                 .map(|this| match material {
-                    Some((press, fill, ring, knob, side, x)) => this.child(press.track(
-                        SwitchTrack::new((self.id.clone(), "track"))
-                            .checked(checked)
-                            .disabled(self.disabled)
-                            .relative()
-                            .w(px(44.))
-                            .h(px(26.))
-                            .flex_shrink_0()
-                            .rounded_full()
-                            .border_2()
-                            .border_color(ring)
-                            .bg(fill)
-                            .styles(|styles| {
-                                styles.disabled(|style| style.bg(fill.opacity(0.5)))
-                            })
-                            .when(is_focused && self.focus_ring_enabled, |this| {
-                                this.focus_ring_style(window, cx)
-                            })
-                            .map(|this| self.tooltip.apply(this))
-                            .child(
-                                SwitchThumb::new(checked)
-                                    .absolute()
-                                    .top(px(11. - side / 2.))
-                                    .left(px(x))
-                                    .size(px(side))
-                                    .rounded_full()
-                                    .bg(knob),
-                            ),
-                    )),
+                    Some((press, track_w, track_h, fill, ring, knob, side, x)) => {
+                        this.child(press.track(
+                            SwitchTrack::new((self.id.clone(), "track"))
+                                .checked(checked)
+                                .disabled(self.disabled)
+                                .relative()
+                                .flex()
+                                .items_center()
+                                .w(px(track_w))
+                                .h(px(track_h))
+                                .flex_shrink_0()
+                                .rounded_full()
+                                .border_2()
+                                .border_color(ring)
+                                .bg(fill)
+                                .styles(|styles| {
+                                    styles.disabled(|style| style.bg(fill.opacity(0.5)))
+                                })
+                                .when(is_focused && self.focus_ring_enabled, |this| {
+                                    this.focus_ring_style(window, cx)
+                                })
+                                .map(|this| self.tooltip.apply(this))
+                                .child(
+                                    SwitchThumb::new(checked)
+                                        .ml(px(x))
+                                        .size(px(side))
+                                        .rounded_full()
+                                        .bg(knob),
+                                ),
+                        ))
+                    }
                     None => this.child(
                     // Switch Bar
                     SwitchTrack::new((self.id.clone(), "track"))

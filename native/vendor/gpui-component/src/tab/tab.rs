@@ -256,7 +256,11 @@ impl TabVariant {
                 ..Default::default()
             },
             TabVariant::Segmented => TabStyle {
-                fg: cx.theme().tab_active_foreground,
+                fg: if selected && cx.theme().material.is_some() {
+                    cx.theme().secondary_foreground
+                } else {
+                    cx.theme().tab_active_foreground
+                },
                 bg: cx.theme().transparent.into(),
                 inner_bg: if selected {
                     cx.theme().tokens.background.into()
@@ -311,7 +315,11 @@ impl TabVariant {
                 ..Default::default()
             },
             TabVariant::Segmented => TabStyle {
-                fg: cx.theme().tab_active_foreground,
+                fg: if cx.theme().material.is_some() {
+                    cx.theme().secondary_foreground
+                } else {
+                    cx.theme().tab_active_foreground
+                },
                 bg: cx.theme().transparent.into(),
                 inner_bg: cx.theme().tokens.background.into(),
                 shadow: true,
@@ -414,6 +422,9 @@ impl TabVariant {
         if *self != TabVariant::Segmented {
             return px(0.);
         }
+        if cx.theme().material.is_some() {
+            return px(999.);
+        }
 
         // LIMUSIC: the web's tabs list is `rounded-4xl` (2.6 radius, a pill at 36px), its
         // segmented picker `rounded-lg`.
@@ -444,11 +455,16 @@ impl TabVariant {
             // has nothing to inset from.
             // LIMUSIC: the web's trigger is `rounded-[calc(var(--radius)*2.6-3px)]`, its
             // picker's button `rounded-md`.
-            TabVariant::Segmented => match size {
-                Size::Small => cx.theme().radius,
-                Size::XSmall => (self.tab_bar_radius(size, cx) - px(2.)).max(px(0.)),
-                _ => (self.tab_bar_radius(size, cx) - px(3.)).max(px(0.)),
-            },
+            TabVariant::Segmented => {
+                if cx.theme().material.is_some() {
+                    return px(999.);
+                }
+                match size {
+                    Size::Small => cx.theme().radius,
+                    Size::XSmall => (self.tab_bar_radius(size, cx) - px(2.)).max(px(0.)),
+                    _ => (self.tab_bar_radius(size, cx) - px(3.)).max(px(0.)),
+                }
+            }
             _ => px(0.),
         }
     }
@@ -535,6 +551,9 @@ fn quarter_circle_to(
 /// picker (`bg-background shadow-sm`).
 pub(super) fn segment_look(size: Size, cx: &App) -> (Hsla, Hsla, bool) {
     let theme = cx.theme();
+    if theme.material.is_some() {
+        return (theme.secondary, theme.transparent, false);
+    }
     match (TabVariant::Segmented.web_tabs(size), theme.is_dark()) {
         (true, true) => (theme.input.opacity(0.3), theme.input, false),
         (true, false) => (theme.background, theme.transparent, false),
@@ -595,6 +614,9 @@ pub struct Tab {
     pub(super) max_width: Option<Pixels>,
     /// LIMUSIC: the caller's horizontal padding inside the tab, see [`Tab::inner_px`].
     inner_px: Option<Pixels>,
+    /// LIMUSIC: total sibling count and bar id for M3E connected segmented button groups.
+    pub(super) group_count: usize,
+    pub(super) bar_id: Option<ElementId>,
     pub(super) on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
 }
 
@@ -651,6 +673,8 @@ impl Default for Tab {
             size: Size::default(),
             max_width: None,
             inner_px: None,
+            group_count: 0,
+            bar_id: None,
             on_click: None,
         }
     }
@@ -813,13 +837,28 @@ impl Sizable for Tab {
 }
 
 impl RenderOnce for Tab {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let mut normal_style = self.variant.normal(cx);
         let mut selected_style = self.variant.selected(cx);
         let mut disabled_style = self.variant.disabled(self.selected, cx);
         let mut hover_style = self.variant.hovered(self.selected, cx);
         if self.disabled {
             hover_style = self.variant.disabled(self.selected, cx);
+        }
+        let m3_connected = self.variant == TabVariant::Segmented && cx.theme().material.is_some();
+        if m3_connected {
+            let theme = cx.theme();
+            let hover_bg = theme.muted.blend(gpui::Hsla { a: 0.08, ..theme.foreground });
+            normal_style.bg = theme.muted.into();
+            normal_style.fg = theme.foreground;
+            hover_style.bg = hover_bg.into();
+            hover_style.fg = theme.foreground;
+            hover_style.inner_bg = theme.transparent.into();
+            selected_style.bg = theme.secondary.into();
+            selected_style.fg = theme.secondary_foreground;
+            selected_style.inner_bg = theme.transparent.into();
+            selected_style.shadow = false;
+            disabled_style.bg = theme.muted.opacity(0.5).into();
         }
         let tab_bar_prefix = self.tab_bar_prefix.unwrap_or_default();
         if !tab_bar_prefix {
@@ -977,7 +1016,40 @@ impl RenderOnce for Tab {
             inner_content.into_any_element()
         };
 
-        self.base
+        let m3_corners = if m3_connected {
+            let pill_r = px(f32::from(height) * 0.5);
+            let inner_r = px(8.).min(pill_r);
+            let (l_outer, r_outer) = if self.group_count <= 1 {
+                (pill_r, pill_r)
+            } else if self.ix == 0 {
+                (pill_r, inner_r)
+            } else if self.ix + 1 == self.group_count {
+                (inner_r, pill_r)
+            } else {
+                (inner_r, inner_r)
+            };
+            let bar = self.bar_id.clone().unwrap_or_else(|| "seg".into());
+            let sel_key = ElementId::Name(format!("{bar}-{}-sel", self.ix).into());
+            let press_key = ElementId::Name(format!("{bar}-{}-press", self.ix).into());
+            let sq_key = ElementId::Name(format!("{bar}-{}-sq", self.ix).into());
+            let sel_t = crate::material::spring_fast(sel_key, self.selected, window, cx)
+                .clamp(0., 1.);
+            let press = crate::material::Press::new(press_key, window, cx);
+            let press_t = if self.disabled {
+                0.
+            } else {
+                crate::material::spring_fast(sq_key, press.on, window, cx)
+            };
+            let l_rest = l_outer + (pill_r - l_outer) * sel_t;
+            let r_rest = r_outer + (pill_r - r_outer) * sel_t;
+            let l = (l_rest + (inner_r - l_rest) * press_t).max(px(0.));
+            let r = (r_rest + (inner_r - r_rest) * press_t).max(px(0.));
+            Some((l, r, press))
+        } else {
+            None
+        };
+
+        let el = self.base
             .id(self.ix)
             .selected(self.selected)
             .disabled(self.disabled)
@@ -1028,7 +1100,10 @@ impl RenderOnce for Tab {
             })
             // LIMUSIC: the web's triggers are `font-medium`.
             .when(segment || self.variant == TabVariant::Underline, |this| this.font_medium())
-            .rounded(radius)
+            .map(|this| match &m3_corners {
+                Some((l, r, _)) => this.rounded_tl(*l).rounded_bl(*l).rounded_tr(*r).rounded_br(*r),
+                None => this.rounded(radius),
+            })
             .when(folder, |this| {
                 this.px(metrics.padding_x).pb(metrics.top_padding)
             })
@@ -1048,14 +1123,18 @@ impl RenderOnce for Tab {
                 if self.selected || self.disabled {
                     return this;
                 }
-                this.text_color(hover_style.fg)
+                let styled = this
+                    .text_color(hover_style.fg)
                     .bg(hover_style.bg)
                     .border_l(hover_style.borders.left)
                     .border_r(hover_style.borders.right)
                     .border_t(hover_style.borders.top)
                     .border_b(hover_style.borders.bottom)
-                    .border_color(hover_style.border_color)
-                    .rounded(radius)
+                    .border_color(hover_style.border_color);
+                match &m3_corners {
+                    Some((l, r, _)) => styled.rounded_tl(*l).rounded_bl(*l).rounded_tr(*r).rounded_br(*r),
+                    None => styled.rounded(radius),
+                }
             })
             .when(folder && self.selected, |this| {
                 this.child(folder_tab_shape(
@@ -1129,7 +1208,11 @@ impl RenderOnce for Tab {
             })
             .when_some(self.on_click.clone(), |this, on_click| {
                 this.on_click(move |event, window, cx| on_click(event, window, cx))
-            })
+            });
+        match m3_corners {
+            Some((_, _, press)) => press.track(el),
+            None => el,
+        }
     }
 }
 

@@ -570,7 +570,7 @@ pub(super) fn dialog_footer_icon(
 /// `rounded-4xl`: a pill at the default roundness, following the setting; a caller can override.
 pub(super) fn button(id: impl Into<gpui::ElementId>) -> Button {
     // Material You's `[data-slot='button']`: 20px corners that squeeze to 10 while pressed (D130).
-    Button::new(id).cursor_pointer().rounded(theme::radius_4xl()).squeeze(Some((px(20.), px(10.))))
+    Button::new(id).cursor_pointer().rounded(theme::radius_4xl()).squeeze(Some((px(20.), px(8.))))
 }
 
 /// A filter chip (`chipClass` on Home and Search): tinted at rest, the primary when on.
@@ -651,8 +651,8 @@ pub(super) fn icon_button(
 
 /// The app's range input (`input.range` in layout.css): a 4px track filled with the primary color
 /// up to the value, a 12px thumb that shows on hover and while `held`. Holds its presses, like a
-/// button. Material You's (D130): a 6px track in primary and secondary, its thumb a 4x18 pill ringed
-/// in the card's colour, always there, growing under the pointer and while held.
+/// button. Material You (D130): split track with a gap around a vertical pill handle and a
+/// trailing stop dot.
 pub(super) fn range(
     id: &'static str,
     state: &Entity<SliderState>,
@@ -704,47 +704,41 @@ pub(super) fn range_in(
         });
         return body(id, state, disabled, 4., fill, rest, pct, knob).into_any_element();
     }
-    // Over a picture the track keeps its 4px (`:not(.on-art)`); the thumb is Material's.
     let track = if art.is_some() { 4. } else { 6. };
-    let ring = Hsla { a: 1., ..theme::extra(cx).card };
+    let gap = if art.is_some() { 4.5 } else { 5. };
     let state = state.clone();
     motion::hovered(id, move |hover, window, cx| {
-        let press = motion::follow(
+        let held_state = gpui_component::material::Press::new(motion::key(id, "held"), window, cx);
+        let press = gpui_component::material::spring_fast(
             motion::key(id, "press"),
-            held,
-            motion::HOVER,
-            motion::material_curve(),
-            false,
+            !disabled && held_state.on,
             window,
             cx,
         );
-        let grow = hover.follow("grow", motion::HOVER, motion::material_curve(), false, window, cx);
-        // `scaleY(1.12)` under the pointer, `scaleX(1.35) scaleY(1.18)` held; the ring is a 2px
-        // `box-shadow` round it.
-        let (w, h) = (4. * (1. + 0.35 * press), 18. * (1. + 0.12 * grow.max(press) + 0.06 * press));
-        let knob = (!disabled && thumb).then(|| {
-            SliderThumb::new(&state)
-                .absolute()
-                .top(px((track - h) / 2. - 2.))
-                .left(relative(pct))
-                .ml(px(-w / 2. - 2.))
-                .w(px(w + 4.))
-                .h(px(h + 4.))
-                .rounded_full()
-                .border_2()
-                .border_color(ring)
-                .bg(fill)
-        });
-        hover
-            .track(body(id, &state, disabled, track, fill, rest, pct, knob).id(id))
-            .into_any_element()
+        let grow = gpui_component::material::spring_fast(
+            motion::key(id, "grow"),
+            !disabled && hover.on,
+            window,
+            cx,
+        );
+        let spec = MaterialSlider {
+            track,
+            gap,
+            handle_w: (4. * (1. - 0.5 * press)).max(2.),
+            handle_h: (18. * (1. + 0.12 * grow.max(press) + 0.06 * press)).max(12.),
+            thumb: !disabled && thumb,
+            fill,
+            rest,
+            pct,
+        };
+        let el = material_body(id, &state, disabled, 22., spec).id(id);
+        hover.track(held_state.track(el)).into_any_element()
     })
     .into_any_element()
 }
 
-/// shadcn's `<Slider>` (Settings, the sound effects): [`range`], but Material You's (D130) is a
-/// 12px secondary track filled in primary, its thumb a 6x22 primary pill bordered in the card's
-/// colour.
+/// Settings and sound-effects slider: [`range`], with a 12px split track and 22px handle under
+/// Material You (D130).
 pub(super) fn slider(
     id: &'static str,
     state: &Entity<SliderState>,
@@ -757,20 +751,195 @@ pub(super) fn slider(
     }
     let theme = cx.theme();
     let pct = state.read(cx).percentage().end;
-    let knob = (!disabled).then(|| {
-        SliderThumb::new(state)
-            .absolute()
-            .top(px(-5.))
-            .left(relative(pct))
-            .ml(px(-3.))
-            .w(px(6.))
-            .h(px(22.))
-            .rounded_full()
-            .border_2()
-            .border_color(Hsla { a: 1., ..theme::extra(cx).card })
-            .bg(theme.primary)
-    });
-    body(id, state, disabled, 12., theme.primary, theme.secondary, pct, knob).into_any_element()
+    let primary = theme.primary;
+    let secondary = theme.secondary;
+    let state = state.clone();
+    motion::hovered(id, move |hover, window, cx| {
+        let held_state = gpui_component::material::Press::new(motion::key(id, "held"), window, cx);
+        let press = gpui_component::material::spring_fast(
+            motion::key(id, "press"),
+            !disabled && held_state.on,
+            window,
+            cx,
+        );
+        let grow = gpui_component::material::spring_fast(
+            motion::key(id, "grow"),
+            !disabled && hover.on,
+            window,
+            cx,
+        );
+        let spec = MaterialSlider {
+            track: 12.,
+            gap: 6.,
+            handle_w: (4. * (1. - 0.5 * press)).max(2.),
+            handle_h: (22. * (1. + 0.1 * grow.max(press))).max(16.),
+            thumb: !disabled,
+            fill: primary,
+            rest: secondary,
+            pct,
+        };
+        let el = material_body(id, &state, disabled, 26., spec).id(id);
+        hover.track(held_state.track(el)).into_any_element()
+    })
+    .into_any_element()
+}
+
+#[derive(Clone, Copy)]
+struct MaterialSlider {
+    track: f32,
+    gap: f32,
+    handle_w: f32,
+    handle_h: f32,
+    thumb: bool,
+    fill: Hsla,
+    rest: Hsla,
+    pct: f32,
+}
+
+fn material_body(
+    id: &'static str,
+    state: &Entity<SliderState>,
+    disabled: bool,
+    box_h: f32,
+    spec: MaterialSlider,
+) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .h(px(box_h))
+        .group(id)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            Slider::new(state)
+                .disabled(disabled)
+                .size_full()
+                .flex()
+                .items_center()
+                .when(!disabled, |s| s.cursor_pointer())
+                .child(
+                    SliderTrack::new(state).disabled(disabled).size_full().child(
+                        SliderIndicator::new(state).relative().size_full().child(
+                            canvas(
+                                |_, _, _| {},
+                                move |b, _, window, _| paint_material_slider(b, spec, window),
+                            )
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full(),
+                        ),
+                    ),
+                ),
+        )
+}
+
+fn paint_material_slider(b: Bounds<Pixels>, spec: MaterialSlider, window: &mut Window) {
+    let left = f32::from(b.left());
+    let right = f32::from(b.right());
+    let w = (right - left).max(0.);
+    if w <= 0.5 {
+        return;
+    }
+    let cy = f32::from(b.center().y);
+    let ty = cy - spec.track / 2.;
+    let outer_r = spec.track / 2.;
+    let inner_r = 2.0_f32.min(outer_r);
+    let pct = spec.pct.clamp(0., 1.);
+
+    // Keep the resting 4px handle flush with the track ends at 0% and 100%.
+    let pad = if spec.thumb { 2.0_f32.min(w / 2.) } else { 0. };
+    let hx = left + pad + (w - pad * 2.).max(0.) * pct;
+
+    if !spec.thumb {
+        let full = Corners::all(px(outer_r));
+        window.paint_quad(
+            gpui::fill(
+                Bounds::new(gpui::point(px(left), px(ty)), gpui::size(px(w), px(spec.track))),
+                spec.rest,
+            )
+            .corner_radii(full),
+        );
+        let active_w = (hx - left).max(0.);
+        if active_w > 0.5 {
+            window.paint_quad(
+                gpui::fill(
+                    Bounds::new(
+                        gpui::point(px(left), px(ty)),
+                        gpui::size(px(active_w), px(spec.track)),
+                    ),
+                    spec.fill,
+                )
+                .corner_radii(full),
+            );
+        }
+        return;
+    }
+
+    let active_end = (hx - spec.gap).clamp(left, right);
+    let active_w = active_end - left;
+    if active_w > 0.5 {
+        window.paint_quad(
+            gpui::fill(
+                Bounds::new(
+                    gpui::point(px(left), px(ty)),
+                    gpui::size(px(active_w), px(spec.track)),
+                ),
+                spec.fill,
+            )
+            .corner_radii(Corners {
+                top_left: px(outer_r),
+                top_right: px(inner_r),
+                bottom_right: px(inner_r),
+                bottom_left: px(outer_r),
+            }),
+        );
+    }
+
+    let inactive_start = (hx + spec.gap).clamp(left, right);
+    let inactive_w = right - inactive_start;
+    if inactive_w > 0.5 {
+        window.paint_quad(
+            gpui::fill(
+                Bounds::new(
+                    gpui::point(px(inactive_start), px(ty)),
+                    gpui::size(px(inactive_w), px(spec.track)),
+                ),
+                spec.rest,
+            )
+            .corner_radii(Corners {
+                top_left: px(inner_r),
+                top_right: px(outer_r),
+                bottom_right: px(outer_r),
+                bottom_left: px(inner_r),
+            }),
+        );
+
+        let stop_d = (spec.track * 0.35).clamp(2.5, 4.0);
+        let stop_x = right - outer_r - stop_d / 2.;
+        if stop_x > inactive_start + stop_d {
+            window.paint_quad(
+                gpui::fill(
+                    Bounds::new(
+                        gpui::point(px(stop_x), px(cy - stop_d / 2.)),
+                        gpui::size(px(stop_d), px(stop_d)),
+                    ),
+                    spec.fill,
+                )
+                .corner_radii(Corners::all(px(stop_d / 2.))),
+            );
+        }
+    }
+
+    window.paint_quad(
+        gpui::fill(
+            Bounds::new(
+                gpui::point(px(hx - spec.handle_w / 2.), px(cy - spec.handle_h / 2.)),
+                gpui::size(px(spec.handle_w), px(spec.handle_h)),
+            ),
+            spec.fill,
+        )
+        .corner_radii(Corners::all(px(spec.handle_w / 2.))),
+    );
 }
 
 /// A range's slider: the track at `track` px, filled to `pct`, and its thumb, if any.

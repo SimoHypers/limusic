@@ -574,8 +574,34 @@ impl NowPlaying {
         let liked = super::rating::rating_of(song, cx) == Rating::Like;
         let heart = if liked { "FavouriteIconFill" } else { "FavouriteIcon" };
         let (like, menu) = (song.clone(), song.clone());
+        let material = theme::extra(cx).material;
+        let tonal = |active: bool| {
+            let theme = cx.theme();
+            let (bg, fg, hover) = if active {
+                let (bg, fg) = (theme.secondary, theme.secondary_foreground);
+                (bg, fg, crate::m3::state_layer(bg, fg, crate::m3::STATE_HOVER))
+            } else {
+                // Over the blurred artwork backdrop, a foreground wash stays legible on any cover tone.
+                let fg = theme.foreground;
+                (fg.opacity(0.12), fg, fg.opacity(0.20))
+            };
+            gpui_component::button::ButtonCustomVariant::new(cx)
+                .color(bg)
+                .foreground(fg)
+                .hover(hover)
+                .active(hover)
+        };
+        let (pill, inner) = (px(20.), px(8.));
+        let (has_like, has_fs) = (!local, video);
+        let more_l = if has_like || has_fs { inner } else { pill };
         let more = button("np-more")
-            .custom(ghost(muted, cx))
+            .map(|b| {
+                if material {
+                    b.custom(tonal(false)).squeeze_corners((more_l, pill, pill, more_l), inner)
+                } else {
+                    b.custom(ghost(muted, cx))
+                }
+            })
             .icon(Icon::new(Hi("MoreVerticalIcon")))
             .with_size(px(20. / 0.75))
             .size(px(40.))
@@ -589,7 +615,8 @@ impl NowPlaying {
             .flex()
             .items_center()
             .gap_0p5()
-            .when(!local, |d| {
+            .when(has_like, |d| {
+                let like_r = if liked { pill } else { inner };
                 d.child(
                     icon_button(
                         "np-like",
@@ -600,6 +627,14 @@ impl NowPlaying {
                         cx,
                         move |_, _, cx| super::rating::toggle_like(&like, cx),
                     )
+                    .map(|b| {
+                        if material {
+                            b.custom(tonal(liked))
+                                .squeeze_corners((pill, like_r, like_r, pill), inner)
+                        } else {
+                            b
+                        }
+                    })
                     .size(px(40.))
                     .icon(if pop == 1. {
                         Icon::new(Hi(heart))
@@ -611,8 +646,9 @@ impl NowPlaying {
                     }),
                 )
             })
-            .when(video, |d| {
+            .when(has_fs, |d| {
                 let videos = self.videos.clone();
+                let fs_l = if has_like { inner } else { pill };
                 d.child(
                     icon_button(
                         "np-fullscreen",
@@ -623,6 +659,14 @@ impl NowPlaying {
                         cx,
                         move |_, window, cx| video::set_cinema(true, &videos, window, cx),
                     )
+                    .map(|b| {
+                        if material {
+                            b.custom(tonal(false))
+                                .squeeze_corners((fs_l, inner, inner, fs_l), inner)
+                        } else {
+                            b
+                        }
+                    })
                     .size(px(40.)),
                 )
             })
