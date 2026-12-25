@@ -316,6 +316,28 @@ pub struct Picture {
     level: Option<gpui::Task<()>>,
 }
 
+/// The picture survives a trip to the tray or mini player, the window's observers don't.
+pub(super) fn watch_window(window: &mut Window, cx: &mut App) {
+    cx.global::<Handle>().picture.clone().update(cx, |_, cx| {
+        cx.observe_window_visibility(window, |this, visibility, window, cx| {
+            if visibility.is_visible() {
+                this.resume(window, cx);
+            } else {
+                this.frames.show(None);
+            }
+        })
+        .detach();
+        // Some Wayland compositors stop frame callbacks without reporting Hidden.
+        // Losing focus alone must leave a visible video playing.
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() && this.unseen.get().is_some() {
+                this.resume(window, cx);
+            }
+        })
+        .detach();
+    });
+}
+
 impl Picture {
     fn new(
         frames: VideoFrames,
@@ -368,6 +390,15 @@ impl Picture {
             if let Some(((older, _), _)) = self.leaving.replace((old, Instant::now())) {
                 older.remove();
             }
+        }
+    }
+
+    /// Wake decoding even if the window has no new frame to trigger a paint.
+    fn resume(&self, window: &Window, cx: &mut Context<Self>) {
+        if let Some(size) = picture_size(&self.stage_at, &self.full_at, window) {
+            self.unseen.set(None);
+            self.frames.show(Some(size));
+            cx.notify();
         }
     }
 
@@ -474,11 +505,7 @@ impl Render for Picture {
                     |_, _, _| {},
                     move |_, _, window, _| {
                         unseen.set(None);
-                        let sf = window.scale_factor();
-                        frames.show(place(&stage, &full).map(|(b, _)| {
-                            let s = b.size.scale(sf);
-                            (s.width.0.round() as u32, s.height.0.round() as u32)
-                        }));
+                        frames.show(picture_size(&stage, &full, window));
                     },
                 )
                 .absolute()
@@ -490,6 +517,15 @@ impl Render for Picture {
 }
 
 type At = Rc<Cell<Option<Bounds<Pixels>>>>;
+
+fn picture_size(stage: &At, full: &At, window: &Window) -> Option<(u32, u32)> {
+    if !window.is_visible() {
+        return None;
+    }
+    let (bounds, _) = place(stage, full)?;
+    let s = bounds.size.scale(window.scale_factor());
+    Some((s.width.0.round() as u32, s.height.0.round() as u32))
+}
 
 /// Where the picture goes, read at paint so it follows its box on the very frame the box moves:
 /// fullscreen's box, else the stage's, rounded.

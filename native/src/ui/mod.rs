@@ -411,6 +411,7 @@ fn main_window(
         // Before anything lays out, so the first frame is drawn at the size the screen allows.
         zoom::apply(window, cx);
         init(window, cx);
+        video::watch_window(window, cx);
         // Every main window, since the tray and the mini player build it again.
         #[cfg(windows)]
         crate::taskbar::attach(window, nav::state(cx));

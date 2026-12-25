@@ -602,6 +602,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   activation calls `window.refresh()`, so a view that reads `window.is_window_active()` in render
   and stops scheduling ticks when it is false needs no focus listener. A probe window never has
   focus, so a probe that measures such an animation forces it on (Home's light, 2026-12-10).
+- **Resume video on window visibility, even without focus.** A Wayland workspace can come back
+  without activating the window. Bind the observers on each main window, since the picture
+  survives a trip to the tray (`video::watch_window`).
 - **A view that ticks under the page costs the shell's redraw per tick, not its own paint.** Home's
   light at ten ticks a second measured about 42M user instructions a second over a still page,
   about 4M a tick, nearly all of it the shell re-rendering above it (D23). Keep such ticks rare and
