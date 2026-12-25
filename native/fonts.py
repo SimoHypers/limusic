@@ -48,6 +48,7 @@ for package, prefix, family, subsets, weights in FONTS:
     for weight in weights:
         with tempfile.TemporaryDirectory() as tmp:
             parts = []
+            mapped = set()
             for subset in subsets:
                 path = files / f'{prefix}-{subset}-wght-normal.woff2'
                 try:
@@ -58,6 +59,13 @@ for package, prefix, family, subsets, weights in FONTS:
                     # Google Sans's STAT names only some weights; the names are set below anyway.
                     static = instantiateVariableFont(TTFont(path), {'wght': weight})
                 static.flavor = None
+                # The subsets repeat a few letters (Oxanium's latin-ext has its own A, B and C), and
+                # the merger swaps each for the later copy in a `locl` feature every text gets. The
+                # copy has no hinting and little kerning, so it drew a pixel off its neighbours at
+                # some sizes ("bLACK"). The first subset keeps the letter.
+                for table in static['cmap'].tables:
+                    table.cmap = {u: g for u, g in table.cmap.items() if u not in mapped}
+                mapped |= static.getBestCmap().keys()
                 part = pathlib.Path(tmp) / f'{subset}.ttf'
                 static.save(part)
                 parts.append(str(part))
