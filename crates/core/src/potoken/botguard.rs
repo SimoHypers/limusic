@@ -103,13 +103,22 @@ fn host() -> &'static mpsc::UnboundedSender<Cmd> {
                 let mut live: Option<(u64, Botguard)> = None;
                 while let Some(cmd) = rx.recv().await {
                     match cmd {
-                        Cmd::Bootstrap { user_agent, session_ident, reply } => {
+                        Cmd::Bootstrap { user_agent, session_ident, mut reply } => {
                             // Never two isolates at once: v8 asserts they are dropped in reverse
                             // creation order (v8-130 isolate.rs:1666) and panics this thread if
                             // they overlap.
                             drop(live.take());
                             generation += 1;
-                            match bootstrap(&user_agent, &session_ident).await {
+                            // Its requests have no timeout, so one that is never answered would
+                            // keep this thread, and every bootstrap after it, for good (#613). It
+                            // ends with its caller, and so does one whose caller left while it
+                            // was still queued.
+                            let built = tokio::select! {
+                                biased;
+                                () = reply.closed() => continue,
+                                built = bootstrap(&user_agent, &session_ident) => built,
+                            };
+                            match built {
                                 Ok((bg, token, lifetime)) => {
                                     // A failed send means the caller timed out and will never hold
                                     // this generation, so `bg` drops here rather than idling.
@@ -365,7 +374,7 @@ mod live {
             .expect("set LIMUSIC_VISITOR_DATA to the app's visitor_data setting");
         let db =
             std::sync::Arc::new(crate::db::Db::open(std::path::Path::new(":memory:")).unwrap());
-        let g = crate::potoken::PoTokenGenerator::new(db);
+        let g = std::sync::Arc::new(crate::potoken::PoTokenGenerator::new(db));
 
         assert!(g.get_session_po_token(&visitor).await.is_some(), "first mint");
         g.invalidate_session_token().await;
