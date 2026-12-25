@@ -1188,7 +1188,6 @@
 			"lrcred": "Paroles synchronisées par piste, mot à mot lorsqu'elles sont disponibles."
 		},
 		"text_size": "Taille de police",
-		"text_size_hint": "Agrandir ou réduire les paroles",
 		"text_size_larger": "Police plus grande",
 		"text_size_smaller": "Police plus petite",
 		"unison_rate": "Évaluez ces paroles sur Unison",

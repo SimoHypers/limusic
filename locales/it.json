@@ -1209,7 +1209,6 @@
 		"feedback_banned": "Questo account non può votare né segnalare.",
 		"feedback_failed": "Impossibile contattare Limusic Lyrics, quindi non è stato salvato.",
 		"text_size": "Dimensione del testo",
-		"text_size_hint": "Ingrandisci o riduci i testi",
 		"text_size_larger": "Testo più grande",
 		"text_size_smaller": "Testo più piccolo",
 		"save_lrc": "Salva come file LRC",
