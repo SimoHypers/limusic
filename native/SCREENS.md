@@ -660,10 +660,11 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   text fields) is its own entity, so it builds only when it notifies. State several views follow
   (the lyric switches) is a `Global` written by one and watched with `observe_global` (lyrics
   footer, 2026-12-10).
-- **Tiny capitals at 10.5 px, not 10.** At exactly 10 px the hinting draws Oxanium's B and C a
-  pixel shorter than the other capitals ("WORD bY WORD", "SYNcED"); 10.5 and 11 are even. The
-  10 px uppercase pills elsewhere (Settings' Experimental, theater, now playing, Listen
-  Together) still use 10 (lyrics source picker, 2026-12-10).
+- **A letter drawn a pixel off its neighbours is the font file, not the size.** "WORD bY WORD" at
+  10 px and "bLACK" in song titles at 112% scaling were one fault: the per-script subsets
+  `fonts.py` merges repeat a few letters, and fontTools' merge swapped each for its unhinted,
+  unkerned copy through a `locl` feature. The script now keeps the first subset's letter, and a
+  test in `theme.rs` holds the bundled files to it. Any size is even again (2026-12-25).
 - **A dialog's `title` and `footer` are built by the `open_dialog` closure, which runs only when
   the window draws.** A footer button that follows the dialog's state (Reset all, off at the
   original sound) stays stale after the view notifies: call `window.refresh()` when what it shows

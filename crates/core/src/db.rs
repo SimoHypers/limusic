@@ -908,8 +908,8 @@ impl Db {
         let conn = self.0.lock().unwrap();
         let _ = conn.execute("DELETE FROM stream_url_cache", []);
         let _ = conn.execute(CLEAR_LYRICS, []);
-        // Spared like a pinned lyrics source: a pick made by hand is the user's, not a cache.
-        let _ = conn.execute("DELETE FROM import_matches WHERE manual = 0", []);
+        // Not `import_matches`: which upload a Spotify track became is what an update tells the
+        // two playlists apart by, and asking again is a search a track, hours for a long list.
     }
 
     pub fn get_import_match(&self, key: &str) -> Option<ImportMatch> {
@@ -2002,6 +2002,24 @@ mod tests {
 
     fn db() -> Db {
         Db::open(std::path::Path::new(":memory:")).unwrap()
+    }
+
+    /// Changing the audio quality clears the caches too, and the next "Update from Spotify" then
+    /// searched for every song of the list again.
+    #[test]
+    fn clearing_the_caches_keeps_what_an_import_matched() {
+        let d = db();
+        let m = ImportMatch {
+            video_id: Some("v".into()),
+            song_json: None,
+            tier: "matched".into(),
+            candidates_json: None,
+            manual: false,
+            updated_at: 1,
+        };
+        d.put_import_match("track", &m);
+        d.clear_stream_cache();
+        assert_eq!(d.get_import_match("track").and_then(|m| m.video_id).as_deref(), Some("v"));
     }
 
     #[test]

@@ -804,8 +804,6 @@ impl Footer {
                                     .py_0p5()
                                     .bg(bg)
                                     .text_color(fg)
-                                    // Not 10: at exactly 10 px Oxanium's hinting draws B and C a
-                                    // pixel shorter than the other capitals.
                                     .text_size(px(10.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(t(label).to_uppercase()),
