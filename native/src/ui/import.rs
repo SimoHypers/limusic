@@ -220,7 +220,7 @@ fn updated(s: Snapshot, cx: &mut App) {
             let msg = error_text(s.message.as_deref().unwrap_or_default(), cx);
             toast::error(cx, msg);
         }
-    } else if changed || !s.auto {
+    } else if s.phase == Phase::Done && (changed || !s.auto) {
         let (added, removed) = r.map_or((0, 0), |r| (r.added, r.removed));
         let (added, removed) = (added.to_string(), removed.to_string());
         let name = r.map(|r| r.name.as_str()).unwrap_or_default();
@@ -535,6 +535,7 @@ impl Render for Pill {
             |done: usize, total: usize| if total > 0 { done as f32 / total as f32 } else { 0. };
         let (label, progress) = match (&s.update, s.phase) {
             (Some(_), _) if s.auto => return div(),
+            (Some(_), Phase::Matching) => (t("import.pill_updating"), Some(of(s.done, s.total))),
             (Some(_), _) => (t("import.pill_updating"), None),
             (None, Phase::Matching) => {
                 let pct = (of(s.done, s.total) * 100.).round().to_string();
@@ -545,6 +546,11 @@ impl Render for Pill {
             (None, Phase::Done) => (t("import.pill_done"), None),
             (None, _) => (t("import.pill_failed"), None),
         };
+        // An update has no dialog, so its pill says how long, and has the only Stop.
+        let note = s.update.as_ref().and_then(|_| match s.waiting_until {
+            Some(until) => Some(tf("import.waiting", &[("time", &clock(until, cx))])),
+            None => s.eta_at.and_then(|at| time_left(at, cx)),
+        });
         let rail = super::sidebar::width(window) < 100.;
         let shown = motion::arrive(
             SharedString::from(format!("import-pill-{}", cx.entity_id())),
@@ -556,7 +562,22 @@ impl Render for Pill {
         );
         let theme = cx.theme();
         let primary = theme.primary;
+        let muted = theme.muted_foreground;
         let update = s.update.clone();
+        let stop = (update.is_some() && !rail).then(|| {
+            icon_button(
+                "import-pill-stop",
+                "Cancel01Icon",
+                14.,
+                t("import.stop"),
+                primary,
+                cx,
+                |_, _, cx| import::cancel(&nav::state(cx)),
+            )
+            .size(px(24.))
+            .mx(px(-6.))
+            .flex_none()
+        });
         let pill = div()
             .id("import-pill")
             .mt_2()
@@ -584,7 +605,8 @@ impl Render for Pill {
                     .gap_3()
                     .when(rail, |d| d.justify_center())
                     .child(icon("SpotifyIcon").size(px(20.)).flex_none().text_color(primary))
-                    .when(!rail, |d| d.child(div().min_w_0().truncate().child(label.clone()))),
+                    .when(!rail, |d| d.child(div().flex_1().min_w_0().child(label.clone())))
+                    .children(stop),
             )
             .children(progress.map(|p| {
                 div()
@@ -593,8 +615,12 @@ impl Render for Pill {
                     .rounded_full()
                     .bg(primary.opacity(0.15))
                     .child(div().h_full().rounded_full().bg(primary).w(relative(p)))
-            }));
+            }))
+            .when_some(note.clone().filter(|_| !rail), |d, note| {
+                d.child(div().min_w_0().text_color(muted).child(note))
+            });
         let pill = if rail {
+            let label = note.map_or(label.clone(), |note| format!("{label}. {note}"));
             pill.tooltip(move |window, cx| {
                 gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
             })

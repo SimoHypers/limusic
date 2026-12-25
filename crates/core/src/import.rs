@@ -974,6 +974,13 @@ async fn run_matching(state: Arc<AppState>, gen: u64) {
             .collect()
     })
     .unwrap_or_default();
+    // What an update already applied is never searched for: `run_update` only adds songs new to the
+    // list, and a long list without its answers would spend hours of the hourly budget on nothing.
+    let applied: HashSet<String> = with_job(gen, |j| j.update_of.clone())
+        .flatten()
+        .and_then(|id| source(&state, &id))
+        .map(|s| s.keys.into_iter().collect())
+        .unwrap_or_default();
 
     // Everything already known first, so a re-import fills in at once.
     let mut network = Vec::new();
@@ -981,6 +988,9 @@ async fn run_matching(state: Arc<AppState>, gen: u64) {
         match cached(&state, &key) {
             Some(answer) => {
                 with_job(gen, |j| j.resolve(i, answer));
+            }
+            None if applied.contains(&key) => {
+                with_job(gen, |j| j.resolve(i, (Tier::Missing, None, Vec::new())));
             }
             None => network.push((i, key, track)),
         }
@@ -1584,35 +1594,58 @@ fn local_id(playlist_id: &str) -> Option<i64> {
 }
 
 /// What the playlist holds right now: each track's video id and its row handle (the
-/// `set_video_id` a removal or a move needs; for a playlist on this machine, the row id).
+/// `set_video_id` a removal or a move needs; for a playlist on this machine, the row id), and the
+/// songs themselves.
 async fn current_rows(
     state: &AppState,
     gen: u64,
     playlist_id: &str,
-) -> Result<Vec<(String, String)>, Halt> {
+) -> Result<(Vec<(String, String)>, Vec<SongItem>), Halt> {
     if is_local_playlist(playlist_id) {
         let key = local_id(playlist_id).ok_or_else(|| Halt::Failed("gone".into()))?;
-        return Ok(local_rows(state, key));
+        let songs = state.db.local_playlist_tracks(key).into_iter();
+        let songs = songs.filter_map(|(_, json, _)| serde_json::from_str(&json).ok()).collect();
+        return Ok((local_rows(state, key), songs));
     }
     let client = metadata_client(state).map_err(Halt::Failed)?;
     // Reads, so paced like the searches, and the same budget.
     before_youtube(state, Some(gen), Ask::Search).await?;
     let page =
         state.it.playlist(client, playlist_id, None).await.map_err(|e| halt_for(state, e))?;
-    let mut out: Vec<(String, String)> = Vec::new();
-    let push = |out: &mut Vec<(String, String)>, items: Vec<SongItem>| {
-        out.extend(items.into_iter().map(|s| (s.video_id, s.set_video_id.unwrap_or_default())))
-    };
-    push(&mut out, page.items);
+    let mut songs = page.items;
     let mut token = page.continuation;
     while let Some(next) = token.take() {
         before_youtube(state, Some(gen), Ask::Search).await?;
         let more =
             state.it.playlist_continuation(client, &next).await.map_err(|e| halt_for(state, e))?;
-        push(&mut out, more.items);
-        token = more.continuation;
+        // An empty page or the same token again is the end, not something to ask for forever.
+        token = more.continuation.filter(|t| *t != next && !more.items.is_empty());
+        songs.extend(more.items);
     }
-    Ok(out)
+    let rows = songs
+        .iter()
+        .map(|s| (s.video_id.clone(), s.set_video_id.clone().unwrap_or_default()))
+        .collect();
+    Ok((rows, songs))
+}
+
+/// Tracks whose answer is lost (clearing the caches, or changing the audio quality, dropped them up
+/// to 2.0.0-beta.5), found again among the songs the playlist already holds instead of by a search
+/// each. Without one, a track's song reads as added by hand: out of Spotify's order, and still here
+/// after it left Spotify.
+fn rematch(lost: Vec<(String, SourceTrack)>, here: &[SongItem]) -> Vec<(String, SongItem)> {
+    let base = |title: &str| norm(&strip_dressing(title).0);
+    let mut by_title: HashMap<String, Vec<&SongItem>> = HashMap::new();
+    for s in here {
+        by_title.entry(base(&s.title)).or_default().push(s);
+    }
+    lost.into_iter()
+        .filter_map(|(key, t)| {
+            let same = by_title.get(&base(&t.title))?.iter();
+            let (at, best) = same.map(|s| (score(&t, s), *s)).max_by(|a, b| a.0.total_cmp(&b.0))?;
+            (at >= MATCHED).then(|| (key, crate::writes::playlist_row(best.clone())))
+        })
+        .collect()
 }
 
 /// Apply an update: append what is new on Spotify, take out what left it, then put the songs from
@@ -1621,23 +1654,36 @@ async fn run_update(state: Arc<AppState>, gen: u64, playlist_id: String) {
     let Some(old) = source(&state, &playlist_id) else {
         return finish(&state, gen, Phase::Failed, Some("gone".into()));
     };
-    let Some((name, new_keys, songs, missing)) = with_job(gen, |j| {
-        let l = &j.lists[0];
-        let (songs, missing) = songs_for(j, &l.keys);
-        (l.name.clone(), l.keys.clone(), songs, missing)
-    }) else {
+    let Some((name, new_keys)) =
+        with_job(gen, |j| (j.lists[0].name.clone(), j.lists[0].keys.clone()))
+    else {
         return;
     };
     // Same songs in the same order: nothing to ask YouTube.
     if new_keys == old.keys {
         return finish(&state, gen, Phase::Done, None);
     }
-    let current = match current_rows(&state, gen, &playlist_id).await {
-        Ok(rows) => rows,
+    let (current, here) = match current_rows(&state, gen, &playlist_id).await {
+        Ok(found) => found,
         Err(h) => return halt(&state, gen, h),
     };
     let have: HashSet<&str> = current.iter().map(|(v, _)| v.as_str()).collect();
     let old_keys: HashSet<&str> = old.keys.iter().map(String::as_str).collect();
+    let mut lost: Vec<(String, SourceTrack)> = with_job(gen, |j| {
+        let old = j.rows.iter().filter(|r| r.tier == Tier::Missing);
+        let old = old.filter(|r| old_keys.contains(r.key.as_str()));
+        old.map(|r| (r.key.clone(), r.track.clone())).collect()
+    })
+    .unwrap_or_default();
+    lost.retain(|(key, _)| state.db.get_import_match(key).is_none());
+    for (key, song) in rematch(lost, &here) {
+        let answer = (Tier::Matched, Some(song), Vec::new());
+        remember(&state, &key, &answer, false);
+        with_job(gen, |j| j.index.get(&key).copied().map(|i| j.resolve(i, answer)));
+    }
+    let Some((songs, missing)) = with_job(gen, |j| songs_for(j, &new_keys)) else {
+        return;
+    };
     let kept: HashSet<&str> = new_keys.iter().map(String::as_str).collect();
 
     // New on Spotify and not here already, in Spotify's order.
@@ -2045,6 +2091,24 @@ mod tests {
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
         let (tier, pick, _) = classify(ranked);
         (tier, pick.map(|p| p.video_id))
+    }
+
+    #[test]
+    fn a_lost_answer_is_found_in_the_playlist_itself() {
+        let here = [
+            song("live", "Paper Boats (Live)", "Nora Vale", None, "4:40"),
+            song("plain", "Paper Boats", "Nora Vale", None, "3:20"),
+            song("other", "Glass Town", "The Attic Set", None, "2:58"),
+        ];
+        let lost = vec![
+            ("k1".to_owned(), src("Paper Boats - 2011 Remaster", &["Nora Vale"], None, Some(200))),
+            // Same title, someone else's song: that one was added by hand.
+            ("k2".to_owned(), src("Glass Town", &["Ida Moon"], None, Some(241))),
+            ("k3".to_owned(), src("Not Here", &["Nora Vale"], None, Some(200))),
+        ];
+        let found: Vec<(String, String)> =
+            rematch(lost, &here).into_iter().map(|(k, s)| (k, s.video_id)).collect();
+        assert_eq!(found, [("k1".to_owned(), "plain".to_owned())]);
     }
 
     #[test]
