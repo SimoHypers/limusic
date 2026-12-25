@@ -1230,12 +1230,26 @@ impl Footer {
             cx,
         )
         .opacity(motion::lerp(1., 0.5, dim));
+        let romanize_first = setting_row(
+            "ArrowUpDownIcon",
+            t("lyrics.romanize_first"),
+            t("lyrics.romanize_first_hint"),
+            Switch::new("lyrics-romanize-first")
+                .checked(prefs.romanized_first)
+                .on_change(set(|p, on| p.romanized_first = on))
+                .flex_none()
+                .into_any_element(),
+            cx,
+        );
         div()
             .w(px(352.))
             .flex()
             .flex_col()
             .child(sizer)
-            .children([highlight, accent, guess].map(|row| row.border_t_1().border_color(border)))
+            .children(
+                [highlight, accent, guess, romanize_first]
+                    .map(|row| row.border_t_1().border_color(border)),
+            )
             .into_any_element()
     }
 }

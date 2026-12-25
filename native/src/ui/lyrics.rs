@@ -43,6 +43,7 @@ pub(super) const SIZE_KEY: &str = "native_lyrics_size";
 pub(super) const FILL_KEY: &str = "native_lyrics_fill";
 const ACCENT_KEY: &str = "native_lyrics_accent";
 const GUESS_KEY: &str = "native_lyrics_guess";
+const ROMANIZED_FIRST_KEY: &str = "native_lyrics_romanized_first";
 /// Settings: the line under the cover reads in its romanization (`appearance.coverLyricRomanized`),
 /// apart from the footer's switch, which adds a reading under each line of the lyrics.
 pub(super) const COVER_ROMAN_KEY: &str = "native_cover_lyric_romanized";
@@ -93,6 +94,7 @@ impl Fill {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Prefs {
     pub romanized: bool,
+    pub romanized_first: bool,
     pub translated: bool,
     pub size: f32,
     pub fill: Fill,
@@ -106,6 +108,7 @@ impl Prefs {
         let size = db.get_setting(SIZE_KEY).and_then(|v| v.parse::<f32>().ok());
         Prefs {
             romanized: db.get_setting(ROMANIZED_KEY).as_deref() == Some("1"),
+            romanized_first: db.get_setting(ROMANIZED_FIRST_KEY).as_deref() == Some("1"),
             translated: db.get_setting(TRANSLATED_KEY).as_deref() != Some("0"),
             size: size.filter(|s| SIZES.contains(s)).unwrap_or(1.),
             fill: db
@@ -126,6 +129,7 @@ impl Prefs {
     pub(super) fn save(self, db: &limusic_core::db::Db) {
         let flag = |on: bool| if on { "1" } else { "0" };
         db.set_setting(ROMANIZED_KEY, flag(self.romanized));
+        db.set_setting(ROMANIZED_FIRST_KEY, flag(self.romanized_first));
         db.set_setting(TRANSLATED_KEY, flag(self.translated));
         db.set_setting(SIZE_KEY, &self.size.to_string());
         db.set_setting(FILL_KEY, self.fill.key());
@@ -231,10 +235,10 @@ impl Glide {
     }
 }
 
-/// What the lines were laid out for: song, enlarged, theater, romanized, translated, guessed words,
-/// size, width, height.
+/// What the lines were laid out for: song, enlarged, theater, romanized, romanized-first,
+/// translated, guessed words, size, width, height.
 /// Another layout places the line again with a jump.
-type Placed = (String, bool, bool, bool, bool, bool, u32, u32, u32);
+type Placed = (String, bool, bool, bool, bool, bool, bool, u32, u32, u32);
 
 pub struct LyricsView {
     state: Arc<AppState>,
@@ -673,6 +677,7 @@ impl Render for LyricsView {
                     expanded,
                     theater,
                     show_rom,
+                    show_rom && prefs.romanized_first,
                     show_tr,
                     guessing,
                     size_key,
@@ -750,6 +755,33 @@ impl Render for LyricsView {
                     let backing: Vec<&LyricWord> = all_words.iter().filter(|w| w.bg).collect();
                     let rom_all = line.romanized_words.as_deref().unwrap_or_default();
                     let rom_words: Vec<&LyricWord> = rom_all.iter().collect();
+                    let rom = line
+                        .romanized
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|r| show_rom && !r.is_empty());
+                    let swap = rom.is_some() && prefs.romanized_first;
+                    let rom_spread = match rom {
+                        Some(r) if swap && rom_words.is_empty() && !words.is_empty() => {
+                            spread(r, &words)
+                        }
+                        _ => Vec::new(),
+                    };
+                    let rom_spread_refs: Vec<&LyricWord> = rom_spread.iter().collect();
+                    let (top_text, top_words, top_fade, sub_text, sub_words, sub_fade) = match rom {
+                        Some(r) if swap => {
+                            let (rw, rf) = if rom_words.is_empty() {
+                                (rom_spread_refs.as_slice(), fade)
+                            } else {
+                                (rom_words.as_slice(), fade_word)
+                            };
+                            let orig = (!text.is_empty() && text != "♪").then_some(text);
+                            (r, rw, rf, orig, words.as_slice(), fade)
+                        }
+                        other => {
+                            (text, words.as_slice(), fade, other, rom_words.as_slice(), fade_word)
+                        }
+                    };
                     let id = ElementId::from(("line", ix));
                     // The line being sung grows to full size and takes its colour and opacity,
                     // over 500 ms; lit under the pointer the same way. In place: this view is
@@ -773,7 +805,7 @@ impl Render for LyricsView {
                     // size's do: growing, a line moves nothing around it.
                     let k = if still { 1. } else { motion::lerp(0.96, 1., on) };
                     let far = v.far;
-                    let right = far || gpui::reads_right_to_left(text);
+                    let right = far || gpui::reads_right_to_left(top_text);
                     // The line being sung takes the accent; a line lit by the pointer stays plain.
                     let plain = motion::mix(muted, fg, lit_t);
                     let color = if on > 0. && ink.lit != fg {
@@ -801,22 +833,22 @@ impl Render for LyricsView {
                                 .child(name),
                         );
                     }
-                    if !words.is_empty() {
+                    if !top_words.is_empty() {
                         let run = self.run(
                             (ix, 0),
-                            &words,
+                            top_words,
                             ms,
                             offset_ms,
                             sweeps,
                             glow,
                             FontWeight::BOLD,
-                            fade,
+                            top_fade,
                             &ink,
                             &mut used,
                             cx,
                         );
                         col = col.child(block(fs, 1.375).child(run));
-                    } else if backing.is_empty() && (text.is_empty() || text == "♪") {
+                    } else if backing.is_empty() && (top_text.is_empty() || top_text == "♪") {
                         // An instrumental break: a timed line with no words. It pulses while the
                         // break plays.
                         let since = is_active.then(|| ms - line.time_ms.unwrap_or(0) as f64);
@@ -831,8 +863,8 @@ impl Render for LyricsView {
                                 .when(right, |d| d.justify_end())
                                 .child(sweep::note(fs * 1.1, color, k, since, &ink)),
                         );
-                    } else if backing.is_empty() {
-                        col = col.child(block(fs, 1.375).child(text.to_owned()));
+                    } else if backing.is_empty() || swap {
+                        col = col.child(block(fs, 1.375).child(top_text.to_owned()));
                     }
                     if !backing.is_empty() {
                         // Background vocals: a quieter line of their own under the lead they
@@ -859,21 +891,23 @@ impl Render for LyricsView {
                                 .child(run),
                         );
                     }
-                    if let Some(r) = line.romanized.as_deref().filter(|_| show_rom) {
+                    if let Some(sub) = sub_text {
                         let s = (fs * 0.62).max(11.);
-                        let reading = block(s, 1.375).mt(px(2.)).font_weight(FontWeight::SEMIBOLD);
-                        col = col.child(if rom_words.is_empty() {
-                            reading.child(r.to_owned())
+                        // Noto Sans CJK has no 600 weight, so SemiBold falls back to Noto Serif CJK on Linux.
+                        let weight = if swap { FontWeight::MEDIUM } else { FontWeight::SEMIBOLD };
+                        let reading = block(s, 1.375).mt(px(2.)).font_weight(weight);
+                        col = col.child(if sub_words.is_empty() {
+                            reading.child(sub.to_owned())
                         } else {
                             reading.child(self.run(
                                 (ix, 2),
-                                &rom_words,
+                                sub_words,
                                 ms,
                                 offset_ms,
                                 sweeps,
                                 glow,
-                                FontWeight::SEMIBOLD,
-                                fade_word,
+                                weight,
+                                sub_fade,
                                 &ink,
                                 &mut used,
                                 cx,
@@ -954,16 +988,25 @@ impl Render for LyricsView {
                     if text.is_empty() {
                         return div().h_4();
                     }
+                    let rom = line
+                        .romanized
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|r| show_rom && !r.is_empty());
+                    let (main, sub) = match rom {
+                        Some(r) if prefs.romanized_first => (r, Some(text)),
+                        other => (text, other),
+                    };
                     div()
                         .w_full()
                         .when(expanded, |d| d.max_w(px(768.)).mx_auto())
-                        .when(gpui::reads_right_to_left(text), |d| d.text_right())
-                        .child(text.to_owned())
-                        .children(line.romanized.as_deref().filter(|_| show_rom).map(|r| {
+                        .when(gpui::reads_right_to_left(main), |d| d.text_right())
+                        .child(main.to_owned())
+                        .children(sub.map(|s| {
                             div()
                                 .text_size(px(if expanded { 17. } else { 12.75 } * prefs.size))
                                 .text_color(muted)
-                                .child(r.to_owned())
+                                .child(s.to_owned())
                         }))
                         .children(line.translation.as_deref().filter(|_| show_tr).map(|tr| {
                             div()
@@ -1261,5 +1304,15 @@ mod tests {
         assert!(g.dur(3) < g.dur(7), "lines ahead of the motion arrive first");
         let later = at + Duration::from_millis(g.dur(30) as u64 + 1);
         assert_eq!(g.left(30, later, &ease), 0.);
+    }
+
+    #[test]
+    fn romanized_first_round_trips_in_prefs() {
+        let db = limusic_core::db::Db::open(std::path::Path::new(":memory:")).unwrap();
+        let mut prefs = Prefs::load(&db);
+        assert!(!prefs.romanized_first);
+        prefs.romanized_first = true;
+        prefs.save(&db);
+        assert!(Prefs::load(&db).romanized_first);
     }
 }
