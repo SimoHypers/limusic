@@ -259,6 +259,7 @@ struct Decks {
     videos: Mutex<video::Videos>,
     /// Someone can see the picture, so the deck being heard decodes it.
     video_visible: AtomicBool,
+    first_frame_pending: [AtomicBool; 2],
     /// Set by the video renderer: deck b needs a render context of its own before it can show a
     /// picture, and only the GL thread can make one.
     on_new_deck: OnceLock<Box<dyn Fn() + Send + Sync>>,
@@ -537,6 +538,7 @@ impl Player {
             tx,
             videos: Mutex::new(video::Videos::default()),
             video_visible: AtomicBool::new(false),
+            first_frame_pending: Default::default(),
             on_new_deck: OnceLock::new(),
             wid: AtomicI64::new(0),
             audio_device: Mutex::new(None),

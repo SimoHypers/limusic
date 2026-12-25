@@ -38,6 +38,9 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::sync::mpsc;
 
+mod cache;
+use cache::{Cache, Lookup};
+
 /// Streamed, never buffered: only one upstream chunk lives in RAM at a time, so a two-hour mix
 /// costs the same few MB as a three-minute song.
 type ProxyBody = BoxBody<Bytes, io::Error>;
@@ -89,11 +92,47 @@ struct Registration {
     url: String,
     headers: HashMap<String, String>,
     meta: Mutex<Option<Meta>>,
+    video: bool,
 }
 
+#[derive(Default)]
 struct Registry {
     map: HashMap<String, Arc<Registration>>,
     order: VecDeque<String>,
+    // Only an actual open replaces the cache. Registering the gapless lookahead must not.
+    active_video: Option<(String, Arc<Cache>)>,
+    audio: VecDeque<(Arc<Registration>, Arc<Cache>)>,
+}
+
+impl Registry {
+    // Manual Next replaces mpv's playlist and registers a fresh loopback URL. Reuse the
+    // prefetched bytes and length only for the exact same upstream request.
+    fn audio_cache(&mut self, reg: Arc<Registration>) -> (Arc<Registration>, Arc<Cache>) {
+        let entry = self
+            .audio
+            .iter()
+            .position(|(r, _)| r.url == reg.url && r.headers == reg.headers)
+            .and_then(|i| self.audio.remove(i))
+            .unwrap_or_else(|| (reg, Arc::new(Cache::default())));
+        self.audio.push_front(entry.clone());
+        self.audio.truncate(2);
+        entry
+    }
+
+    fn video_cache(&mut self, id: &str) -> Arc<Cache> {
+        if let Some((_, cache)) = self.active_video.as_ref().filter(|(key, _)| key == id) {
+            return cache.clone();
+        }
+        let cache = Arc::new(Cache::default());
+        self.active_video = Some((id.to_owned(), cache.clone()));
+        cache
+    }
+}
+
+pub(crate) fn clear_video_cache() {
+    if let Some(mut registry) = REGISTRY.get().and_then(|r| r.lock().ok()) {
+        registry.active_video = None;
+    }
 }
 
 /// Bind the loopback listener and start serving. Binds synchronously so [`register`] is usable the
@@ -121,7 +160,7 @@ pub fn start() {
     if ENDPOINT.set((port, token)).is_err() {
         return; // already started
     }
-    let _ = REGISTRY.set(Mutex::new(Registry { map: HashMap::new(), order: VecDeque::new() }));
+    let _ = REGISTRY.set(Mutex::new(Registry::default()));
     tracing::info!(port, "audio proxy listening on loopback");
 
     crate::rt::spawn(async move {
@@ -154,6 +193,20 @@ pub fn start() {
 /// kill-switch is set, or the URL is not one of YouTube's stream hosts (an RSS-feed podcast's
 /// enclosure is not throttled, and may not honour ranges, #294).
 pub fn register(url: &str, headers: &HashMap<String, String>) -> Option<String> {
+    register_stream(url, headers, false)
+}
+
+pub(crate) fn register_video(url: &str) -> Option<String> {
+    register_stream(url, &HashMap::new(), true)
+}
+
+fn register_stream(url: &str, headers: &HashMap<String, String>, video: bool) -> Option<String> {
+    // Frontends without the loopback exception would send our private URL to the user proxy.
+    if crate::http::has_proxy()
+        && !std::env::var("no_proxy").is_ok_and(|v| v.split(',').any(|s| s == "127.0.0.1"))
+    {
+        return None;
+    }
     if !crate::orchestrator::is_youtube_stream(url)
         || std::env::var_os("LIMUSIC_NO_AUDIO_PROXY").is_some()
     {
@@ -165,6 +218,7 @@ pub fn register(url: &str, headers: &HashMap<String, String>) -> Option<String> 
         url: url.to_owned(),
         headers: headers.clone(),
         meta: Mutex::new(None),
+        video,
     });
     {
         let mut r = REGISTRY.get()?.lock().ok()?;
@@ -330,19 +384,25 @@ async fn handle(req: Request<Incoming>) -> Result<Response<ProxyBody>, StatusCod
         return serve_growing(&req, id).await;
     }
     let id = id_from(req.uri().path(), token).ok_or(StatusCode::NOT_FOUND)?;
-    let reg = {
-        let r = REGISTRY
+    let (reg, cache) = {
+        let mut r = REGISTRY
             .get()
             .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?
             .lock()
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        r.map.get(id).cloned()
-    }
-    .ok_or(StatusCode::NOT_FOUND)?;
-
-    let meta = meta_for(&reg).await?;
+        let reg = r.map.get(id).cloned().ok_or(StatusCode::NOT_FOUND)?;
+        if req.method() == Method::HEAD {
+            (reg, None)
+        } else if reg.video {
+            (reg, Some(r.video_cache(id)))
+        } else {
+            let (reg, cache) = r.audio_cache(reg);
+            (reg, Some(cache))
+        }
+    };
 
     let want = parse_range(req.headers().get(header::RANGE).and_then(|v| v.to_str().ok()));
+    let (meta, first) = meta_for(&reg, want, req.method() == Method::GET).await?;
     let Some((start, end)) = resolve_window(want, meta.total) else {
         // The only malformed-but-well-formed case: a range that starts past the end of the file.
         let mut r = empty(StatusCode::RANGE_NOT_SATISFIABLE);
@@ -375,8 +435,7 @@ async fn handle(req: Request<Incoming>) -> Result<Response<ProxyBody>, StatusCod
         // holds only the receiver (Send + Sync, which `boxed` requires), and when mpv drops the
         // connection the receiver drops, the send fails, and the task stops fetching.
         let (tx, rx) = mpsc::channel::<Result<Bytes, io::Error>>(16);
-        let pump = reg.clone();
-        crate::rt::spawn(async move { pump_chunks(pump, start, end, tx).await });
+        crate::rt::spawn(async move { pump_chunks(reg, start, end, first, cache, tx).await });
         let stream = futures_util::stream::unfold(rx, |mut rx| async move {
             rx.recv().await.map(|item| (item.map(Frame::data), rx))
         });
@@ -385,22 +444,37 @@ async fn handle(req: Request<Incoming>) -> Result<Response<ProxyBody>, StatusCod
     builder.body(body).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
-/// The cached [`Meta`], probing upstream once per registration if nothing has learned it yet.
-async fn meta_for(reg: &Registration) -> Result<Meta, StatusCode> {
+struct FirstPiece {
+    began: Instant,
+    response: reqwest::Response,
+}
+
+/// For a normal open, get the length from the first piece itself. HEAD and seeks still
+/// probe one byte so we can resolve suffixes and answer out-of-bounds ranges with 416.
+async fn meta_for(
+    reg: &Registration,
+    want: Want,
+    get: bool,
+) -> Result<(Meta, Option<FirstPiece>), StatusCode> {
     if let Some(m) = reg.meta.lock().ok().and_then(|g| g.clone()) {
-        return Ok(m);
+        return Ok((m, None));
     }
-    let m = probe(reg).await?;
+    let last = match want {
+        Want::Full | Want::From(0) => Some(CHUNK - 1),
+        Want::Bounded(0, end) => Some(chunk_end(0, end)),
+        _ => None,
+    }
+    .filter(|_| get);
+    let began = Instant::now();
+    let resp = upstream_get(reg, 0, last.unwrap_or(0)).await?;
+    let m = response_meta(&resp)?;
     if let Ok(mut g) = reg.meta.lock() {
         *g = Some(m.clone());
     }
-    Ok(m)
+    Ok((m, last.map(|_| FirstPiece { began, response: resp })))
 }
 
-/// Ask upstream for a single byte (`bytes=0-0`) just to read the total length and content type off
-/// the answer. `meta_for` keeps the result, so only the first connection to a registration pays it.
-async fn probe(reg: &Registration) -> Result<Meta, StatusCode> {
-    let resp = upstream_get(reg, 0, 0).await?;
+fn response_meta(resp: &reqwest::Response) -> Result<Meta, StatusCode> {
     let status = resp.status();
     if status == reqwest::StatusCode::PARTIAL_CONTENT {
         let total = resp
@@ -409,7 +483,7 @@ async fn probe(reg: &Registration) -> Result<Meta, StatusCode> {
             .and_then(|v| v.to_str().ok())
             .and_then(total_from_content_range)
             .ok_or(StatusCode::BAD_GATEWAY)?;
-        Ok(Meta { total, content_type: content_type(&resp) })
+        Ok(Meta { total, content_type: content_type(resp) })
     } else {
         // Anything but a 206 is a dead end here, including a 200 from a server that ignored the
         // range: every byte this proxy serves comes from a bounded range (`pump_chunks` accepts
@@ -476,14 +550,46 @@ async fn pump_chunks(
     reg: Arc<Registration>,
     start: u64,
     end: u64,
+    mut first: Option<FirstPiece>,
+    cache: Option<Arc<Cache>>,
     tx: mpsc::Sender<Result<Bytes, io::Error>>,
 ) {
     let mut pos = start;
-    while pos <= end {
-        let last = chunk_end(pos, end);
-        let began = Instant::now();
+    while pos <= end && !tx.is_closed() {
+        // Long mixes already have mpv's disk cache. Only retain their opening chunk here.
+        let cache = cache.as_ref().filter(|_| reg.video || pos < CHUNK);
+        let mut last = chunk_end(pos, end);
+        if let Some(cache) = cache.filter(|_| first.is_none()) {
+            match cache.lookup(pos, last).await {
+                Lookup::Hit(data) => {
+                    if pos == start {
+                        tracing::debug!(video = reg.video, at = pos, "media proxy: cache hit");
+                    }
+                    pos += data.len() as u64;
+                    if tx.send(Ok(data)).await.is_err() {
+                        return;
+                    }
+                    continue;
+                }
+                Lookup::Miss(until) => last = until,
+            }
+        }
+        let began = first.as_ref().map_or_else(Instant::now, |f| f.began);
         let (mut bytes, mut ttfb_ms) = (0u64, None);
-        let ended = pump_piece(&reg, pos, last, &tx, &mut bytes, &mut ttfb_ms).await;
+        let mut data = Vec::new();
+        let saved = cache.is_some().then_some(&mut data);
+        let ended = if let Some(piece) = first.take() {
+            ttfb_ms = Some(began.elapsed().as_millis() as u64);
+            forward_piece(piece.response, &tx, &mut bytes, saved).await
+        } else {
+            pump_piece(&reg, pos, last, &tx, &mut bytes, &mut ttfb_ms, saved).await
+        };
+        if let Some(cache) = cache.filter(|_| !data.is_empty()) {
+            if !reg.video {
+                data.truncate((CHUNK - pos) as usize);
+            }
+            cache.store(pos, data).await;
+        }
         let secs = began.elapsed().as_secs_f64();
         tracing::debug!(
             at = pos,
@@ -493,9 +599,10 @@ async fn pump_chunks(
             ttfb_ms,
             kib_s = (bytes as f64 / 1024.0 / secs.max(0.001)) as u64,
             ended = ?ended,
-            "audio proxy: piece"
+            video = reg.video,
+            "media proxy: piece"
         );
-        if ended != Ended::Done {
+        if ended != Ended::Done || bytes != last - pos + 1 {
             return;
         }
         pos = last + 1;
@@ -522,6 +629,7 @@ async fn pump_piece(
     tx: &mpsc::Sender<Result<Bytes, io::Error>>,
     bytes: &mut u64,
     ttfb_ms: &mut Option<u64>,
+    saved: Option<&mut Vec<u8>>,
 ) -> Ended {
     let began = Instant::now();
     let resp = match no_stall(upstream_request(reg, pos, last).send()).await {
@@ -542,11 +650,23 @@ async fn pump_piece(
         }
     };
     *ttfb_ms = Some(began.elapsed().as_millis() as u64);
+    forward_piece(resp, tx, bytes, saved).await
+}
+
+async fn forward_piece(
+    resp: reqwest::Response,
+    tx: &mpsc::Sender<Result<Bytes, io::Error>>,
+    bytes: &mut u64,
+    mut saved: Option<&mut Vec<u8>>,
+) -> Ended {
     let mut body = resp.bytes_stream();
     loop {
         let (item, ended) = match no_stall(body.next()).await {
             Ok(Some(Ok(b))) => {
                 *bytes += b.len() as u64;
+                if let Some(data) = saved.as_mut().filter(|_| *bytes <= CHUNK) {
+                    data.extend_from_slice(&b);
+                }
                 (Ok(b), None)
             }
             Ok(Some(Err(e))) => {
@@ -693,7 +813,26 @@ mod tests {
                 let _ = conn.write_all(&body);
             }
         });
-        Registration { url, headers: HashMap::new(), meta: Mutex::new(None) }
+        Registration { url, headers: HashMap::new(), meta: Mutex::new(None), video: false }
+    }
+
+    #[tokio::test]
+    async fn reopening_video_uses_the_first_download_even_if_upstream_is_gone() {
+        let reg = upstream(
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-9/10\r\n",
+            (0..10).collect(),
+        );
+        let cache = Arc::new(Cache::default());
+        let (meta, first) = meta_for(&reg, Want::From(0), true).await.unwrap();
+        assert_eq!(meta.total, 10);
+        assert!(first.is_some());
+        let (tx, _rx) = mpsc::channel(16);
+        pump_chunks(Arc::new(reg), 0, 9, first, Some(cache.clone()), tx).await;
+
+        let refused = upstream("HTTP/1.1 403 Forbidden\r\n", Vec::new());
+        let (tx, mut rx) = mpsc::channel(16);
+        pump_chunks(Arc::new(refused), 4, 7, None, Some(cache), tx).await;
+        assert_eq!(rx.recv().await.unwrap().unwrap().as_ref(), &[4, 5, 6, 7]);
     }
 
     /// Each piece's log line says how it ended (#956), so these are the cases a report has to tell
@@ -706,7 +845,7 @@ mod tests {
         );
         let (tx, mut rx) = mpsc::channel(16);
         let (mut bytes, mut ttfb_ms) = (0, None);
-        assert_eq!(pump_piece(&ok, 0, 9, &tx, &mut bytes, &mut ttfb_ms).await, Ended::Done);
+        assert_eq!(pump_piece(&ok, 0, 9, &tx, &mut bytes, &mut ttfb_ms, None).await, Ended::Done);
         assert_eq!(bytes, 10);
         assert!(ttfb_ms.is_some());
         let mut got = 0;
@@ -717,11 +856,11 @@ mod tests {
 
         // mpv hung up, a seek or a skip: stop pulling.
         drop(rx);
-        assert_eq!(pump_piece(&ok, 0, 9, &tx, &mut 0, &mut None).await, Ended::ClientGone);
+        assert_eq!(pump_piece(&ok, 0, 9, &tx, &mut 0, &mut None, None).await, Ended::ClientGone);
 
         let refused = upstream("HTTP/1.1 403 Forbidden\r\n", Vec::new());
         let (tx, mut rx) = mpsc::channel(16);
-        let ended = pump_piece(&refused, 0, 9, &tx, &mut 0, &mut None).await;
+        let ended = pump_piece(&refused, 0, 9, &tx, &mut 0, &mut None, None).await;
         assert!(matches!(&ended, Ended::Upstream(e) if e.contains("403")), "{ended:?}");
         assert!(rx.recv().await.unwrap().is_err(), "mpv hears it, to reconnect or fail the track");
     }

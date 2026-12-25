@@ -15,9 +15,8 @@
 //!
 //! The same per-deck render contexts as [`crate::VideoRenderer`]: one per deck that exists, made
 //! when the thread starts or a crossfade deck appears, so a crossfade moves the picture with the
-//! sound. Nothing decodes while the picture is off screen (`set_visible`), and a minute later the
-//! GL context and mpv's contexts are freed (on NVIDIA the CUDA context behind them is ~490 MiB of
-//! GPU memory).
+//! sound. Hiding the picture deselects the video track without removing it. Only the render
+//! contexts stay warm for `IDLE_GRACE`; the stream cache is independent of them.
 
 use std::ffi::{c_char, c_void, CStr};
 use std::sync::atomic::Ordering;
@@ -382,7 +381,10 @@ impl Out {
             let fresh = flags & sys::mpv_render_update_flag_MPV_RENDER_UPDATE_FRAME as u64 != 0;
             let resized = size != drawn;
             drawn = size;
-            have &= size.is_some();
+            // A redraw of the outgoing track is not the new track's first frame.
+            let pending = &s.decks.first_frame_pending[deck];
+            let first = pending.load(Ordering::Acquire);
+            have &= size.is_some() && !first;
             // A resize redraws mpv's current frame; with none yet (the track is still being
             // added) that would be a black picture standing in for the cover.
             let Some(size) = size.filter(|_| fresh || (resized && have)) else {
@@ -406,6 +408,10 @@ impl Out {
             // Drawn even if the readback failed: a redraw then brings the picture.
             have = true;
             if let Some(frame) = frame {
+                if first {
+                    pending.store(false, Ordering::Release);
+                    tracing::debug!(target: "player::video", deck, "video: first frame rendered");
+                }
                 (s.on_frame)(frame);
             }
         }

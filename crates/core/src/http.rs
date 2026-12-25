@@ -33,9 +33,7 @@ pub fn set_proxy(proxy: Option<&str>) {
     }
 }
 
-/// Whether [`client`] was pointed at a user proxy. mpv gets the same setting as its `http-proxy`
-/// (#241), and ffmpeg would send a loopback URL through it, so the audio proxy has to stand down
-/// when this is set. See `state::mpv_stream_url`.
+/// Whether [`client`] was pointed at a user proxy. mpv gets the same setting as its `http-proxy`.
 pub fn has_proxy() -> bool {
     PROXY.get().is_some()
 }
