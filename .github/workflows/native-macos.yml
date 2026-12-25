@@ -29,11 +29,11 @@ jobs:
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'macos-15' || vars.MAC_RUNNER || 'macos-15' }}
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
           workspaces: |
             . -> target
@@ -54,7 +54,7 @@ jobs:
 
       # FFmpeg's libavfilter with rubberband, for Reverb with Speed or Pitch (#944). About ten minutes
       # to build, so kept until Homebrew's FFmpeg moves.
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/ffmpeg-lavfilter
           key: lavfilter-macos15-${{ env.FFMPEG_KEY }}
@@ -98,7 +98,7 @@ jobs:
         timeout-minutes: 10
         run: native/packaging/macos/bundle.sh target/release macos
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: limusic-native-macos
           path: macos/

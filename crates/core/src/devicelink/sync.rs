@@ -457,8 +457,7 @@ fn play_from_wire(p: &Value) -> Option<(String, i64, i64, String)> {
         album: album.and_then(|a| str_of(a, "name")),
         album_id: album.and_then(|a| str_of(a, "id")),
         duration: duration.map(|d| format!("{}:{:02}", d / 60, d % 60)),
-        thumbnail: str_of(song, "thumbnail")
-            .filter(|t| t.starts_with("https://") || t.starts_with("http://")),
+        thumbnail: str_of(song, "thumbnail").filter(|t| listen_protocol::google_image(t)),
         is_video: song.get("video").and_then(Value::as_bool).unwrap_or(false),
         ..Default::default()
     };

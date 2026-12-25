@@ -3381,6 +3381,18 @@ and the aura card is Home's weakest.
 **Binds:** a page with a search field as its subject hides the titlebar's (`topbar.rs`, `on_page`). Nothing
 stores an artist only searched for. A list YouTube pages keeps loading as it scrolls; it does not stop at the first page.
 
+### D156. A cover someone else sends loads from Google's image hosts or not at all (2026-12-25)
+**Decision:** a `Track` read off the wire (Listen Together, a linked device) keeps its `thumbnail` only when
+`listen_protocol::google_image` says so: https, on googleusercontent.com, ggpht.com or ytimg.com. The check is
+in the type's own `Deserialize`, so every message that carries a track has it, in the app and in the sync
+server both. A playlist file (`m3u.rs`) and a phone's play history go through the same function. The row then
+shows YouTube's cover for the song once it plays, or the placeholder.
+**Why:** a room's next cover is loaded without a click. An address from someone else could make the app fetch
+anything it can reach, and a cover that is a path is opened from disk (`widgets::cover_src`), which local files
+need. The song ids had this rule already (`listentogether::shareable`), the covers did not.
+**Binds:** a new field or message that carries a picture, a path or a link from another person's app is checked
+where it is read, not where it is drawn. A cover from another host needs that host added here first.
+
 ### D157. Customize layout: the top bar is the listener's too, arranged on a copy of it (2026-12-26, maintainer's ask)
 Adds to D77 and D138.
 **Decision:** Customize sidebar is now Customize layout, with a tab for the sidebar (D138, unchanged) and one for the

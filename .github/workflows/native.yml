@@ -22,6 +22,9 @@ name: Native app
 # limusic-login, which the app looks for beside itself.
 #
 # Separate jobs, not a matrix, so a Windows failure never cancels the Linux result.
+#
+# The actions are pinned by commit, here and in native-macos.yml: what they build is what
+# native-release.yml signs, and installed copies take it by themselves. A tag can be moved.
 
 on:
   push:
@@ -47,14 +50,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
         with:
           components: rustfmt
 
       # native/ is its own workspace building into the repo's target/ (native/.cargo/config.toml).
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
           workspaces: |
             . -> target
@@ -118,7 +121,7 @@ jobs:
       - name: AppImage self-check
         run: APPIMAGE_EXTRACT_AND_RUN=1 ./limusic-native-x86_64.AppImage --self-check
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: limusic-native-linux
           path: limusic-native-x86_64.AppImage
@@ -128,13 +131,13 @@ jobs:
       - name: .deb and .rpm
         run: native/packaging/linux/packages.sh target/release packages
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: limusic-native-linux-deb
           path: packages/limusic-native-x86_64.deb
           retention-days: 14
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: limusic-native-linux-rpm
           path: packages/limusic-native-x86_64.rpm
@@ -144,7 +147,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Rust (MSVC)
         shell: bash
@@ -156,7 +159,7 @@ jobs:
         shell: bash
         run: echo "RUSTFLAGS=-L native=${{ github.workspace }}\.libmpv" >> "$GITHUB_ENV"
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
           workspaces: |
             . -> target
@@ -229,7 +232,7 @@ jobs:
           }
           Get-ChildItem limusic-native
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: limusic-native-windows
           path: limusic-native/
@@ -241,9 +244,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: limusic-native-windows
           path: build
@@ -265,7 +268,7 @@ jobs:
             -DOUT="$PWD/limusic-native-setup.exe" native/packaging/windows/installer.nsi
           ls -l limusic-native-setup.exe
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: limusic-native-windows-setup
           path: limusic-native-setup.exe
@@ -278,9 +281,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: limusic-native-windows-setup
           path: setup

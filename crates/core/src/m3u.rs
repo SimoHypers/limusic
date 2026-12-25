@@ -173,7 +173,7 @@ fn file_entry(
 /// kept only from Google's image hosts, so a file passed around cannot make the app fetch from
 /// anywhere else.
 fn kept(s: &SongItem) -> SongItem {
-    let picture = |u: &Option<String>| u.clone().filter(|u| google_image(u));
+    let picture = |u: &Option<String>| u.clone().filter(|u| listen_protocol::google_image(u));
     SongItem {
         video_id: s.video_id.clone(),
         title: s.title.clone(),
@@ -194,15 +194,6 @@ fn kept(s: &SongItem) -> SongItem {
         counterpart_segments: s.counterpart_segments.clone(),
         ..Default::default()
     }
-}
-
-fn google_image(url: &str) -> bool {
-    let Ok(u) = reqwest::Url::parse(url) else { return false };
-    let host = u.host_str().unwrap_or("");
-    u.scheme() == "https"
-        && ["googleusercontent.com", "ggpht.com", "ytimg.com"]
-            .iter()
-            .any(|d| host == *d || host.ends_with(&format!(".{d}")))
 }
 
 /// A YouTube video id: eleven of `A-Z a-z 0-9 - _`.

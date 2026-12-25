@@ -6,7 +6,7 @@
 //! JSON instead of protobuf, and the server hands the host role off 20s after a disconnect instead
 //! of freezing the room for 15 minutes (context/19 §4.7 "host-gone dead zone").
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// A track in the shared room. `id` is a raw YouTube videoId — the client resolves and plays it
 /// locally through the normal orchestrator; the server only relays it (context/19 Part B §6).
@@ -15,7 +15,8 @@ pub struct Track {
     pub id: String,
     pub title: String,
     pub artist: String,
-    #[serde(default)]
+    /// Anything but a [`google_image`] is read as none.
+    #[serde(default, deserialize_with = "read_cover")]
     pub thumbnail: Option<String>,
     /// Track length in ms (0 if unknown). Only used for clamping/UI.
     #[serde(default)]
@@ -25,6 +26,27 @@ pub struct Track {
     /// (mirrors Metrolist's `TrackInfo.SuggestedBy`, context/19 §3.1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queued_by: Option<String>,
+}
+
+/// Whether `url` is a picture on one of Google's image hosts, the only ones YouTube's covers are on.
+/// A cover from someone else is loaded without a click, so any other address would let them make
+/// the app fetch what they like, and on Windows a path (`\\host\share`) sends the user's NTLM
+/// credentials to that host.
+///
+/// The host has to be plain letters, digits, dots and dashes up to the first slash: no user, port,
+/// backslash, query or fragment for a real URL parser to read differently.
+pub fn google_image(url: &str) -> bool {
+    let Some((host, _)) = url.strip_prefix("https://").and_then(|r| r.split_once('/')) else {
+        return false;
+    };
+    host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        && ["googleusercontent.com", "ggpht.com", "ytimg.com"]
+            .iter()
+            .any(|d| host.strip_suffix(d).is_some_and(|sub| sub.is_empty() || sub.ends_with('.')))
+}
+
+fn read_cover<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.filter(|u| google_image(u)))
 }
 
 /// A room participant.
@@ -509,6 +531,50 @@ mod tests {
     }
 
     #[test]
+    fn only_google_covers_are_read() {
+        for url in [
+            "https://lh3.googleusercontent.com/abc=w544-h544-l90-rj",
+            "https://yt3.ggpht.com/a",
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg?sqp=a&rs=b",
+        ] {
+            assert!(google_image(url), "{url}");
+        }
+        for url in [
+            "",
+            r"\\evil\share\a.jpg",
+            "/home/me/a.jpg",
+            "file://evil/share/a.jpg",
+            "http://i.ytimg.com/a.jpg",
+            "https://192.168.1.1/reboot",
+            "https://evilytimg.com/a",
+            "https://ytimg.com.evil.com/a",
+            "https://i.ytimg.com@evil.com/a",
+            "https://evil.com#.ytimg.com/a",
+            "https://evil.com?.ytimg.com/a",
+            r"https://evil.com\.ytimg.com/a",
+            "https://i.ytimg.com:8080/a",
+            "https://evil.com/.ytimg.com/a",
+        ] {
+            assert!(!google_image(url), "{url}");
+        }
+
+        // Every track that arrives, wherever it sits in a message.
+        let track =
+            r#"{"id":"dQw4w9WgXcQ","title":"t","artist":"a","thumbnail":"\\\\evil\\s\\a.jpg"}"#;
+        let json = format!(
+            r#"{{"type":"sync_playback","kind":"change_track","track":{track},"queue":[{track}]}}"#
+        );
+        let Ok(ServerMessage::SyncPlayback(p)) = serde_json::from_str(&json) else { panic!() };
+        assert_eq!(p.track.unwrap().thumbnail, None);
+        assert_eq!(p.queue.unwrap()[0].thumbnail, None);
+        let item: LinkItem = serde_json::from_str(track).unwrap();
+        assert_eq!(item.track.thumbnail, None);
+        let kept = track.replace(r"\\\\evil\\s\\a.jpg", "https://i.ytimg.com/a.jpg");
+        let kept: Track = serde_json::from_str(&kept).unwrap();
+        assert_eq!(kept.thumbnail.as_deref(), Some("https://i.ytimg.com/a.jpg"));
+    }
+
+    #[test]
     fn unit_variant_roundtrips() {
         let json = ClientMessage::LeaveRoom.to_json();
         assert_eq!(json, "{\"type\":\"leave_room\"}");
@@ -766,7 +832,7 @@ mod tests {
             id: id.into(),
             title: title.into(),
             artist: artist.into(),
-            thumbnail: Some(thumb.into()),
+            thumbnail: Some(format!("https://i.ytimg.com/{thumb}")),
             duration_ms: 0,
             queued_by: None,
         };
@@ -798,9 +864,9 @@ mod tests {
             autoplay: Some(true),
         };
         let line = concat!(
-            r#"{"items":[{"id":"dQw4w9WgXcQ","title":"x","artist":"y","thumbnail":"t","duration_ms":0},"#,
-            r#"{"id":"a-B_c123456","title":"z","artist":"w","thumbnail":"u","duration_ms":0,"queued":true,"queued_from":"Album","autoplay":true},"#,
-            r#"{"id":"s0","title":"s","artist":"v","thumbnail":"r","duration_ms":0,"suggested":true}],"#,
+            r#"{"items":[{"id":"dQw4w9WgXcQ","title":"x","artist":"y","thumbnail":"https://i.ytimg.com/t","duration_ms":0},"#,
+            r#"{"id":"a-B_c123456","title":"z","artist":"w","thumbnail":"https://i.ytimg.com/u","duration_ms":0,"queued":true,"queued_from":"Album","autoplay":true},"#,
+            r#"{"id":"s0","title":"s","artist":"v","thumbnail":"https://i.ytimg.com/r","duration_ms":0,"suggested":true}],"#,
             r#""offset":2,"current":1,"shuffle":true,"dynamic":true,"repeat":"all","source":"Mix","autoplay":true}"#,
         );
         assert_eq!(serde_json::to_string(&s).unwrap(), line);
