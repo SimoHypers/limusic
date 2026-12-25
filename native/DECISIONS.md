@@ -2471,6 +2471,10 @@ bundle are what an installed alpha's updater and the classic app's hand-over loo
 (packaging writes Limusic Beta); an id never changes with it. At 2.0 `APP_NAME` and the packaging
 names go back to Limusic in one change. The AppRun's text is English: it cannot read the app's
 catalogs.
+**Since 2026-12-26 (#1044):** refused, it tries once more with a Homebrew libmpv when there is one: systems without a
+package manager of their own (Bluefin on GNOME OS) have it there, where the loader does not look. The image holds a link to
+that one file, in a folder of its own, never Homebrew's whole `lib` on the search path: that would put its X11, GTK and
+OpenSSL before the system's. With no Homebrew mpv there, the line to install it is `brew install mpv`.
 
 ### D122. The beta ships without the Windows and macOS check; its users are the check (2026-12-20, maintainer)
 Refines D105.
