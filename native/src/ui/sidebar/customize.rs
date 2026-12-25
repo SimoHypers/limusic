@@ -1,26 +1,21 @@
-//! Customize sidebar (D137): what the sidebar shows, and in what order. The links and the
-//! library's parts are two lists of rows, each dragged into place and switched on or off; the
+//! Customize layout's Sidebar tab (D138): what the sidebar shows, and in what order. The links and
+//! the library's parts are two lists of rows, each dragged into place and switched on or off; the
 //! sidebar's buttons are switches; the cards hidden one by one wait at the foot to be shown again.
-//! Every change is kept and drawn at once, in the sidebar itself: the dialog barely dims the window
-//! behind it, so the sidebar is its own preview.
-
-use std::collections::HashMap;
-use std::time::Instant;
+//! Every change is kept and drawn at once, in the sidebar itself.
 
 use gpui::{
     div, prelude::*, px, AnyElement, App, Context, CursorStyle, Div, DragMoveEvent, Entity,
     FontWeight, MouseButton, SharedString, Subscription, WeakEntity, Window,
 };
-use gpui_component::button::ButtonVariants as _;
 use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_component::switch::Switch;
 use gpui_component::tooltip::Tooltip;
-use gpui_component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, WindowExt as _};
+use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
 use innertube::{BrowseItem, SongItem};
 
+use super::super::customize::{group, inner_width, Glide, Tab};
 use super::super::tracks::Hi;
-use super::super::widgets::{button, cover, ghost, icon};
-use super::super::{motion, widgets};
+use super::super::widgets::{button, cover, icon};
 use super::layout::{Layout, Link, TOOLS};
 use super::{byline, pin_in, Sidebar};
 use crate::i18n::{t, tf};
@@ -30,38 +25,6 @@ const ROW_H: f32 = 44.;
 /// The grip's column, from the row's left edge: where a pen or a finger picks a row up. Anywhere
 /// else on the row its drag scrolls the dialog.
 const GRIP_W: f32 = 36.;
-/// The dialog's width with its two lists side by side, and with one over the other.
-const WIDE: f32 = 640.;
-const SLIM: f32 = 400.;
-/// How much of a dialog's usual dim falls on the window: the sidebar behind is the preview.
-const DIM: f32 = 0.35;
-
-pub(in crate::ui) fn open(sidebar: Entity<Sidebar>, window: &mut Window, cx: &mut App) {
-    let view = cx.new(|cx| Customize {
-        _sub: cx.observe(&sidebar, |_, _, cx| cx.notify()),
-        sidebar,
-        lists: Default::default(),
-    });
-    window.open_dialog(cx, move |dialog, window, cx| {
-        let wide = is_wide(window);
-        widgets::dialog(dialog, window, cx)
-            .title(
-                div()
-                    .font_family(theme::heading())
-                    .text_base()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(t("sidebar.customize")),
-            )
-            .w(px(if wide { WIDE } else { SLIM }))
-            .overlay_dim(DIM)
-            .child(view.clone())
-    });
-}
-
-fn is_wide(window: &Window) -> bool {
-    f32::from(window.viewport_size().width) >= WIDE + 64.
-}
-
 /// The two lists that keep an order.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Which {
@@ -92,11 +55,7 @@ fn faces(which: Which, l: &Layout) -> Vec<Face> {
 #[derive(Default)]
 struct List {
     held: Option<Held>,
-    /// The rows' glide: where each was drawn last, where each set off from when the order last
-    /// changed, and when.
-    drawn: HashMap<&'static str, f32>,
-    from: HashMap<&'static str, f32>,
-    since: Option<Instant>,
+    glide: Glide,
 }
 
 /// A row a drag holds, and the slot it would land in.
@@ -106,13 +65,6 @@ struct Held {
     /// Held by a pen or a finger: how far below the row's top, and the pointer's height in the
     /// list. The row is drawn under it, as GPUI draws a dragged view for the mouse only.
     touch: Option<(f32, f32)>,
-}
-
-impl List {
-    fn glide(&mut self) {
-        self.from = self.drawn.clone();
-        self.since = Some(Instant::now());
-    }
 }
 
 /// `rows` with the one named `key` in slot `to`.
@@ -129,7 +81,7 @@ fn slot_at(y: f32, n: usize) -> usize {
     ((y / ROW_H).floor().max(0.) as usize).min(n.saturating_sub(1))
 }
 
-struct Customize {
+pub(in crate::ui) struct Customize {
     sidebar: Entity<Sidebar>,
     lists: [List; 2],
     _sub: Subscription,
@@ -144,6 +96,24 @@ struct Dragged {
 }
 
 impl Customize {
+    pub fn new(sidebar: Entity<Sidebar>, cx: &mut Context<Self>) -> Self {
+        Customize {
+            _sub: cx.observe(&sidebar, |_, _, cx| cx.notify()),
+            sidebar,
+            lists: Default::default(),
+        }
+    }
+
+    /// The sidebar's order and switches are as they come; the cards hidden one by one do not count.
+    pub fn as_it_comes(&self, cx: &App) -> bool {
+        self.sidebar.read(cx).arranged == Layout::default()
+    }
+
+    pub fn reset(&mut self, cx: &mut Context<Self>) {
+        self.lists.iter_mut().for_each(|l| l.glide.start());
+        self.change(|l| *l = Layout::default(), cx);
+    }
+
     fn change(&self, f: impl FnOnce(&mut Layout), cx: &mut Context<Self>) {
         self.sidebar.update(cx, |s, cx| s.arrange(f, cx));
     }
@@ -153,7 +123,7 @@ impl Customize {
     }
 
     fn move_to(&mut self, which: Which, key: &'static str, to: usize, cx: &mut Context<Self>) {
-        self.lists[which as usize].glide();
+        self.lists[which as usize].glide.start();
         let rows = moved(self.rows(which, cx), |f| f.key, key, to);
         let keys: Vec<&'static str> = rows.iter().map(|f| f.key).collect();
         self.change(|l| l.set_order(&keys), cx);
@@ -176,7 +146,7 @@ impl Customize {
             *at = y;
         }
         if new {
-            list.glide();
+            list.glide.start();
         }
         cx.notify();
     }
@@ -191,7 +161,7 @@ impl Customize {
     fn cancel(&mut self, which: Which, cx: &mut Context<Self>) {
         let list = &mut self.lists[which as usize];
         if list.held.take().is_some() {
-            list.glide();
+            list.glide.start();
             cx.notify();
         }
     }
@@ -211,19 +181,7 @@ impl Customize {
             Some(h) => moved(rows, |f| f.key, h.key, h.slot),
             None => rows,
         };
-        let p = match list.since {
-            Some(at) if !motion::still(cx) => {
-                (at.elapsed().as_secs_f32() / motion::normal(cx).as_secs_f32()).min(1.)
-            }
-            _ => 1.,
-        };
-        if p < 1. {
-            window.request_animation_frame();
-        } else {
-            list.since = None;
-            list.from.clear();
-        }
-        let e = motion::moving(cx).sample(p);
+        let e = list.glide.step(window, cx);
         let held = list.held.as_ref().map(|h| h.key);
         let lifted = list.held.as_ref().and_then(|h| h.touch).and_then(|(grab, y)| {
             let face = rows.iter().find(|f| Some(f.key) == held)?;
@@ -232,9 +190,7 @@ impl Customize {
         let me = cx.entity().downgrade();
         let mut cells = Vec::with_capacity(n);
         for (i, face) in rows.into_iter().enumerate() {
-            let to = i as f32 * ROW_H;
-            let y = list.from.get(face.key).map_or(to, |from| motion::lerp(*from, to, e));
-            list.drawn.insert(face.key, y);
+            let y = list.glide.place(face.key, i as f32 * ROW_H, e);
             let el = if held == Some(face.key) {
                 landing(cx).into_any_element()
             } else {
@@ -325,32 +281,6 @@ impl Customize {
         });
         Some(div().children(rows))
     }
-}
-
-/// A group's name over its card.
-fn group(label: String, body: impl IntoElement, cx: &App) -> Div {
-    let theme = cx.theme();
-    div()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(
-            div()
-                .px_1()
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.muted_foreground)
-                .child(label.to_uppercase()),
-        )
-        .child(
-            div()
-                .rounded(theme::radius_xl())
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme::extra(cx).card)
-                .child(body),
-        )
 }
 
 /// Where the held row would land.
@@ -553,16 +483,15 @@ fn touch_layer(which: Which, n: usize, view: WeakEntity<Customize>) -> impl Into
 
 impl Render for Customize {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let wide = is_wide(window);
-        let cols = if wide { 2 } else { 1 };
-        // A list's width: the dialog less its padding, the gap between two and a card's border.
-        let w = if wide { (WIDE - 32. - 16.) / 2. - 2. } else { SLIM - 32. - 2. };
+        let inner = inner_width(Tab::Sidebar, window);
+        let cols: u16 = if inner >= 600. { 2 } else { 1 };
+        // A list's width: the dialog's, less the gap between two and a card's border.
+        let w = if cols == 2 { (inner - 16.) / 2. - 2. } else { inner - 2. };
         let links = self.list(Which::Links, w, window, cx);
         let parts = self.list(Which::Parts, w, window, cx);
         let tools = self.tools(cols, cx);
         let cards = self.cards(cx);
         let muted = cx.theme().muted_foreground;
-        let as_it_comes = self.sidebar.read(cx).arranged == Layout::default();
         let note = |key: &str| div().text_xs().text_color(muted).child(t(key));
         let hidden = match cards {
             Some(cards) => {
@@ -570,7 +499,7 @@ impl Render for Customize {
             }
             None => note("sidebar.hidden_cards_hint"),
         };
-        let body = div()
+        div()
             .flex()
             .flex_col()
             .gap_5()
@@ -584,46 +513,7 @@ impl Render for Customize {
                     .child(group(t("sidebar.your_library"), parts, cx)),
             )
             .child(group(t("sidebar.buttons"), tools, cx))
-            .child(hidden);
-        let foot = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(
-                button("sidebar-reset")
-                    .custom(ghost(muted, cx))
-                    .flex_none()
-                    .h(px(36.))
-                    .px_3()
-                    .icon(Icon::new(Hi("ArrowTurnBackwardIcon")))
-                    .label(t("common.reset"))
-                    .tooltip(t("sidebar.reset_hint"))
-                    .disabled(as_it_comes)
-                    .when(as_it_comes, |b| b.cursor_default())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.lists.iter_mut().for_each(List::glide);
-                        this.change(|l| *l = Layout::default(), cx);
-                    })),
-            )
-            .child(
-                button("sidebar-done")
-                    .primary()
-                    .flex_none()
-                    .h(px(36.))
-                    .px_4()
-                    .label(t("common.done"))
-                    .on_click(|_, window, cx| window.close_dialog(cx)),
-            );
-        // The title and the dialog's own padding take the rest of the window's height.
-        let room = f32::from(window.viewport_size().height) - 120.;
-        div()
-            .max_h(px(room))
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(div().id("sidebar-customize").flex_1().min_h_0().overflow_y_scroll().child(body))
-            .child(foot)
+            .child(hidden)
     }
 }
 

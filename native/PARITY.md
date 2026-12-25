@@ -101,6 +101,9 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
 - [x] New in the native app (D138): Customize sidebar, the links, library sections and buttons
       switched on or off and dragged into order, a History link, and Hide from sidebar on any one
       card, with the sidebar itself as the preview (bc574c07)
+- [x] New in the native app (D157): Customize layout, the top bar's icons dragged into order, taken
+      off or added (links, bell, equalizer, sleep timer and more) on a copy of the bar, Discord,
+      Last.fm and ListenBrainz shown while on or always, and a ListenBrainz button (COMMIT)
 - [x] Collapse the sidebar to icons, and always under 1024 px (653883bb)
 - [x] Past the Tauri app (D124): folders of playlists, albums and artists, and folders in folders,
       as a tree in the sidebar that unfolds row by row, a page of their own, drag in and out with

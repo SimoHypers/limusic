@@ -1,4 +1,5 @@
-//! The bell in Home's header and the card it opens: what came in for this listener. An update to
+//! The bell in Home's header (and in the top bar, for who puts it there) and the card it opens:
+//! what came in for this listener. An update to
 //! install, the update that just installed, new releases from the artists the account subscribes
 //! to, and what reviewers decided about their Limusic Lyrics (the web keeps those last ones in
 //! Settings ▸ Contributing only). While automatic backups keep failing, that too: the web only
@@ -12,10 +13,11 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, img, prelude::*, px, Anchor, AnyElement, App, Entity, FontWeight, Global, Hsla, Window,
+    div, img, prelude::*, px, Anchor, AnyElement, App, Entity, FontWeight, Global, Hsla, Pixels,
+    Window,
 };
 use gpui_base::Easing;
-use gpui_component::button::ButtonVariants as _;
+use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::popover::Popover;
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
 use innertube::BrowseItem;
@@ -27,7 +29,7 @@ use super::backup::Backups;
 use super::stats::Dates;
 use super::tracks::Hi;
 use super::updates::{self, Updates};
-use super::widgets::{button, icon, placeholder, thumb};
+use super::widgets::{button, ghost, icon, placeholder, thumb};
 use super::{cards, covers, motion, nav};
 use crate::i18n::{t, tf};
 use crate::theme;
@@ -80,7 +82,8 @@ impl Item {
 }
 
 pub(super) struct Bell {
-    open: bool,
+    /// The bell whose card is open, by its id.
+    open: Option<&'static str>,
     items: Vec<Item>,
     /// The reviewers' notes, as Limusic Lyrics keeps them (it keeps what is read, too).
     notes: Vec<Note>,
@@ -293,7 +296,7 @@ pub(super) fn init(state: &AppState, library: &Entity<crate::model::Library>, cx
     }
     let demo = cfg!(debug_assertions) && std::env::var_os("LIMUSIC_BELL_DEMO").is_some();
     let mut bell = Bell {
-        open: false,
+        open: None,
         items,
         notes: Vec::new(),
         read_at,
@@ -485,7 +488,7 @@ fn releases(cx: &mut App) {
             let found = chrono::Utc::now().timestamp().max(b.read_at + 1);
             if compare(&mut b.seen, &mut b.items, &subs, &known, found) {
                 // Arriving in the open card: their dots, as the ones it opened with.
-                if b.open {
+                if b.open.is_some() {
                     let new: Vec<String> =
                         b.items.iter().filter(|i| i.at() == found).map(Item::key).collect();
                     b.lit.extend(new);
@@ -535,7 +538,7 @@ fn compare(
     changed
 }
 
-fn set_open(open: bool, cx: &mut App) {
+fn set_open(open: Option<&'static str>, cx: &mut App) {
     let up = offered(cx);
     let failed = failing(cx);
     let bell = model(cx);
@@ -545,7 +548,7 @@ fn set_open(open: bool, cx: &mut App) {
     let mut seen_note = None;
     bell.update(cx, |b, cx| {
         b.open = open;
-        if open {
+        if open.is_some() {
             b.opened = Some(Instant::now());
             b.lit = b.unread(up.as_ref());
             if failed.is_some() && b.backup_seen != failed {
@@ -622,18 +625,51 @@ fn leave(keys: Vec<String>, all: bool, cx: &mut App) {
     .detach();
 }
 
-/// The bell and the card it opens, with the unread count over its corner. The view drawing it
+const HOME: &str = "home-bell";
+const TITLE: &str = "title-bell";
+
+/// Home's bell and the card it opens, with the unread count over its corner. The view drawing it
 /// observes `model(cx)`.
 pub(super) fn button_with_card(window: &mut Window, cx: &mut App) -> impl IntoElement {
+    let trigger = button(HOME)
+        .outline()
+        .icon(Icon::new(Hi("Notification01Icon")))
+        .with_size(px(20. / 0.75))
+        .size(px(36.));
+    with_card(HOME, trigger, Anchor::TopRight, px(-3.), window, cx)
+}
+
+/// The bell in the top bar, its card hanging by `anchor`.
+pub(super) fn title_button(anchor: Anchor, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    let muted = cx.theme().muted_foreground;
+    let trigger = button(TITLE)
+        .custom(ghost(cx.theme().foreground, cx))
+        .h(px(35.))
+        .w_8()
+        .p_0()
+        .child(icon("Notification01Icon").size(px(16.)).text_color(muted));
+    with_card(TITLE, trigger, anchor, px(3.), window, cx)
+}
+
+/// `trigger` with the card under it and the unread count, `inset` from its top right corner.
+fn with_card(
+    id: &'static str,
+    trigger: Button,
+    anchor: Anchor,
+    inset: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
     let bell = model(cx);
     let (count, open) = {
         let b = bell.read(cx);
         let failed = failing(cx);
         let unseen = failed.is_some() && b.backup_seen != failed;
-        (b.unread(offered(cx).as_ref()).len() + usize::from(unseen), b.open)
+        (b.unread(offered(cx).as_ref()).len() + usize::from(unseen), b.open == Some(id))
     };
+    let small = id == TITLE;
     let shown = motion::follow(
-        "bell-count",
+        motion::key(id, "count"),
         count > 0,
         motion::fast(cx),
         motion::enter(cx),
@@ -641,28 +677,23 @@ pub(super) fn button_with_card(window: &mut Window, cx: &mut App) -> impl IntoEl
         window,
         cx,
     );
-    let trigger = button("home-bell")
-        .outline()
-        .icon(Icon::new(Hi("Notification01Icon")))
-        .with_size(px(20. / 0.75))
-        .size(px(36.))
-        .tooltip(t("notifications.title"));
+    let trigger = trigger.tooltip(t("notifications.title"));
     let theme = cx.theme();
     let badge = (count > 0).then(|| {
         div()
             .absolute()
-            .top(px(-3.))
-            .right(px(-3.))
-            .min_w(px(16.))
-            .h(px(16.))
-            .px(px(4.))
+            .top(inset)
+            .right(inset)
+            .min_w(px(if small { 14. } else { 16. }))
+            .h(px(if small { 14. } else { 16. }))
+            .px(px(if small { 3. } else { 4. }))
             .flex()
             .items_center()
             .justify_center()
             .rounded_full()
             .bg(theme.primary)
             .text_color(theme.primary_foreground)
-            .text_size(px(10.))
+            .text_size(px(if small { 9. } else { 10. }))
             .font_weight(FontWeight::BOLD)
             .opacity(shown)
             .child(if count > 9 { "9+".to_owned() } else { count.to_string() })
@@ -671,10 +702,10 @@ pub(super) fn button_with_card(window: &mut Window, cx: &mut App) -> impl IntoEl
         .relative()
         .flex_none()
         .child(
-            Popover::new("home-bell-card")
-                .anchor(Anchor::TopRight)
+            Popover::new(motion::key(id, "card"))
+                .anchor(anchor)
                 .open(open)
-                .on_open_change(|open, _, cx| set_open(*open, cx))
+                .on_open_change(move |open, _, cx| set_open(open.then_some(id), cx))
                 .trigger(trigger)
                 .w(px(PANEL_W))
                 .p_0()
@@ -1105,7 +1136,7 @@ fn row(
             .child(side)
             .when_some(go, |d, go| {
                 d.cursor_pointer().on_click(move |_, _, cx| {
-                    set_open(false, cx);
+                    set_open(None, cx);
                     go(cx);
                 })
             });
@@ -1232,7 +1263,7 @@ mod tests {
             unread: true,
         };
         let mut b = Bell {
-            open: true,
+            open: Some(HOME),
             items: vec![
                 Item::Updated { version: "2.0.0".into(), at: 2 },
                 Item::Release { artist: "A".into(), item: release("r1"), at: 1 },

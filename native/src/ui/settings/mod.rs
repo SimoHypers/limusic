@@ -28,7 +28,7 @@ pub(super) const KARAOKE: &str = "karaoke.settings.model";
 pub(super) fn badge(text: String, cx: &App) -> gpui::Div {
     rows::badge(text, cx)
 }
-pub(super) use scrobbling::on_event as scrobbling_event;
+pub(super) use scrobbling::{listenbrainz_problem, on_event as scrobbling_event};
 
 use std::rc::Rc;
 use std::sync::Arc;

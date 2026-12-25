@@ -289,6 +289,7 @@ impl Board {
         }
         self.busy = true;
         let job = nav::state(cx).set_equalizer(self.eq.clone(), save);
+        super::topbar::relight(cx);
         cx.spawn(async move |this, cx| {
             let got = job.await.unwrap_or_else(|e| Err(e.to_string()));
             let _ = this.update(cx, |this, cx| {

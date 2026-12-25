@@ -3380,3 +3380,28 @@ and the aura card is Home's weakest.
 **Dropped:** that banner; the primary's wash behind the title.
 **Binds:** a page with a search field as its subject hides the titlebar's (`topbar.rs`, `on_page`). Nothing
 stores an artist only searched for. A list YouTube pages keeps loading as it scrolls; it does not stop at the first page.
+
+### D157. Customize layout: the top bar is the listener's too, arranged on a copy of it (2026-12-26, maintainer's ask)
+Adds to D77 and D138.
+**Decision:** Customize sidebar is now Customize layout, with a tab for the sidebar (D138, unchanged) and one for the
+top bar. The top bar's tab shows a copy of the bar: an icon is dragged along it, across the search field to the other
+side, or off it to take it away, and what is not on it waits underneath, put in by a click or a drag. A click on an icon
+shows its options in one line under the copy: a step to the left or the right, take off, and for Discord, Last.fm and
+ListenBrainz whether it always shows. The bar itself, behind the dialog, changes with every step. A right-click on an
+icon of the bar hides it or opens the tab; Settings › Appearance › Interface opens the dialog.
+- **ListenBrainz has a mark of its own**, beside Last.fm's: each shows while its account is connected, so a listener with
+  one of them sees that one. Its card says why when ListenBrainz refuses listens. Always shown and off, a service's mark
+  is faint and its card turns it on or leads to where it is connected.
+- **What can be added:** the sidebar's links, the bell, the command menu, tempo and pitch, the equalizer, the sleep timer,
+  light or dark, and up to four dividers. An icon whose thing is on, or whose page is open, is in the primary.
+- **The account can be moved, not taken off:** it is the only way to sign in. The search field is on or off, always in
+  the middle.
+- **A narrow window** drops the icons nearest the middle first, from the wider side, and keeps the account and room to
+  drag the window by (`Bar::fit`). A divider is drawn only between two icons.
+- Home keeps its bell when the bar has one: two buttons on one card, open under the one that was pressed.
+**Why:** people asked both for fewer icons up there and for more, and for Discord and scrobbling to stay in view. A page
+of switches would not show an order that runs sideways; a copy of the bar is how browsers and macOS do it.
+**Binds:** the bar is `topbar/layout.rs` (`native_topbar`). It keeps what was taken off by name, so an icon the bar gains
+later shows by itself. A new icon is an `Item`, drawn in `Shell::bar_item`; one that reports something shows only while it
+is on (`Item::is_service`) unless the listener wants it always. The top bar comes as D77 left it: a new `Item` that is not
+part of that starts under Add to the bar.
