@@ -10,8 +10,7 @@
 //! next and the calm progress line; redraws with every position tick, as the player bar does), and
 //! [`Calm`], the idle state both read, which notifies only when calm comes or goes and takes the
 //! pointer with it (`crate::pointer`).
-// shortcut: no fade in or out of the whole view, the window's switch to fullscreen is the
-// transition; no ambient light yet.
+// shortcut: no fade in or out of the whole view, the window's switch to fullscreen is the transition.
 
 use std::cell::Cell;
 use std::rc::Rc;
