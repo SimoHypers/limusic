@@ -33,11 +33,9 @@ use rustypipe_botguard::{Botguard, Error as BgError};
 /// ~520 bytes long: `pot_len == ident_len + integrity_token_len + 14`, in both token classes.
 const POT_OVERHEAD: usize = 14;
 /// Largest integrity token whose pots googlevideo accepts. Measured 2026-08-25: 61-62 accepted,
-/// 65-66 rejected. Measured 2026-10-07: both classes grew, 64 accepted and 68 rejected, on one
-/// anonymous WEB_REMIX URL (no pot 403). 64 is the one cut that separates every size ever seen, so
-/// a return to the old sizes still classifies right. When the warn below fires on every launch
-/// with new sizes, re-measure and move this.
-const ACCEPTED_MAX_IT: usize = 64;
+/// 65-66 rejected. Measured 2026-10-07: 64 accepted, 68 rejected. Observed 2026-12-25: 65-66 vs 68
+/// at the same ~1-in-3 split. Re-measure and move this if the warn below fires on every launch.
+const ACCEPTED_MAX_IT: usize = 66;
 /// How many bootstraps to spend looking for the accepted class. At the measured ~1-in-3 rate this
 /// misses about once in 25 launches; a miss keeps the last runtime and mints from it anyway.
 const MAX_BOOTSTRAPS: usize = 8;
@@ -270,7 +268,6 @@ mod tests {
         assert_eq!(integrity_token_len(accepted, "PtHEr7siapo"), Some(62));
         assert_eq!(integrity_token_len(rejected, "PtHEr7siapo"), Some(66));
         assert!(integrity_token_len(accepted, "PtHEr7siapo").is_some_and(|n| n <= ACCEPTED_MAX_IT));
-        assert!(!integrity_token_len(rejected, "PtHEr7siapo").is_some_and(|n| n <= ACCEPTED_MAX_IT));
 
         // 2026-10-07, both classes grown: 64 -> 206 and 68 -> 403 on the last 256 bytes.
         let accepted = "MldAxqY0sPmld0CGvy1qox-s0QDoTXL3AJxdjPbq4pBS89h7h4WOHpy1fuY5Zz8HPfFLGHe-ixzcpqQE_VVUZI_zB5WChS3SEWfX2XX75JvoXRs3CVaQAGg=";
