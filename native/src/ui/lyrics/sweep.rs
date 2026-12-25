@@ -467,6 +467,10 @@ fn aligned_x(
 }
 
 /// The words being sung and the cresting letters, over the text that left them clear.
+fn sweep_level(dist: f32, w: f32, f: f32, p: f32) -> f32 {
+    ((dist - (p * w - (1. - p) * f)) / f).clamp(0., 1.)
+}
+
 fn paint_over(
     layout: &TextLayout,
     jobs: &[Over],
@@ -491,19 +495,7 @@ fn paint_over(
     for job in jobs {
         let mine: Vec<&Glyph> = gs.iter().filter(|g| job.range.contains(&g.index)).collect();
         let Some(first) = mine.first() else { continue };
-        let x0 = mine.iter().map(|g| f32::from(g.at.x)).fold(f32::INFINITY, f32::min);
-        let x1 = mine.iter().map(|g| f32::from(g.at.x + g.adv)).fold(f32::NEG_INFINITY, f32::max);
-        let (w, f, p) = (x1 - x0, FEATHER * em, job.p);
-        // 0 lit, 1 dim: the lit stop one feather before the singer at the start, the dim one a
-        // feather after at the end, so the edge is always a feather wide (`sweep` in lyricmotion.ts).
-        let level = |x: f32| {
-            let t = if job.rtl {
-                ((x1 - p * w + (1. - p) * f) - x) / f
-            } else {
-                (x - (x0 + p * w - (1. - p) * f)) / f
-            };
-            t.clamp(0., 1.)
-        };
+        let (f, p) = (FEATHER * em, job.p);
         // The crest grows the letter about its centre and lifts it (`lyric-held`): its outline,
         // moved on the GPU, so it travels by fractions of a pixel as the web's layer does, where a
         // glyph would step a whole pixel at a time. Its outline comes from the bundled face that
@@ -514,16 +506,49 @@ fn paint_over(
             letter_sprite(face, whole, letter, sf).map(|sprite| (k, sprite))
         });
         let Some((k, sprite)) = crest else {
-            // No outline to move (a face with no such letter, or a word being sung): the glyph
-            // itself, so a span the text left clear always has something painted over it.
-            for g in mine {
-                let span = [f32::from(g.at.x) - reach, f32::from(g.at.x + g.adv) + reach];
-                let rows = (f32::from(g.at.y) - 1.4 * em, f32::from(g.at.y) + 0.6 * em);
-                columns(window, span, rows, &level, &tone, |w, c| {
-                    let _ = w.paint_glyph(g.at, g.font, g.id, font_size, c);
-                });
+            // A wrapped span crosses visual rows; track distance cumulatively across rows so
+            // later rows stay dim until earlier ones finish.
+            let mut segs: Vec<(f32, f32, &[&Glyph])> = Vec::new();
+            let mut start = 0;
+            while start < mine.len() {
+                let top = mine[start].top;
+                let mut end = start + 1;
+                while end < mine.len() && mine[end].top == top {
+                    end += 1;
+                }
+                let slice = &mine[start..end];
+                let rx0 = slice.iter().map(|g| f32::from(g.at.x)).fold(f32::INFINITY, f32::min);
+                let rx1 = slice
+                    .iter()
+                    .map(|g| f32::from(g.at.x + g.adv))
+                    .fold(f32::NEG_INFINITY, f32::max);
+                segs.push((rx0, rx1, slice));
+                start = end;
+            }
+            let total_w: f32 = segs.iter().map(|(rx0, rx1, _)| rx1 - rx0).sum();
+            let mut passed = 0.;
+            for (rx0, rx1, slice) in segs {
+                let level = |x: f32| {
+                    let dist = if job.rtl { passed + (rx1 - x) } else { passed + (x - rx0) };
+                    sweep_level(dist, total_w, f, p)
+                };
+                for g in slice {
+                    let span = [f32::from(g.at.x) - reach, f32::from(g.at.x + g.adv) + reach];
+                    let rows = (f32::from(g.at.y) - 1.4 * em, f32::from(g.at.y) + 0.6 * em);
+                    columns(window, span, rows, &level, &tone, |w, c| {
+                        let _ = w.paint_glyph(g.at, g.font, g.id, font_size, c);
+                    });
+                }
+                passed += rx1 - rx0;
             }
             continue;
+        };
+        let x0 = mine.iter().map(|g| f32::from(g.at.x)).fold(f32::INFINITY, f32::min);
+        let x1 = mine.iter().map(|g| f32::from(g.at.x + g.adv)).fold(f32::NEG_INFINITY, f32::max);
+        let w = x1 - x0;
+        let level = |x: f32| {
+            let dist = if job.rtl { x1 - x } else { x - x0 };
+            sweep_level(dist, w, f, p)
         };
         let grow = 1. + CREST * k;
         let lift = CREST * k * em;
@@ -971,5 +996,14 @@ mod tests {
                 assert!(outline(face, 20., letter, 5., 2., None).is_some(), "{family}: {letter}");
             }
         }
+    }
+
+    #[test]
+    fn wrapped_span_keeps_second_row_dim_until_first_row_finishes() {
+        let (row0_w, row1_w, f) = (400., 120., 18.);
+        let total = row0_w + row1_w;
+        assert_eq!(sweep_level(50., total, f, 0.35), 0.);
+        assert_eq!(sweep_level(row0_w + 50., total, f, 0.35), 1.);
+        assert_eq!(sweep_level(row0_w + 50., total, f, 0.95), 0.);
     }
 }
