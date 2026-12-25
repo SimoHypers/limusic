@@ -1,13 +1,14 @@
-//! The search typeahead (`SearchSuggest.svelte`), under the Search page's field and Home's: what
-//! YouTube suggests as you type, walked with the arrow keys.
+//! The search typeahead (`SearchSuggest.svelte`), under every search field (the Search page's, Home's
+//! and the titlebar's): what YouTube suggests as you type, walked with the arrow keys. A pasted link
+//! turns the panel into one row that opens it, or a row for each thing to do with it (D153).
 
 use std::time::Duration;
 
 use gpui::{
-    anchored, deferred, div, prelude::*, px, Anchor, AnyElement, Context, Div, FontWeight,
-    MouseButton, Stateful, Task, Window,
+    anchored, deferred, div, prelude::*, px, Anchor, AnyElement, Context, Div, Entity,
+    Focusable as _, FontWeight, MouseButton, Stateful, Task, Window,
 };
-use gpui_component::input::{Enter, Escape, MoveDown, MoveUp};
+use gpui_component::input::{Enter, Escape, InputState, MoveDown, MoveUp};
 use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::skeleton::Skeleton;
 use gpui_component::ActiveTheme as _;
@@ -15,6 +16,7 @@ use innertube::models::browse::SearchSuggestions;
 use innertube::BrowseItem;
 
 use super::nav::{self, fetch};
+use super::palette::{self, how_face, open_link, How, Offer};
 use super::search::suggest_face;
 use super::widgets::icon;
 use super::{cards, motion};
@@ -36,23 +38,37 @@ impl Suggest {
     }
 }
 
-/// The panel, open while `open` is `Some`, and the wait before it asks.
+/// The panel, open while there are suggestions or a link to show, and the wait before it asks.
 #[derive(Default)]
 pub(super) struct Typeahead {
-    pub(super) open: Option<Suggest>,
+    open: Option<Suggest>,
     debounce: Option<Task<()>>,
+    /// The link the panel offers in place of suggestions: the field's text, or the clipboard's.
+    link: Option<Offer>,
+    /// Which of the link's rows Enter takes.
+    link_at: usize,
 }
 
 impl Typeahead {
     pub(super) fn close(&mut self) {
-        self.open = None;
-        self.debounce = None;
+        *self = Self::default();
+    }
+
+    /// What `query` completes to, where the panel already holds the answer.
+    pub(super) fn completions(&self, query: &str) -> Option<Vec<String>> {
+        let s = self.open.as_ref().filter(|s| !s.loading && s.query == query)?;
+        Some(s.found.queries.iter().map(|q| q.text.clone()).collect())
+    }
+
+    pub(super) fn is_open(&self) -> bool {
+        self.open.is_some() || self.link.is_some()
     }
 }
 
 /// A page with a search field and the typeahead under it.
 pub(super) trait Host: Sized + 'static {
     fn typeahead(&mut self) -> &mut Typeahead;
+    fn field(&self) -> &Entity<InputState>;
     /// A suggested item: a song plays, anything else opens its page.
     fn take_item(&mut self, item: &BrowseItem, cx: &mut Context<Self>);
     /// A completion runs as if it had been typed.
@@ -65,7 +81,13 @@ pub(super) trait Host: Sized + 'static {
 /// typing has paused for 300 ms. Its rows clear as soon as the text moves on, or the old ones
 /// read as the answer for the whole wait.
 pub(super) fn typed<T: Host>(this: &mut T, query: String, cx: &mut Context<T>) {
+    let link = Offer::typed(&query, cx);
     let ta = this.typeahead();
+    if link.is_some() {
+        *ta = Typeahead { link, ..Typeahead::default() };
+        return;
+    }
+    ta.link = None;
     if query.chars().count() < 2 {
         ta.close();
         return;
@@ -96,8 +118,34 @@ pub(super) fn typed<T: Host>(this: &mut T, query: String, cx: &mut Context<T>) {
     }));
 }
 
+/// The user came to the field: the clipboard is read only now, it is theirs, and only a link on it
+/// is ever shown. A link left in the field is offered afresh: a queue may have started since.
+pub(super) fn focused<T: Host>(this: &mut T, cx: &mut Context<T>) {
+    let text = this.field().read(cx).value();
+    let text = text.trim();
+    let link = if text.is_empty() { Offer::copied(cx) } else { Offer::typed(text, cx) };
+    if link.is_some() {
+        *this.typeahead() = Typeahead { link, ..Typeahead::default() };
+        cx.notify();
+    }
+}
+
+/// Do what row `k` says with the offered link and empty the field.
+fn open<T: Host>(this: &mut T, k: usize, window: &mut Window, cx: &mut Context<T>) {
+    let Some(Offer { link, hows, .. }) = this.typeahead().link.take() else { return };
+    this.field().clone().update(cx, |i, cx| i.set_value("", window, cx));
+    cx.notify();
+    open_link(link, hows[k], window, cx);
+}
+
 /// The arrow keys walk the panel's rows, items first and then the completions, and wrap.
 fn step<T: Host>(this: &mut T, down: bool, cx: &mut Context<T>) -> bool {
+    let ta = this.typeahead();
+    if let Some(link) = &ta.link {
+        ta.link_at = palette::step(ta.link_at, link.hows.len(), down);
+        cx.notify();
+        return true;
+    }
     let Some(s) = this.typeahead().open.as_mut().filter(|s| s.len() > 0) else { return false };
     let n = s.len();
     s.active = Some(match (s.active, down) {
@@ -112,6 +160,14 @@ fn step<T: Host>(this: &mut T, down: bool, cx: &mut Context<T>) -> bool {
 
 /// The highlighted row, as Enter takes it. False with none, and Enter is the field's search.
 fn take_active<T: Host>(this: &mut T, window: &mut Window, cx: &mut Context<T>) -> bool {
+    if !this.field().read(cx).focus_handle(cx).is_focused(window) {
+        return false;
+    }
+    let (link, at) = (this.typeahead().link.is_some(), this.typeahead().link_at);
+    if link {
+        open(this, at, window, cx);
+        return true;
+    }
     let Some(s) = &this.typeahead().open else { return false };
     let Some(i) = s.active else { return false };
     let items = s.found.items.len();
@@ -144,7 +200,7 @@ pub(super) fn keys<T: Host>(field: Stateful<Div>, cx: &mut Context<T>) -> Statef
             }
         }))
         .capture_action(cx.listener(|this: &mut T, _: &Escape, _, cx| {
-            if this.typeahead().open.is_some() {
+            if this.typeahead().is_open() {
                 this.typeahead().close();
                 cx.notify();
                 cx.stop_propagation();
@@ -152,19 +208,104 @@ pub(super) fn keys<T: Host>(field: Stateful<Div>, cx: &mut Context<T>) -> Statef
         }))
 }
 
-/// The panel under the field: a few matching songs, artists and albums, then completions, then
-/// "All results". Drawn above the page, `width` wide, from the field's left edge or hanging off
-/// its right one (`right`). Rows act on press, before the field's blur could close the panel
-/// under them.
+/// The panel under the field, while there is something to show: a link's rows, or a few matching
+/// songs, artists and albums, then completions, then "All results". Drawn above the page, `width`
+/// wide, from the field's left edge or hanging off its right one (`right`). Rows act on press,
+/// before the field's blur could close the panel under them.
 pub(super) fn panel<T: Host>(
-    s: &Suggest,
+    ta: &Typeahead,
     width: f32,
     right: bool,
     cx: &mut Context<T>,
-) -> AnyElement {
+) -> Option<AnyElement> {
+    let rows = match (&ta.link, &ta.open) {
+        (Some(offer), _) => link_rows(offer, ta.link_at, cx),
+        (None, Some(s)) => suggested(s, cx),
+        (None, None) => return None,
+    };
     let theme = cx.theme();
-    let (muted, border, pop, fg) =
-        (theme.muted_foreground, theme.border, theme.popover, theme.foreground);
+    let (border, pop) = (theme.border, theme.popover);
+    let at = if right { anchored().anchor(Anchor::TopRight) } else { anchored() };
+    Some(
+        div()
+            .absolute()
+            .top_full()
+            .when(right, |d| d.right_0())
+            .when(!right, |d| d.left_0())
+            .child(deferred(
+                at.child(
+                    div()
+                        .id("search-suggest")
+                        .occlude()
+                        .mt_2()
+                        .w(px(width))
+                        .overflow_hidden()
+                        .rounded(theme::radius_xl())
+                        .border_1()
+                        .border_color(border)
+                        .bg(pop)
+                        .shadow_xl()
+                        // The pointer takes over from the arrow keys, and never arms Enter: a row
+                        // left lit on the way back to the field played instead of searching (#334).
+                        .on_mouse_move(cx.listener(|this: &mut T, _, _, cx| {
+                            if let Some(s) =
+                                this.typeahead().open.as_mut().filter(|s| s.active.is_some())
+                            {
+                                s.active = None;
+                                cx.notify();
+                            }
+                        }))
+                        .children(rows),
+                ),
+            ))
+            .into_any_element(),
+    )
+}
+
+/// A link's rows: the one that opens it, or what it is over a row for each thing to do with it. The
+/// first is lit from the start, as Enter takes it, and the pointer lights the one it moves over.
+fn link_rows<T: Host>(offer: &Offer, at: usize, cx: &mut Context<T>) -> Vec<AnyElement> {
+    let theme = cx.theme();
+    let (fg, muted, border, accent) =
+        (theme.foreground, theme.muted_foreground, theme.border, theme.accent);
+    let row = || div().flex().items_center().gap_3().px_3().py_2();
+    let heading = (offer.hows.len() > 1).then(|| {
+        row().border_b_1().border_color(border).children(offer.face(36., cx)).into_any_element()
+    });
+    let rows = offer.hows.iter().enumerate().map(|(k, &how)| {
+        let on = k == at;
+        let face = match how {
+            How::Open => offer.face(36., cx).into(),
+            _ => how_face(how, 36., if on { fg } else { muted }, cx),
+        };
+        row()
+            .id(("suggest-link", k))
+            .text_sm()
+            .cursor_pointer()
+            .when(on, |d| d.bg(accent.opacity(6.)))
+            .on_mouse_move(cx.listener(move |this: &mut T, _, _, cx| {
+                if this.typeahead().link_at != k {
+                    this.typeahead().link_at = k;
+                    cx.notify();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this: &mut T, _, window, cx| {
+                    cx.stop_propagation();
+                    open(this, k, window, cx);
+                }),
+            )
+            .children(face)
+            .into_any_element()
+    });
+    heading.into_iter().chain(rows).collect()
+}
+
+/// What YouTube suggests, as the panel's rows.
+fn suggested<T: Host>(s: &Suggest, cx: &mut Context<T>) -> Vec<AnyElement> {
+    let theme = cx.theme();
+    let (muted, border, fg) = (theme.muted_foreground, theme.border, theme.foreground);
     let (accent, muted_bg) = (theme.accent, theme.muted);
     // `accent` is the accent at a tenth: the web's `bg-accent/60` for the arrow keys' row and
     // `bg-accent/40` under the pointer.
@@ -282,38 +423,6 @@ pub(super) fn panel<T: Host>(
             .child(all.clone());
         h.track(row).into_any_element()
     });
-    let at = if right { anchored().anchor(Anchor::TopRight) } else { anchored() };
-    div()
-        .absolute()
-        .top_full()
-        .when(right, |d| d.right_0())
-        .when(!right, |d| d.left_0())
-        .child(deferred(
-            at.child(
-                div()
-                    .id("search-suggest")
-                    .occlude()
-                    .mt_2()
-                    .w(px(width))
-                    .overflow_hidden()
-                    .rounded(theme::radius_xl())
-                    .border_1()
-                    .border_color(border)
-                    .bg(pop)
-                    .shadow_xl()
-                    // The pointer takes over from the arrow keys, and never arms Enter: a row
-                    // left lit on the way back to the field played instead of searching (#334).
-                    .on_mouse_move(cx.listener(|this: &mut T, _, _, cx| {
-                        if let Some(s) =
-                            this.typeahead().open.as_mut().filter(|s| s.active.is_some())
-                        {
-                            s.active = None;
-                            cx.notify();
-                        }
-                    }))
-                    .children(rows)
-                    .child(footer),
-            ),
-        ))
-        .into_any_element()
+    rows.push(footer.into_any_element());
+    rows
 }

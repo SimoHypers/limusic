@@ -77,19 +77,17 @@ pub fn under() -> bool {
 
 /// Where a surface is between rest (0) and lit (1): its wash and revealed controls (`t`), a card
 /// cover's zoom and shadow, a card play button's fade. `busy`: since when it is held (a card whose
-/// playlist is starting), its play button the loader. `since`: since when the pointer is on it,
-/// for a copy that keeps moving while it stays (a mood tile's record).
+/// playlist is starting), its play button the loader.
 #[derive(Clone, Copy)]
 pub struct Look {
     pub t: f32,
     pub zoom: f32,
     pub play: f32,
     pub busy: Option<Instant>,
-    pub since: Option<Instant>,
 }
 
 impl Look {
-    pub const REST: Look = Look { t: 0., zoom: 0., play: 0., busy: None, since: None };
+    pub const REST: Look = Look { t: 0., zoom: 0., play: 0., busy: None };
 }
 
 /// Draws a surface's copy at a [`Look`]: opaque, inert, filling the surface's bounds. It gets the
@@ -434,7 +432,7 @@ impl Render for HoverLayer {
                 b.iter().any(|(_, at, clip)| at.intersect(clip).intersects(&l.bounds))
             });
             UNDER.set(under);
-            let face = (l.draw)(Look { t, zoom, play, busy: l.held, since: l.since }, window, cx);
+            let face = (l.draw)(Look { t, zoom, play, busy: l.held }, window, cx);
             UNDER.set(false);
             let bg = cx.theme().background;
             let base = under.then(|| {

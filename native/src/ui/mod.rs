@@ -953,6 +953,11 @@ pub struct Shell {
 }
 
 impl Shell {
+    /// Search picked in the sidebar: its field takes the cursor.
+    fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |s, cx| s.focus_field(window, cx));
+    }
+
     /// Every view of the window, over the models that outlive them.
     fn new(models: Models, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let ui = cx.global::<Ui>();

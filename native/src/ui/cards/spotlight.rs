@@ -1,8 +1,9 @@
 //! Home's artist cards (D68): the lineup of the artists played most, as photo posters, and the
 //! editorial card, an artist's photograph with their newest release on its corner.
 
+use super::super::widgets::zoomed;
 use super::*;
-use gpui::{Bounds, ObjectFit};
+use gpui::Bounds;
 
 /// A lineup poster's narrowest and widest. Past the widest the headliner takes what is left; under
 /// the narrowest the last artist is left out.
@@ -205,6 +206,19 @@ pub(super) fn shot(
     Shot::Loading
 }
 
+/// [`shot`]'s picture once it is here, for a card drawn outside a shelf.
+pub(in crate::ui) fn picture_of(
+    item: &BrowseItem,
+    story: Option<&Story>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Arc<RenderImage>> {
+    match shot(item, story, window, cx) {
+        Shot::Photo(art) => Some(art),
+        Shot::Loading => None,
+    }
+}
+
 /// An editorial card (D68), as music stores run them: the artist's photograph filling a wide card,
 /// the cover of their newest release on its bottom right corner, and at the bottom left what it is
 /// (`kicker`), its title and the artist. The card opens the release; its cover plays it.
@@ -347,13 +361,17 @@ fn cover_play(item: &BrowseItem, id: &ElementId, live: bool, look: Look, cx: &Ap
 
 /// `art` filling its box as `object-fit: cover` does, grown by `zoom` about its middle, inside the
 /// box's rounded corners.
-fn layer(art: Arc<RenderImage>, radius: Pixels, zoom: f32) -> gpui::Canvas<()> {
+pub(in crate::ui) fn layer(
+    art: Arc<RenderImage>,
+    corners: impl Into<Corners<Pixels>>,
+    zoom: f32,
+) -> gpui::Canvas<()> {
+    let corners = corners.into();
     canvas(
         |_, _, _| {},
         move |b: Bounds<Pixels>, _, window, _| {
-            let fit = ObjectFit::Cover.get_bounds(b, art.size(0));
-            let grown = Bounds::centered_at(fit.center(), fit.size.map(|d| d * zoom));
-            let _ = window.paint_image(b, grown, Corners::all(radius), art.clone(), 0, false);
+            let grown = zoomed(b, art.size(0), zoom);
+            let _ = window.paint_image(b, grown, corners, art.clone(), 0, false);
         },
     )
     .absolute()
@@ -362,8 +380,12 @@ fn layer(art: Arc<RenderImage>, radius: Pixels, zoom: f32) -> gpui::Canvas<()> {
     .size_full()
 }
 
-/// A banner's address at `w` px wide, its shape kept: `thumb` makes a square of what it sizes.
+/// A banner's address at `w` px wide, its shape kept: `thumb` makes a square of what it sizes. A
+/// video's still comes cut to 400 px by its query, and whole without one.
 fn wide(url: &str, w: u32) -> String {
+    if let Some((still, _)) = url.split_once('?').filter(|_| url.contains("i.ytimg.com")) {
+        return still.to_owned();
+    }
     let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
     let Some(at) = url.find("=w") else { return url.to_owned() };
     let rest = &url[at + 2..];
@@ -391,7 +413,7 @@ mod tests {
         );
         assert_eq!(wide("https://yt3.x/a=s88-c-k", 1080), "https://yt3.x/a=s88-c-k");
         assert_eq!(
-            wide("https://i.ytimg.com/vi/x/hq.jpg", 1080),
+            wide("https://i.ytimg.com/vi/x/hq.jpg?sqp=-oay&rs=AM", 1080),
             "https://i.ytimg.com/vi/x/hq.jpg"
         );
     }

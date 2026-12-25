@@ -249,6 +249,10 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
 
 - [x] Wash, pinned field, chips, top result, shelves, card tabs (afe6016d)
 - [x] Plays on rows (96c13f38)
+- [x] Past the Tauri app (D155): one field that takes the cursor and links; All as a board (the top
+      result's photo card beside ten songs, a video mosaic, albums beside artists, playlists by their
+      covers); every other tab keeps loading as it scrolls; related searches; recent searches as pills
+      with the picture of what they found; moods as posters of the covers inside them
 - [x] Typeahead, recent searches, Moods & Genres with tile hovers and the browse grid page
       (1926f825, b80556b5, cf7257b4; merged a4e2359a)
 - [ ] Track selection

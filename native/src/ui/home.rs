@@ -234,7 +234,7 @@ impl HomePage {
                 cx.notify();
             }
             // Clicking anywhere else moves the focus away, which is when the panel goes.
-            InputEvent::Blur if this.typeahead.open.is_some() => {
+            InputEvent::Blur if this.typeahead.is_open() => {
                 this.typeahead.close();
                 cx.notify();
             }
@@ -925,12 +925,7 @@ impl HomePage {
                         // The panel is wider than the field and hangs off its right edge: its rows
                         // carry artwork and two lines, which 320px can't hold (`HomeHero.svelte`).
                         suggest::keys(div().id("home-search").relative().w(px(320.)), cx)
-                            .children(
-                                self.typeahead
-                                    .open
-                                    .as_ref()
-                                    .map(|s| suggest::panel(s, 416., true, cx)),
-                            )
+                            .children(suggest::panel(&self.typeahead, 416., true, cx))
                             .child(
                                 Input::new(&self.input)
                                     .rounded(theme::radius_4xl())
@@ -1342,6 +1337,10 @@ impl EventEmitter<Search> for HomePage {}
 impl Host for HomePage {
     fn typeahead(&mut self) -> &mut Typeahead {
         &mut self.typeahead
+    }
+
+    fn field(&self) -> &Entity<InputState> {
+        &self.input
     }
 
     fn take_item(&mut self, item: &BrowseItem, cx: &mut Context<Self>) {

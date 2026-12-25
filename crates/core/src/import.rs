@@ -1433,6 +1433,7 @@ async fn find_album(state: &AppState, want: &SavedAlbum) -> Result<Option<Browse
     let cards =
         state.it.search_cards(client, q.trim(), "albums").await.map_err(|e| halt_for(state, e))?;
     Ok(cards
+        .items
         .into_iter()
         .map(|c| (album_score(want, &c), c))
         .filter(|(s, _)| *s >= 0.75)
@@ -2051,7 +2052,8 @@ pub async fn resolve(state: &AppState, link: &str) -> Result<Resolved, String> {
                 .it
                 .search_cards(client, &name, "artists")
                 .await
-                .map_err(|e| halt_for(state, e).code())?;
+                .map_err(|e| halt_for(state, e).code())?
+                .items;
             let want = norm(&name);
             let card = cards
                 .iter()
