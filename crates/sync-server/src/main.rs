@@ -5,10 +5,10 @@
 //! Plain `ws://` on `0.0.0.0:PORT` (default 8080). TLS is terminated by whatever you front it with
 //! (Tailscale Funnel / Cloudflare Tunnel), so there's none here.
 //!
-//! ponytail: one global `Mutex<HashMap<room, Room>>` and unbounded per-client channels — right for
-//! a personal server (tens of users). If it ever needs to scale, shard by room / add backpressure.
+//! ponytail: one global `Mutex<HashMap<room, Room>>`. If it ever needs to scale, shard by room.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -18,7 +18,7 @@ use listen_protocol::{
 };
 use rand::Rng;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{mpsc, Mutex, Notify};
 use tokio_tungstenite::tungstenite::Message;
 
 /// How long a dropped participant's slot (and session token) survives for reconnection.
@@ -36,6 +36,19 @@ const MAX_ROOMS: usize = 1000;
 const MAX_QUEUE: usize = 50;
 /// Largest message accepted. A full 50-track queue is ~40 KiB; tungstenite's default is 64 MiB.
 const MAX_MESSAGE: usize = 256 * 1024;
+/// Longest a track's texts may be together. A real one is a few hundred bytes.
+const MAX_TRACK: usize = 4 * 1024;
+/// Guests' songs a room holds until its host's app takes them, as JSON: about 2,000. The app takes
+/// each at once, so they only add up behind a big add or a host whose socket is down.
+const MAX_SUGGESTED: usize = 1024 * 1024;
+/// Most one client may have waiting to be sent. Twice what a host coming back to a full room is
+/// sent, so only a client that stopped reading gets there.
+const MAX_BACKLOG: usize = 4 * 1024 * 1024;
+/// The same for all clients together. Past it, whoever has more than [`SMALL_BACKLOG`] waiting goes.
+const MAX_BACKLOG_ALL: usize = 512 * 1024 * 1024;
+const SMALL_BACKLOG: usize = 64 * 1024;
+/// What a queued message costs on top of its text.
+const QUEUED_COST: usize = 128;
 /// A connection that sends nothing for this long is dropped. Clients ping every 25s.
 const IDLE_LIMIT: Duration = Duration::from_secs(90);
 /// Device link rooms held at once. Counted apart from [`MAX_ROOMS`], so linked desktops can never
@@ -58,7 +71,72 @@ const LINK_PREFIX: &str = "link:";
 /// Room code alphabet — no `I`/`O` to avoid confusion (context/19 §2.2).
 const CODE_ALPHABET: &[u8] = b"1234567890QWERTYUPASDFGHJKLZXCVBNM";
 
-type Tx = mpsc::UnboundedSender<ServerMessage>;
+/// What every client together has waiting to be sent.
+static BACKLOG_ALL: AtomicUsize = AtomicUsize::new(0);
+
+/// A client's way out. Messages wait as the JSON the socket gets, so a broadcast is one string
+/// however many read it, and they are counted: a client that sends requests and never reads the
+/// answers would otherwise fill the server's memory within a second.
+#[derive(Clone)]
+struct Tx {
+    queue: mpsc::UnboundedSender<Queued>,
+    backlog: Arc<Backlog>,
+}
+
+#[derive(Default)]
+struct Backlog {
+    bytes: AtomicUsize,
+    /// Told when the client is too far behind. Its connection ends rather than skip a message: the
+    /// app reconnects by itself and gets the whole room again.
+    full: Notify,
+}
+
+/// A message waiting for its client, counted until it is sent or dropped with the connection.
+struct Queued {
+    text: Arc<str>,
+    backlog: Arc<Backlog>,
+}
+
+impl Drop for Queued {
+    fn drop(&mut self) {
+        let cost = self.text.len() + QUEUED_COST;
+        self.backlog.bytes.fetch_sub(cost, Ordering::Relaxed);
+        BACKLOG_ALL.fetch_sub(cost, Ordering::Relaxed);
+    }
+}
+
+impl Tx {
+    fn new() -> (Tx, mpsc::UnboundedReceiver<Queued>) {
+        let (queue, rx) = mpsc::unbounded_channel();
+        (Tx { queue, backlog: Arc::default() }, rx)
+    }
+
+    fn send(&self, msg: ServerMessage) {
+        self.send_text(msg.to_json().into());
+    }
+
+    fn send_text(&self, text: Arc<str>) {
+        let cost = text.len() + QUEUED_COST;
+        let waiting = self.backlog.bytes.fetch_add(cost, Ordering::Relaxed);
+        let all = BACKLOG_ALL.fetch_add(cost, Ordering::Relaxed);
+        // From here on its drop takes the cost off again, wherever that happens.
+        let queued = Queued { text, backlog: self.backlog.clone() };
+        if waiting + cost > MAX_BACKLOG || (all + cost > MAX_BACKLOG_ALL && waiting > SMALL_BACKLOG)
+        {
+            self.backlog.full.notify_one();
+            return;
+        }
+        // Fails once the connection is gone; the cleanup path removes the client.
+        let _ = self.queue.send(queued);
+    }
+}
+
+/// A guest's song the host's app hasn't answered yet.
+struct Waiting {
+    from_user_id: String,
+    /// The `suggestion_received` line, kept to send again to a host that comes back.
+    line: Arc<str>,
+}
 
 struct Peer {
     username: String,
@@ -79,7 +157,7 @@ struct Room {
     host_id: String,
     peers: HashMap<String, Peer>,
     pending: HashMap<String, Pending>,
-    suggestions: HashMap<String, Suggestion>,
+    suggestions: HashMap<String, Waiting>,
     current_track: Option<Track>,
     is_playing: bool,
     position_ms: i64,
@@ -155,19 +233,19 @@ impl Room {
         }
     }
 
-    /// Send to every connected peer except `except` (dropped receivers are ignored — the cleanup
-    /// path removes them).
+    /// Send to every connected peer except `except`.
     fn broadcast(&self, msg: &ServerMessage, except: Option<&str>) {
+        let line: Arc<str> = msg.to_json().into();
         for (id, p) in &self.peers {
             if p.connected && Some(id.as_str()) != except {
-                let _ = p.tx.send(msg.clone());
+                p.tx.send_text(line.clone());
             }
         }
     }
 
     fn send_to(&self, uid: &str, msg: ServerMessage) {
         if let Some(p) = self.peers.get(uid) {
-            let _ = p.tx.send(msg);
+            p.tx.send(msg);
         }
     }
 
@@ -207,11 +285,10 @@ impl Room {
                 ServerMessage::JoinRequest { user_id: id.clone(), username: p.username.clone() },
             );
         }
-        for s in self.suggestions.values() {
-            self.send_to(
-                &self.host_id,
-                ServerMessage::SuggestionReceived { suggestion: s.clone() },
-            );
+        if let Some(host) = self.peers.get(&self.host_id) {
+            for s in self.suggestions.values() {
+                host.tx.send_text(s.line.clone());
+            }
         }
     }
 
@@ -286,6 +363,12 @@ fn valid_secret(s: &str) -> bool {
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+fn oversized(t: &Track) -> bool {
+    let optional = |s: &Option<String>| s.as_ref().map_or(0, String::len);
+    t.id.len() + t.title.len() + t.artist.len() + optional(&t.thumbnail) + optional(&t.queued_by)
+        > MAX_TRACK
+}
+
 fn err(code: &str, message: &str) -> ServerMessage {
     ServerMessage::Error { code: code.into(), message: message.into() }
 }
@@ -314,18 +397,18 @@ impl Server {
                     | ClientMessage::PairClaim { .. }
             )
         {
-            let _ = tx.send(err("already_in_room", "Leave this room first."));
+            tx.send(err("already_in_room", "Leave this room first."));
             return;
         }
         match cm {
             ClientMessage::Ping => {
-                let _ = tx.send(ServerMessage::Pong);
+                tx.send(ServerMessage::Pong);
             }
 
             ClientMessage::CreateRoom { username } => {
                 let mut rooms = self.rooms.lock().await;
                 if rooms.values().filter(|r| !r.link).count() >= MAX_ROOMS {
-                    let _ = tx.send(err("server_full", "The server is full, try again later."));
+                    tx.send(err("server_full", "The server is full, try again later."));
                     return;
                 }
                 let code = loop {
@@ -352,7 +435,7 @@ impl Server {
                 rooms.insert(code.clone(), room);
                 *uid = Some(user_id.clone());
                 *room_code = Some(code.clone());
-                let _ = tx.send(ServerMessage::RoomCreated {
+                tx.send(ServerMessage::RoomCreated {
                     room_code: code,
                     user_id,
                     session_token: token,
@@ -364,18 +447,17 @@ impl Server {
                 let code = code.trim().to_uppercase();
                 let mut rooms = self.rooms.lock().await;
                 let Some(room) = rooms.get_mut(&code).filter(|r| !r.link) else {
-                    let _ = tx.send(err("room_not_found", "No room with that code."));
+                    tx.send(err("room_not_found", "No room with that code."));
                     return;
                 };
                 // No reachable host means nobody can ever approve this request — say so instead of
                 // parking the joiner on "waiting for the host" forever.
                 if !room.host_is_reachable() {
-                    let _ =
-                        tx.send(err("host_unavailable", "The host isn't in that room right now."));
+                    tx.send(err("host_unavailable", "The host isn't in that room right now."));
                     return;
                 }
                 if room.peers.len() + room.pending.len() >= MAX_USERS_PER_ROOM {
-                    let _ = tx.send(err("room_full", "That room is full."));
+                    tx.send(err("room_full", "That room is full."));
                     return;
                 }
                 let user_id = gen_user_id();
@@ -398,7 +480,7 @@ impl Server {
                 let mut rooms = self.rooms.lock().await;
                 let Some(room) = rooms.get_mut(&code) else { return };
                 if !room.is_host(&me) {
-                    let _ = tx.send(err("not_host", "Only the host can approve joins."));
+                    tx.send(err("not_host", "Only the host can approve joins."));
                     return;
                 }
                 let Some(p) = room.pending.remove(&joiner) else { return };
@@ -427,7 +509,7 @@ impl Server {
                 };
                 // The joiner gets the full state (their client resolves current_track + seeks to the
                 // live position); everyone else just sees a new participant.
-                let _ = p.tx.send(ServerMessage::JoinApproved {
+                p.tx.send(ServerMessage::JoinApproved {
                     user_id: joiner.clone(),
                     session_token: token,
                     state,
@@ -443,7 +525,7 @@ impl Server {
                     return;
                 }
                 if let Some(p) = room.pending.remove(&joiner) {
-                    let _ = p.tx.send(ServerMessage::JoinRejected {
+                    p.tx.send(ServerMessage::JoinRejected {
                         reason: "The host declined your request.".into(),
                     });
                 }
@@ -451,11 +533,15 @@ impl Server {
 
             ClientMessage::Playback(mut p) => {
                 let (Some(me), Some(code)) = (uid.clone(), room_code.clone()) else { return };
+                if p.track.iter().chain(p.queue.iter().flatten()).any(oversized) {
+                    tx.send(err("too_large", "That song's details are too long to share."));
+                    return;
+                }
                 let mut rooms = self.rooms.lock().await;
                 let Some(room) = rooms.get_mut(&code) else { return };
                 if !room.is_host(&me) {
                     if !room.link {
-                        let _ = tx.send(err("not_host", "Only the host controls playback."));
+                        tx.send(err("not_host", "Only the host controls playback."));
                         return;
                     }
                     // Device link: a device that starts playing takes the room over, and the old
@@ -529,7 +615,7 @@ impl Server {
                 let mut state = room.wire_state(&code);
                 state.position_ms = state.live_position_ms(now);
                 state.last_update_ms = now;
-                let _ = tx.send(ServerMessage::SyncState { state });
+                tx.send(ServerMessage::SyncState { state });
             }
 
             ClientMessage::Suggest { track } => {
@@ -540,15 +626,28 @@ impl Server {
                     return; // host adds tracks directly
                 }
                 let Some(peer) = room.peers.get(&me) else { return };
+                if oversized(&track) {
+                    tx.send(err("too_large", "That song's details are too long to share."));
+                    return;
+                }
+                let id = gen_token();
                 let suggestion = Suggestion {
-                    id: gen_token(),
+                    id: id.clone(),
                     from_user_id: me.clone(),
                     from_username: peer.username.clone(),
                     track,
                 };
-                room.suggestions.insert(suggestion.id.clone(), suggestion.clone());
-                let host_id = room.host_id.clone();
-                room.send_to(&host_id, ServerMessage::SuggestionReceived { suggestion });
+                let line: Arc<str> =
+                    ServerMessage::SuggestionReceived { suggestion }.to_json().into();
+                let waiting: usize = room.suggestions.values().map(|s| s.line.len()).sum();
+                if waiting + line.len() > MAX_SUGGESTED {
+                    tx.send(err("too_many", "Too many songs are waiting for the host."));
+                    return;
+                }
+                if let Some(host) = room.peers.get(&room.host_id) {
+                    host.tx.send_text(line.clone());
+                }
+                room.suggestions.insert(id, Waiting { from_user_id: me, line });
             }
 
             ClientMessage::ApproveSuggestion { id } => {
@@ -597,7 +696,7 @@ impl Server {
                 if let Some(p) = room.peers.remove(&target) {
                     let reason =
                         if room.link { "unlinked" } else { "The host removed you from the room." };
-                    let _ = p.tx.send(ServerMessage::Kicked { reason: reason.into() });
+                    p.tx.send(ServerMessage::Kicked { reason: reason.into() });
                     if room.host_id == target {
                         room.clear_host();
                     }
@@ -628,7 +727,7 @@ impl Server {
                         .map(|(id, _)| (code.clone(), id.clone()))
                 });
                 let Some((code, user_id)) = found else {
-                    let _ = tx.send(err("session_expired", "Your session has expired."));
+                    tx.send(err("session_expired", "Your session has expired."));
                     return;
                 };
                 let room = rooms.get_mut(&code).unwrap();
@@ -643,11 +742,7 @@ impl Server {
                 let mut state = room.wire_state(&code);
                 state.position_ms = state.live_position_ms(now);
                 state.last_update_ms = now;
-                let _ = tx.send(ServerMessage::Reconnected {
-                    user_id: user_id.clone(),
-                    is_host,
-                    state,
-                });
+                tx.send(ServerMessage::Reconnected { user_id: user_id.clone(), is_host, state });
                 room.broadcast(
                     &ServerMessage::UserReconnected { user_id: user_id.clone() },
                     Some(&user_id),
@@ -668,7 +763,7 @@ impl Server {
 
             ClientMessage::JoinLink { secret, device_id, name } => {
                 if !valid_secret(&secret) {
-                    let _ = tx.send(err("bad_secret", "That link isn't valid."));
+                    tx.send(err("bad_secret", "That link isn't valid."));
                     return;
                 }
                 let key = format!("{LINK_PREFIX}{secret}");
@@ -677,7 +772,7 @@ impl Server {
                 let mut rooms = self.rooms.lock().await;
                 if !rooms.contains_key(&key) {
                     if rooms.values().filter(|r| r.link).count() >= MAX_LINK_ROOMS {
-                        let _ = tx.send(err("server_full", "The server is full, try again later."));
+                        tx.send(err("server_full", "The server is full, try again later."));
                         return;
                     }
                     rooms.insert(key.clone(), Room::empty(true));
@@ -696,7 +791,7 @@ impl Server {
                     );
                 } else {
                     if room.peers.len() >= MAX_LINK_DEVICES {
-                        let _ = tx.send(err("room_full", "Too many devices are linked."));
+                        tx.send(err("room_full", "Too many devices are linked."));
                         return;
                     }
                     room.peers.insert(
@@ -723,7 +818,7 @@ impl Server {
                 let mut state = room.wire_state(&key);
                 state.position_ms = state.live_position_ms(now);
                 state.last_update_ms = now;
-                let _ = tx.send(ServerMessage::LinkJoined { state, status: room.status.clone() });
+                tx.send(ServerMessage::LinkJoined { state, status: room.status.clone() });
                 *uid = Some(device_id);
                 *room_code = Some(key);
             }
@@ -742,7 +837,7 @@ impl Server {
                         return;
                     }
                     if !room.guest_control {
-                        let _ = tx.send(err("not_host", "Only the host controls playback."));
+                        tx.send(err("not_host", "Only the host controls playback."));
                     } else if room.host_is_reachable() {
                         room.send_to(&room.host_id, ServerMessage::Remote { from: me, action });
                     }
@@ -752,7 +847,7 @@ impl Server {
                 let named = to.is_some();
                 let target = to.unwrap_or_else(|| room.host_id.clone());
                 if target == me || !room.peers.get(&target).is_some_and(|p| p.connected) {
-                    let _ = tx.send(if named {
+                    tx.send(if named {
                         err("no_device", "That device isn't online.")
                     } else {
                         err("no_player", "No other device is playing right now.")
@@ -782,7 +877,7 @@ impl Server {
                     return;
                 }
                 if status.to_string().len() > MAX_LINK_STATUS {
-                    let _ = tx.send(err("too_large", "The queue is too big to share."));
+                    tx.send(err("too_large", "The queue is too big to share."));
                     return;
                 }
                 room.status = Some(status.clone());
@@ -804,7 +899,7 @@ impl Server {
                 };
                 // A new code replaces the room's old one.
                 rooms.get_mut(&code).unwrap().pair = Some((pair.clone(), now + PAIR_TTL));
-                let _ = tx.send(ServerMessage::PairCode {
+                tx.send(ServerMessage::PairCode {
                     code: pair,
                     expires_in_s: PAIR_TTL.as_secs() as u32,
                 });
@@ -823,10 +918,10 @@ impl Server {
                     Some((key, room)) => {
                         room.pair = None; // single use
                         let secret = key[LINK_PREFIX.len()..].to_string();
-                        let _ = tx.send(ServerMessage::Paired { secret });
+                        tx.send(ServerMessage::Paired { secret });
                     }
                     None => {
-                        let _ = tx.send(err("pair_code_invalid", "That code is wrong or expired."));
+                        tx.send(err("pair_code_invalid", "That code is wrong or expired."));
                     }
                 }
             }
@@ -872,7 +967,7 @@ impl Server {
         // re-entered — only trap joiners. Close it, and turn away anyone still knocking.
         if room.peers.is_empty() {
             for (_, p) in room.pending.drain() {
-                let _ = p.tx.send(ServerMessage::JoinRejected {
+                p.tx.send(ServerMessage::JoinRejected {
                     reason: "The host closed the session.".into(),
                 });
             }
@@ -897,7 +992,7 @@ impl Server {
         // The user already reconnected on another socket, and this is the old one finally timing
         // out. Marking them disconnected would hand off their host role and, after the grace,
         // delete a live member who then silently stops getting the room's messages.
-        if !peer.tx.same_channel(tx) {
+        if !peer.tx.queue.same_channel(&tx.queue) {
             return;
         }
         peer.connected = false;
@@ -991,12 +1086,12 @@ async fn handle_conn(stream: TcpStream, server: Arc<Server>) {
         }
     };
     let (mut sink, mut read) = ws.split();
-    let (tx, mut rx) = mpsc::unbounded_channel::<ServerMessage>();
+    let (tx, mut rx) = Tx::new();
 
     // Writer task: drain outbound messages to the socket.
     let writer = tokio::spawn(async move {
         while let Some(msg) = rx.recv().await {
-            if sink.send(Message::Text(msg.to_json())).await.is_err() {
+            if sink.send(Message::Text(msg.text.to_string())).await.is_err() {
                 break;
             }
         }
@@ -1008,7 +1103,15 @@ async fn handle_conn(stream: TcpStream, server: Arc<Server>) {
 
     // Clients ping every 25s, so this much silence is a dead socket. Without a limit a half-open
     // one (the client slept or changed networks) holds its slot forever.
-    while let Ok(Some(next)) = tokio::time::timeout(IDLE_LIMIT, read.next()).await {
+    loop {
+        let next = tokio::select! {
+            next = tokio::time::timeout(IDLE_LIMIT, read.next()) => next,
+            _ = tx.backlog.full.notified() => {
+                tracing::info!("dropped a client that stopped reading");
+                break;
+            }
+        };
+        let Ok(Some(next)) = next else { break };
         match next {
             Ok(Message::Text(t)) => match serde_json::from_str::<ClientMessage>(&t) {
                 Ok(cm) => server.dispatch(cm, &tx, &mut uid, &mut room_code, &mut claims).await,
@@ -1066,14 +1169,24 @@ mod tests {
     use super::*;
     use listen_protocol::Playback;
 
-    fn dummy_tx() -> (Tx, mpsc::UnboundedReceiver<ServerMessage>) {
-        mpsc::unbounded_channel()
+    fn dummy_tx() -> (Tx, Rx) {
+        let (tx, rx) = Tx::new();
+        (tx, Rx(rx))
+    }
+
+    /// The other end of a [`Tx`], reading the lines back as messages.
+    struct Rx(mpsc::UnboundedReceiver<Queued>);
+
+    impl Rx {
+        fn try_recv(&mut self) -> Result<ServerMessage, mpsc::error::TryRecvError> {
+            self.0.try_recv().map(|q| serde_json::from_str(&q.text).unwrap())
+        }
     }
 
     /// One connection as the dispatcher sees it: its channel plus the identity it has taken on.
     struct Conn {
         tx: Tx,
-        rx: mpsc::UnboundedReceiver<ServerMessage>,
+        rx: Rx,
         uid: Option<String>,
         code: Option<String>,
         claims: u8,
@@ -1113,6 +1226,71 @@ mod tests {
             .expect("guest approved");
         host.drain();
         (host, guest, token)
+    }
+
+    fn song(title: &str) -> Track {
+        Track {
+            id: "dQw4w9WgXcQ".into(),
+            title: title.into(),
+            artist: "a".into(),
+            thumbnail: None,
+            duration_ms: 0,
+            queued_by: None,
+        }
+    }
+
+    /// A client that keeps asking for the room and never reads the answers: what waits for it stays
+    /// under the cap, it is told to go, and its connection takes the count with it.
+    #[tokio::test]
+    async fn a_client_that_stops_reading_is_cut_off() {
+        let server = Server::default();
+        let (mut host, _guest, _) = room_with_guest(&server).await;
+        let mut p = Playback::new(PlaybackKind::ChangeTrack);
+        p.track = Some(song(&"t".repeat(MAX_TRACK - 100)));
+        host.send(&server, ClientMessage::Playback(p)).await;
+        for _ in 0..2 * MAX_BACKLOG / MAX_TRACK {
+            host.send(&server, ClientMessage::RequestSync).await;
+        }
+        let backlog = host.tx.backlog.clone();
+        let waiting = backlog.bytes.load(Ordering::Relaxed);
+        assert!((MAX_BACKLOG / 2..=MAX_BACKLOG).contains(&waiting), "{waiting}");
+        tokio::time::timeout(Duration::from_secs(1), backlog.full.notified()).await.unwrap();
+        drop(host.rx);
+        assert_eq!(backlog.bytes.load(Ordering::Relaxed), 0);
+    }
+
+    /// Guests' songs stop piling up while the host is away, and the ones kept still all reach it.
+    #[tokio::test]
+    async fn waiting_songs_and_track_texts_are_capped() {
+        let server = Server::default();
+        let (host, mut guest, _) = room_with_guest(&server).await;
+        let code = host.code.clone().unwrap();
+        let token = server.rooms.lock().await[&code].peers[&host.id()].session_token.clone();
+
+        let huge = song(&"t".repeat(MAX_TRACK));
+        guest.send(&server, ClientMessage::Suggest { track: huge.clone() }).await;
+        assert_eq!(error_code(&guest.drain()), Some("too_large"));
+
+        server.handle_disconnect(host.uid.clone(), host.code.clone(), &host.tx).await;
+        guest.drain();
+        let title = "t".repeat(MAX_TRACK / 2);
+        while guest.drain().is_empty() {
+            guest.send(&server, ClientMessage::Suggest { track: song(&title) }).await;
+        }
+        let kept = server.rooms.lock().await[&code].suggestions.len();
+        assert!((100..=MAX_SUGGESTED / title.len()).contains(&kept), "{kept}");
+
+        let mut back = Conn::new();
+        back.send(&server, ClientMessage::Reconnect { session_token: token }).await;
+        let got = back.drain();
+        let songs = got.iter().filter(|m| matches!(m, ServerMessage::SuggestionReceived { .. }));
+        assert_eq!(songs.count(), kept);
+
+        let mut p = Playback::new(PlaybackKind::SyncQueue);
+        p.queue = Some(vec![huge]);
+        back.send(&server, ClientMessage::Playback(p)).await;
+        assert_eq!(error_code(&back.drain()), Some("too_large"));
+        assert!(server.rooms.lock().await[&code].queue.is_empty());
     }
 
     /// #603: a guest's control reaches the host only while the host allows it, and a host change
@@ -1339,6 +1517,52 @@ mod tests {
         assert_eq!(rooms[&code].host_id, guest_id, "host should hand off to the connected guest");
     }
 
+    /// The server on a port of its own, and its address.
+    async fn serve() -> (Arc<Server>, String) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let server = Arc::new(Server::default());
+        let accepting = server.clone();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                tokio::spawn(handle_conn(stream, accepting.clone()));
+            }
+        });
+        (server, url)
+    }
+
+    /// The cap over a real socket: the connection of a client that stopped reading ends, and
+    /// nothing keeps waiting for it.
+    #[tokio::test]
+    async fn a_socket_that_is_not_read_is_closed() {
+        let (server, url) = serve().await;
+        let (mut host, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        let mut p = Playback::new(PlaybackKind::ChangeTrack);
+        p.track = Some(song(&"t".repeat(MAX_TRACK - 100)));
+        for m in [ClientMessage::CreateRoom { username: "host".into() }, ClientMessage::Playback(p)]
+        {
+            host.send(Message::Text(m.to_json())).await.unwrap();
+        }
+        // Several times what the cap and the system's own socket buffers hold.
+        for _ in 0..40 * 1024 * 1024 / MAX_TRACK {
+            if host.send(Message::Text(ClientMessage::RequestSync.to_json())).await.is_err() {
+                break;
+            }
+        }
+        let gone = async {
+            loop {
+                let rooms = server.rooms.lock().await;
+                let peer = rooms.values().next().unwrap().peers.values().next().unwrap();
+                if !peer.connected && peer.tx.backlog.bytes.load(Ordering::Relaxed) == 0 {
+                    break;
+                }
+                drop(rooms);
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), gone).await.expect("connection still open");
+    }
+
     /// Full happy path over a real TCP/WebSocket socket: create → join → approve → host broadcast
     /// reaches the guest. Exercises the accept loop, framing, and JSON serde end to end.
     #[tokio::test]
@@ -1359,18 +1583,7 @@ mod tests {
             ws.send(Message::Text(m.to_json())).await.unwrap();
         }
 
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let server = Arc::new(Server::default());
-        {
-            let server = server.clone();
-            tokio::spawn(async move {
-                while let Ok((stream, _)) = listener.accept().await {
-                    tokio::spawn(handle_conn(stream, server.clone()));
-                }
-            });
-        }
-        let url = format!("ws://{addr}");
+        let (_server, url) = serve().await;
 
         let (mut host, _) = connect_async(&url).await.unwrap();
         send(&mut host, ClientMessage::CreateRoom { username: "host".into() }).await;
