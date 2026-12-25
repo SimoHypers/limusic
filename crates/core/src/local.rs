@@ -8,6 +8,7 @@
 //! nothing on this path touches the network.
 
 use std::collections::{HashMap, HashSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use innertube::{AlbumPage, BrowseItem, SongItem};
@@ -42,6 +43,9 @@ const AUDIO_EXT: [&str; 15] = [
 /// Cover images sitting next to the tracks, in preference order (used when nothing is embedded).
 const COVER_FILES: [&str; 6] =
     ["cover.jpg", "cover.png", "folder.jpg", "folder.png", "front.jpg", "album.jpg"];
+
+/// What an extracted cover can be saved as (see [`image_ext`]).
+const COVER_EXT: [&str; 6] = ["jpg", "png", "webp", "gif", "bmp", "tiff"];
 
 /// What an untagged file's artist reads as. Shared so the scrobbler can refuse to send it: a
 /// Last.fm profile full of "Unknown artist" is worse than a gap.
@@ -127,9 +131,24 @@ pub async fn rescan(state: &std::sync::Arc<AppState>) -> Result<LocalLibrary, St
 ///
 /// Blocking (disk IO + tag parsing) — call it from `spawn_blocking`.
 pub fn scan(db: &Db, covers_dir: &Path) -> LocalLibrary {
-    let before: HashSet<String> = card_ids_of(&db.local_tracks(None));
+    let rows = db.local_tracks(None);
+    let before: HashSet<String> = card_ids_of(&rows);
     let known = db.local_mtimes();
     let reparse = db.get_setting(SCAN_VERSION_SETTING).as_deref() != Some(SCAN_VERSION);
+    // Up to 2.0 whatever a tag held was saved as the cover, picture or not (#185). Songs left with
+    // such a cover go back to their tags. Not everyone's through `SCAN_VERSION`: that reads every
+    // song's whole picture off the disk again, minutes of it on a big library.
+    let mut checked: HashMap<&str, bool> = HashMap::new();
+    let broken: HashSet<&str> = rows
+        .iter()
+        .filter(|t| {
+            t.cover.as_deref().is_some_and(|c| {
+                let file = Path::new(c);
+                file.starts_with(covers_dir) && !*checked.entry(c).or_insert_with(|| is_image(file))
+            })
+        })
+        .map(|t| t.path.as_str())
+        .collect();
     let mut found: HashSet<String> = HashSet::new();
     let mut fresh: Vec<LocalTrack> = Vec::new();
 
@@ -139,7 +158,7 @@ pub fn scan(db: &Db, covers_dir: &Path) -> LocalLibrary {
             let path = file.to_string_lossy().to_string();
             let mtime = mtime_of(file);
             found.insert(path.clone());
-            if !reparse && known.get(&path) == Some(&mtime) {
+            if !reparse && known.get(&path) == Some(&mtime) && !broken.contains(path.as_str()) {
                 return; // unchanged since the last scan
             }
             fresh.push(read_track(file, &path, mtime, covers_dir));
@@ -389,7 +408,7 @@ fn short_digest(s: &str) -> String {
     format!("{:012x}", h & 0xffff_ffff_ffff)
 }
 
-/// The album's cover: the first embedded picture (written once into `covers_dir`), else an image
+/// The album's cover: the embedded picture (written once into `covers_dir`), else an image
 /// sitting next to the tracks. Extraction is skipped when the file is already there, so a rescan
 /// doesn't rewrite artwork.
 fn cover_for(
@@ -411,22 +430,39 @@ fn cover_for(
 /// The picture inside the file, written once into `covers_dir` under `key` and reused after that.
 /// `key` is the album for real albums (one extraction per album) and the file for everything else.
 fn embedded_cover(key: &str, tag: Option<&lofty::tag::Tag>, covers_dir: &Path) -> Option<String> {
-    // The extension matters: the webview gets these over Tauri's asset protocol, which types the
-    // response from the file name.
-    for ext in ["jpg", "png"] {
+    for ext in COVER_EXT {
         let cached = covers_dir.join(format!("{key}.{ext}"));
-        if cached.exists() {
+        if is_image(&cached) {
             return Some(cached.to_string_lossy().to_string());
         }
     }
-    let pic = tag.and_then(|t| t.pictures().first())?;
-    let ext = match pic.mime_type() {
-        Some(lofty::picture::MimeType::Png) => "png",
-        _ => "jpg",
-    };
+    // The first that really is a picture: tags also hold empty ones and links ("-->").
+    let mut pictures = tag?.pictures().iter().map(|p| p.data());
+    let (data, ext) = pictures.find_map(|d| Some((d, image_ext(d)?)))?;
     let out = covers_dir.join(format!("{key}.{ext}"));
     std::fs::create_dir_all(covers_dir).ok();
-    std::fs::write(&out, pic.data()).ok().map(|_| out.to_string_lossy().to_string())
+    std::fs::write(&out, data).ok().map(|_| out.to_string_lossy().to_string())
+}
+
+/// What picture `data` starts, as a file extension, among the formats the window decodes. Read off
+/// the bytes: the type a tag claims is often wrong, and the desktop's media controls go by the name.
+fn image_ext(data: &[u8]) -> Option<&'static str> {
+    match data {
+        [0xFF, 0xD8, 0xFF, ..] => Some("jpg"),
+        [0x89, b'P', b'N', b'G', ..] => Some("png"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("webp"),
+        [b'G', b'I', b'F', b'8', ..] => Some("gif"),
+        [b'B', b'M', ..] => Some("bmp"),
+        [b'I', b'I', 42, 0, ..] | [b'M', b'M', 0, 42, ..] => Some("tiff"),
+        _ => None,
+    }
+}
+
+/// Whether the file at `path` starts like a picture, whatever it is called.
+fn is_image(path: &Path) -> bool {
+    let mut head = Vec::new();
+    std::fs::File::open(path).is_ok_and(|f| f.take(12).read_to_end(&mut head).is_ok())
+        && image_ext(&head).is_some()
 }
 
 // --- shaping into the app's models ----------------------------------------------------------
@@ -859,6 +895,92 @@ mod tests {
         // A file with no album tag and no picture of its own gets nothing — not the folder's
         // cover.jpg, and not whatever a neighbouring download extracted earlier.
         assert_eq!(embedded_cover("file-deadbeef", None, &covers), None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n and the rest";
+    const WEBP: &[u8] = b"RIFF\x10\0\0\0WEBPVP8 and the rest";
+
+    fn tag_with(pictures: &[&[u8]]) -> lofty::tag::Tag {
+        let mut tag = lofty::tag::Tag::new(lofty::tag::TagType::Id3v2);
+        for data in pictures {
+            // Every one claims to be a JPEG, as the files in #185 did.
+            tag.push_picture(lofty::picture::Picture::new_unchecked(
+                lofty::picture::PictureType::CoverFront,
+                Some(lofty::picture::MimeType::Jpeg),
+                None,
+                data.to_vec(),
+            ));
+        }
+        tag
+    }
+
+    #[test]
+    fn only_a_real_picture_becomes_a_cover() {
+        let covers = std::env::temp_dir().join("limusic-embedded-cover-test");
+        std::fs::remove_dir_all(&covers).ok();
+        let cover = |key: &str, tag: &lofty::tag::Tag| embedded_cover(key, Some(tag), &covers);
+        let at = |name: &str| Some(covers.join(name).to_string_lossy().to_string());
+
+        // Past an empty one and a link, and named by what it is.
+        let link = b"https://example.com/cover.jpg".as_slice();
+        assert_eq!(cover("a", &tag_with(&[b"", link, PNG, WEBP])), at("a.png"));
+        assert_eq!(std::fs::read(covers.join("a.png")).unwrap(), PNG);
+        assert_eq!(cover("b", &tag_with(&[WEBP])), at("b.webp"));
+        assert_eq!(cover("c", &tag_with(&[b"", link])), None, "nothing beats a broken picture");
+
+        // Junk an older version saved is no cover, and gives way to the real one.
+        std::fs::write(covers.join("d.jpg"), b"").unwrap();
+        assert_eq!(embedded_cover("d", None, &covers), None);
+        assert_eq!(cover("d", &tag_with(&[PNG])), at("d.png"));
+        assert_eq!(embedded_cover("d", None, &covers), at("d.png"), "and is found from then on");
+        // A real picture under the wrong name still draws, so the album keeps it.
+        std::fs::write(covers.join("e.jpg"), WEBP).unwrap();
+        assert_eq!(embedded_cover("e", None, &covers), at("e.jpg"));
+        std::fs::remove_dir_all(&covers).ok();
+    }
+
+    /// A library scanned by 2.0 has the junk on disk and in its rows, and no file has changed since.
+    #[test]
+    fn an_older_scans_broken_cover_is_repaired_and_the_rest_left_alone() {
+        use lofty::config::WriteOptions;
+        use lofty::tag::TagExt;
+
+        let dir = std::env::temp_dir().join("limusic-cover-repair-test");
+        std::fs::remove_dir_all(&dir).ok();
+        let (music, covers) = (dir.join("music"), dir.join("covers"));
+        std::fs::create_dir_all(&music).unwrap();
+        let mut wav = b"RIFF\x2c\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+        wav.extend(b"\x44\xac\0\0\x88\x58\x01\0\x02\0\x10\0data\x08\0\0\0\0\0\0\0\0\0\0\0");
+        for name in ["Broken", "Fine"] {
+            let song = music.join(format!("{name}.wav"));
+            std::fs::write(&song, &wav).unwrap();
+            let mut tag = tag_with(&[b"", PNG]);
+            tag.set_title(name.into());
+            tag.set_album(name.into());
+            tag.save_to_path(&song, WriteOptions::default()).unwrap();
+        }
+
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        add_folder(&db, music.to_string_lossy().to_string());
+        scan(&db, &covers);
+        let good = db.local_tracks(None);
+        assert_eq!(good.len(), 2);
+        let cover = good[0].cover.clone().expect("a cover");
+        assert!(good[0].title == "Broken" && cover.ends_with(".png"), "{cover}");
+
+        // As 2.0 left the first, and a mark on the other to see whether its file is read again.
+        std::fs::remove_file(&cover).unwrap();
+        let mut rows = good.clone();
+        rows[0].cover = Some(cover.replace(".png", ".jpg"));
+        std::fs::write(rows[0].cover.as_ref().unwrap(), b"").unwrap();
+        rows[1].title = "Not read again".into();
+        db.put_local_tracks(&rows);
+
+        let lib = scan(&db, &covers);
+        assert_eq!(lib.songs[0].thumbnail, Some(cover));
+        assert_eq!(lib.songs[1].title, "Not read again");
+        assert!(lib.removed.is_empty(), "nothing a Shortcut points at goes away");
         std::fs::remove_dir_all(&dir).ok();
     }
 
