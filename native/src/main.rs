@@ -82,6 +82,16 @@ fn macos_quit_menu(cx: &mut gpui::App) {
 }
 
 fn main() {
+    // mpv's FFmpeg backend checks lowercase no_proxy even with an explicit http-proxy.
+    // Keep the local media server local. Its upstream client still uses the configured proxy.
+    // Set this before starting any threads.
+    let mut bypass = std::env::var_os("no_proxy").unwrap_or_default();
+    if !bypass.is_empty() {
+        bypass.push(",");
+    }
+    bypass.push("127.0.0.1");
+    std::env::set_var("no_proxy", bypass);
+
     let first = std::env::args_os().nth(1);
     // The classic app runs a download with this before putting it in its own place (D119): a
     // binary that gets here loaded every library it needs. No window, no profile, nothing else.
@@ -240,7 +250,7 @@ fn init_logging(dir: &Path) {
 
     let filter = || {
         tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-            "info,limusic_native=debug,limusic_core=debug,ort=warn,flacenc=warn".into()
+            "info,limusic_native=debug,limusic_core=debug,player::video=debug,ort=warn,flacenc=warn".into()
         })
     };
     let path = dir.join("limusic-native.log");

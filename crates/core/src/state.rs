@@ -1023,14 +1023,8 @@ impl AppState {
                     u
                 }
             };
-            // Through the same chunked loopback proxy as the audio, for the same reason: mpv's
-            // open-ended range request is throttled to ~2x realtime (audioproxy.rs). Direct when
-            // the user has a proxy, as `mpv_stream_url` does.
-            let proxied = if crate::http::has_proxy() {
-                None
-            } else {
-                crate::audioproxy::register(&url, &std::collections::HashMap::new())
-            };
+            let proxied = crate::audioproxy::register_video(&url);
+            tracing::debug!(video_id = %id, cached_route = proxied.is_some(), "video: registered");
             st.player.set_video_for(&audio, proxied.as_deref().unwrap_or(&url));
             let _ = st.app.emit("video-ready", &id);
         });
@@ -4180,6 +4174,9 @@ impl AppState {
     }
 
     fn emit_now_playing(&self, item: &SongItem, stream_client: &str, live: bool) {
+        if !item.is_video || live {
+            crate::audioproxy::clear_video_cache();
+        }
         self.emit_own("now-playing", Self::now_playing_json(item, stream_client, live));
         self.emit_own("playback-state", "playing");
         // Push the same metadata to the OS media widget (context/16) and Discord. The widget keeps
@@ -6557,6 +6554,7 @@ impl AppState {
         }
         *self.pending_seek.lock().unwrap() = None;
         let _ = self.player.stop();
+        crate::audioproxy::clear_video_cache();
         self.latest_position.store(0f64.to_bits(), Ordering::SeqCst);
         self.emit_own("now-playing", serde_json::Value::Null);
         self.emit_own("position", serde_json::json!({ "position": 0.0 }));
@@ -8051,16 +8049,8 @@ fn loudness_gain(loudness_db: Option<f64>) -> Option<f64> {
 /// realtime; the proxy re-issues it as bounded ranges, which are served at full speed, so both the
 /// first play and every seek start sooner. audioproxy.rs has the numbers and the kill-switch.
 pub fn mpv_stream_url(data: &PlaybackData) -> String {
-    // A user proxy reaches mpv as `http-proxy` (#241), and ffmpeg would send the loopback request
-    // through it, and it cannot reach our 127.0.0.1, so audio would go silent. Hand mpv the
-    // googlevideo URL instead and let the user's proxy carry it: no chunked proxy, but working
-    // playback. Nothing else is lost, because the proxy's own upstream fetch already goes through
-    // `http::client()`, which is proxied.
-    //
-    // A playlist goes direct too, live (#424) or a recording's HLS audio (#802): the chunking proxy
-    // serves one byte-range file per registration, and a playlist is text that names other URLs,
-    // which mpv has to fetch itself.
-    if crate::http::has_proxy() || data.live || player::is_hls(&data.stream_url) {
+    // mpv fetches playlist segments itself. The loopback server handles single files only.
+    if data.live || player::is_hls(&data.stream_url) {
         return data.stream_url.clone();
     }
     let http = data.stream_url.starts_with("http://") || data.stream_url.starts_with("https://");
