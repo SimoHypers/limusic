@@ -1588,6 +1588,8 @@ fn event_loop(mut ev: EventContext, deck: usize, decks: Arc<Decks>) {
     let mut duration = 0.0f64;
     // The previous `time-pos`, to spot repeat-one going back to the top (`loop_wrapped`).
     let mut last_pos = f64::NAN;
+    // A seek since the last tick heard while playing: what is reported next is meant (`pause_drift`).
+    let mut sought = false;
     // The file playing is a broadcast (#424). mpv's `duration` for one is the DVR window, which
     // grows a segment at a time, so it is neither a length for the app nor an end to fade at.
     let mut on_air = false;
@@ -1630,8 +1632,18 @@ fn event_loop(mut ev: EventContext, deck: usize, decks: Arc<Decks>) {
                         {
                             let _ = tx.send(PlayerEvent::Looped);
                         }
-                        last_pos = p;
-                        (!leaving).then_some(PlayerEvent::Position(p))
+                        let drift = paused && !sought && pause_drift(last_pos, p);
+                        if !paused {
+                            sought = false;
+                        }
+                        if !drift {
+                            last_pos = p;
+                        }
+                        (!leaving && !drift).then_some(PlayerEvent::Position(p))
+                    }
+                    Event::Seek => {
+                        sought = true;
+                        None
                     }
                     Event::PropertyChange {
                         name: "duration",
@@ -1998,6 +2010,13 @@ fn loop_wrapped(last: f64, pos: f64, duration: f64) -> bool {
     duration > 2.0 * EDGE && last >= duration - EDGE && pos < EDGE
 }
 
+/// Whether a position reported while paused is the sound card's buffer running out, not a move.
+/// `time-pos` is what was decoded less what the card still holds, so up to half a second after a
+/// pause it steps ahead by that buffer (0.1 to 0.2 s on PipeWire), and playing again takes it back.
+fn pause_drift(last: f64, pos: f64) -> bool {
+    (pos - last).abs() < 1.0
+}
+
 /// How one overlap came about, beyond the decks themselves.
 #[derive(Clone, Copy)]
 struct Transition {
@@ -2344,8 +2363,8 @@ mod tests {
         }
     }
     use super::{
-        af_chain, fade_volume, is_ao_init_failed, loadfile_args, loop_wrapped, perceptual_to_mpv,
-        quoted,
+        af_chain, fade_volume, is_ao_init_failed, loadfile_args, loop_wrapped, pause_drift,
+        perceptual_to_mpv, quoted,
     };
 
     #[test]
@@ -2356,6 +2375,13 @@ mod tests {
         assert!(!loop_wrapped(199.9, 30.0, 200.0), "a seek back from the end, not to the top");
         assert!(!loop_wrapped(199.9, 0.0, 0.0), "no duration yet");
         assert!(!loop_wrapped(2.0, 0.0, 2.5), "too short to tell the end from the start");
+    }
+
+    #[test]
+    fn a_paused_position_only_moves_when_it_is_moved() {
+        assert!(pause_drift(30.068, 30.171), "the card's buffer running out");
+        assert!(!pause_drift(30.0, 95.0), "a seek whose event came before the pause");
+        assert!(!pause_drift(f64::NAN, 42.0), "a track restored paused");
     }
 
     #[test]
