@@ -33,6 +33,19 @@ pub struct Known {
     pub at: i64,
 }
 
+impl Known {
+    fn of(page: &ArtistPage, now: i64) -> Known {
+        Known {
+            name: page.name.clone().unwrap_or_default(),
+            avatar: page.avatar.clone(),
+            banner: page.thumbnail.clone(),
+            latest: newest(page),
+            recent: Some(recent(page, now)),
+            at: now,
+        }
+    }
+}
+
 fn path() -> std::path::PathBuf {
     crate::data_dir().join("native-artists.json")
 }
@@ -105,15 +118,7 @@ pub async fn refresh(st: Arc<AppState>, ids: Vec<String>, now: i64) -> HashMap<S
     for id in ids.into_iter().take(ASK) {
         match st.it.artist(client, &id).await {
             Ok(page) => {
-                let k = Known {
-                    name: page.name.clone().unwrap_or_default(),
-                    avatar: page.avatar.clone(),
-                    banner: page.thumbnail.clone(),
-                    latest: newest(&page),
-                    recent: Some(recent(&page, now)),
-                    at: now,
-                };
-                known.insert(id, k);
+                known.insert(id, Known::of(&page, now));
             }
             Err(e) => {
                 tracing::warn!("home: an artist's page failed, the rest wait: {e}");
@@ -123,6 +128,16 @@ pub async fn refresh(st: Arc<AppState>, ids: Vec<String>, now: i64) -> HashMap<S
     }
     save(&known);
     known
+}
+
+/// One artist, for the Search page's top result: as Home keeps them, else read now. Not kept: the
+/// bell tells a new release from what is kept, and a search is not an artist played.
+pub async fn one(st: &AppState, id: &str, now: i64) -> Option<Known> {
+    if let Some(k) = load().remove(id).filter(|k| now - k.at < KEEP) {
+        return Some(k);
+    }
+    let client = st.clients.get(innertube::METADATA_CLIENT)?;
+    st.it.artist(client, id).await.ok().map(|page| Known::of(&page, now))
 }
 
 /// An artist's newest album or single: the latest year any of their pages' release cards names,

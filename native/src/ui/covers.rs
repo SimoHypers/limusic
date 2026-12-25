@@ -16,9 +16,10 @@ use gpui::{
     SharedUri, Window,
 };
 
-use image::imageops::FilterType;
+use image::imageops::{self, FilterType};
+use image::{ImageBuffer, RgbaImage};
 
-use super::widgets::DiskCover;
+use super::widgets::{thumb, DiskCover};
 
 /// Decoded covers held in all, newest first; what is on screen stays even past it. About 140 cards,
 /// each decoded for its box (D136): the pages you just left find their covers ready, older ones
@@ -50,13 +51,15 @@ fn fit(w: f32, h: f32, scale: f32) -> Fit {
     }
 }
 
-/// Where a picture comes from: a URL decoded for a box, a file decoded at a size (`DiskCover`), or
-/// a card's light baked from the cover at a URL for a card shape (`bake`).
+/// Where a picture comes from: a URL decoded for a box, a file decoded at a size (`DiskCover`), a
+/// card's light baked from the cover at a URL for a card shape (`bake`), or the covers at a few URLs
+/// joined into one (`collage`).
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Key {
     Net(SharedUri, Fit),
     Disk(Arc<Path>, u32),
     Baked(SharedUri, u32),
+    Collage(Arc<[SharedUri]>),
 }
 
 /// A picture off the network, for `img` or `motion::resolve`. Never `img(url)`: GPUI would keep
@@ -89,6 +92,14 @@ pub(super) fn disk_at(path: Arc<Path>, side: f32, most: u32) -> ImageSource {
     .into()
 }
 
+/// The first of the covers at `urls` as a square with the next two stacked beside it, as one picture,
+/// or the first that loads across all of it when there are fewer than three. One picture, for a card
+/// that zooms: zoomed apart, each stepped at a moment of its own. None for no `urls`.
+pub(super) fn collage(urls: &[String]) -> Option<ImageSource> {
+    let urls: Arc<[SharedUri]> = urls.iter().map(|u| thumb(u, 400).into()).collect();
+    (!urls.is_empty()).then(|| src(Key::Collage(urls)))
+}
+
 pub(super) fn src(key: Key) -> ImageSource {
     (move |window: &mut Window, cx: &mut App| load(&key, window, cx)).into()
 }
@@ -104,6 +115,7 @@ pub(super) fn load(
         Key::Net(uri, fit) => window.use_asset::<NetCover>(&(uri.clone(), *fit), cx),
         Key::Disk(path, px) => window.use_asset::<DiskCover>(&(path.clone(), *px), cx),
         Key::Baked(..) => cx.default_global::<Covers>().held.get(key).map(|h| Ok(h.art.clone())),
+        Key::Collage(urls) => window.use_asset::<Collage>(urls, cx),
     };
     let covers = cx.default_global::<Covers>();
     // The same picture at another size stands in until this one lands: a card that crosses a step
@@ -119,11 +131,16 @@ pub(super) fn load(
     }
     // GPUI keeps a failure until the app quits. A 404 is final; a dropped connection gets one
     // more try (an artist's banner stayed blank all session after a reset).
-    if let (Some(Err(e)), Key::Net(uri, fit)) = (&got, key) {
+    let once = match key {
+        Key::Net(uri, _) => Some(Key::Net(uri.clone(), WHOLE)),
+        Key::Collage(_) => Some(key.clone()),
+        Key::Disk(..) | Key::Baked(..) => None,
+    };
+    if let (Some(Err(e)), Some(once)) = (&got, once) {
         if !matches!(e, ImageCacheError::BadStatus { .. })
-            && cx.default_global::<Covers>().retried.insert(uri.clone())
+            && cx.default_global::<Covers>().retried.insert(once)
         {
-            retry_soon((uri.clone(), *fit), window, cx);
+            retry_soon(key.clone(), window, cx);
         }
     }
     got.or(other.map(|(_, art)| Ok(art)))
@@ -163,6 +180,69 @@ fn shrunk(art: Arc<RenderImage>, fit: Fit) -> Arc<RenderImage> {
     Arc::new(RenderImage::new(vec![image::Frame::new(small)]))
 }
 
+/// A collage, joined off the main thread: its covers are decoded for it alone and let go.
+enum Collage {}
+
+impl Asset for Collage {
+    type Source = Arc<[SharedUri]>;
+    type Output = Result<Arc<RenderImage>, ImageCacheError>;
+
+    fn load(
+        urls: Self::Source,
+        cx: &mut App,
+    ) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
+        // Tasks of their own, so the covers load beside each other.
+        let mut all = Vec::new();
+        for url in urls.iter() {
+            let cover = ImgResourceLoader::load(Resource::Uri(url.clone()), cx);
+            all.push(cx.background_executor().spawn(cover));
+        }
+        async move {
+            let (mut arts, mut failed) = (Vec::new(), None);
+            for cover in all {
+                match cover.await {
+                    Ok(art) => arts.push(art),
+                    Err(e) => failed = Some(e),
+                }
+            }
+            joined(&arts).ok_or_else(|| {
+                failed.unwrap_or_else(|| {
+                    ImageCacheError::Other(Arc::new(anyhow::anyhow!("no cover to join")))
+                })
+            })
+        }
+    }
+}
+
+/// A collage's size: near twice what a poster draws, so its zoom moves by half a pixel (D25), and
+/// two of them fill a row of the GPU's texture.
+const SHEET: (u32, u32) = (512, 341);
+
+/// Three of `all` laid out as `collage` says, or its first alone, each filling its cell as
+/// `object-fit: cover` does.
+fn joined(all: &[Arc<RenderImage>]) -> Option<Arc<RenderImage>> {
+    let ((w, h), half) = (SHEET, SHEET.1 / 2);
+    let cells = match all.len() {
+        0 => return None,
+        3.. => vec![(0, 0, h, h), (h, 0, w - h, half), (h, half, w - h, h - half)],
+        _ => vec![(0, 0, w, h)],
+    };
+    let mut sheet = RgbaImage::new(w, h);
+    for (art, (x, y, cw, ch)) in all.iter().zip(cells) {
+        let s = art.size(0);
+        let (aw, ah) = (s.width.0 as u32, s.height.0 as u32);
+        // GPUI's BGRA goes in and comes out as it is: nothing here reads a colour.
+        let art = ImageBuffer::<image::Rgba<u8>, _>::from_raw(aw, ah, art.as_bytes(0)?)?;
+        let fit = (aw as f32 / cw as f32).min(ah as f32 / ch as f32);
+        let part = |d: u32, most: u32| ((d as f32 * fit) as u32).clamp(1, most);
+        let (sw, sh) = (part(cw, aw), part(ch, ah));
+        let part = imageops::crop_imm(&art, (aw - sw) / 2, (ah - sh) / 2, sw, sh);
+        let cell = imageops::resize(&*part, cw, ch, FilterType::Triangle);
+        imageops::replace(&mut sheet, &cell, x.into(), y.into());
+    }
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(sheet)])))
+}
+
 /// The picture baked at `key` (`Key::Baked`), made by `make` when none is held; let go as covers
 /// are, and made again when it is drawn again.
 pub(super) fn bake(
@@ -188,15 +268,25 @@ pub(super) fn release(art: Arc<RenderImage>, cx: &mut App) {
     cx.default_global::<Covers>().spare.push(art);
 }
 
+/// Takes `key` out of GPUI's asset cache, which keeps what it loads, failures too, until the app quits.
+fn forget(key: Key, cx: &mut App) {
+    match key {
+        Key::Net(uri, fit) => cx.remove_asset::<NetCover>(&(uri, fit)),
+        Key::Disk(path, px) => cx.remove_asset::<DiskCover>(&(path, px)),
+        Key::Baked(..) => {}
+        Key::Collage(urls) => cx.remove_asset::<Collage>(&urls),
+    }
+}
+
 /// How long a failed download waits before its one retry.
 const RETRY: Duration = Duration::from_secs(5);
 
-fn retry_soon(cover: (SharedUri, Fit), window: &mut Window, cx: &mut App) {
+fn retry_soon(key: Key, window: &mut Window, cx: &mut App) {
     window
         .spawn(cx, async move |cx| {
             cx.background_executor().timer(RETRY).await;
             let _ = cx.update(|window, cx| {
-                cx.remove_asset::<NetCover>(&cover);
+                forget(key, cx);
                 window.refresh();
             });
         })
@@ -214,7 +304,7 @@ struct Covers {
     landed: Option<Instant>,
     due: bool,
     /// Downloads that failed and were tried once more.
-    retried: HashSet<SharedUri>,
+    retried: HashSet<Key>,
 }
 
 impl Global for Covers {}
@@ -352,11 +442,7 @@ fn sweep(window: &mut Window, cx: &mut App) {
     }
     for (key, art) in gone {
         cx.drop_image(art, Some(window));
-        match key {
-            Key::Net(uri, fit) => cx.remove_asset::<NetCover>(&(uri, fit)),
-            Key::Disk(path, px) => cx.remove_asset::<DiskCover>(&(path, px)),
-            Key::Baked(..) => {}
-        }
+        forget(key, cx);
     }
     // The frame after this one lets go of the last page's memory. Then glibc keeps what is free, as
     // after a video (D44), until it is told to give it back, off this thread as it walks every free
@@ -483,5 +569,27 @@ mod tests {
         assert!(gone.is_empty());
         assert_eq!(idle.len(), 1);
         assert!(c.spare.is_empty() && !c.due_for_spare());
+    }
+
+    #[test]
+    fn a_collage_is_one_picture_of_its_covers() {
+        let flat = |w, h, c: [u8; 4]| {
+            let img = RgbaImage::from_pixel(w, h, image::Rgba(c));
+            Arc::new(RenderImage::new(vec![image::Frame::new(img)]))
+        };
+        let (a, b, c) = ([200, 0, 0, 255], [0, 200, 0, 255], [0, 0, 200, 255]);
+        let at = |art: &RenderImage, x: u32, y: u32| {
+            let i = ((y * SHEET.0 + x) * 4) as usize;
+            <[u8; 4]>::try_from(&art.as_bytes(0).unwrap()[i..i + 4]).unwrap()
+        };
+        // A wide still is cropped into its cell, not squeezed or left short of it.
+        let sheet = joined(&[flat(341, 341, a), flat(320, 180, b), flat(204, 204, c)]).unwrap();
+        let (x, y) = (SHEET.0 - 1, SHEET.1 - 1);
+        assert_eq!((at(&sheet, 0, 0), at(&sheet, SHEET.1 - 1, y)), (a, a));
+        assert_eq!((at(&sheet, SHEET.1, 0), at(&sheet, x, SHEET.1 / 2 - 1)), (b, b));
+        assert_eq!((at(&sheet, SHEET.1, SHEET.1 / 2), at(&sheet, x, y)), (c, c));
+        let one = joined(&[flat(341, 341, a)]).unwrap();
+        assert_eq!((at(&one, 0, 0), at(&one, x, y)), (a, a));
+        assert!(joined(&[]).is_none());
     }
 }

@@ -267,6 +267,9 @@ pub struct ArtistRun {
 #[derive(Debug, Clone, Serialize)]
 pub struct SearchResult {
     pub items: Vec<SongItem>,
+    /// The next page's token, while there is one. A search with no filter has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub continuation: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -333,7 +336,7 @@ pub fn parse_search(root: &Value) -> SearchResult {
             items.push(item);
         }
     }
-    SearchResult { items }
+    SearchResult { items, continuation: super::browse::continuation_token(root) }
 }
 
 /// Parse a `next` response into the up-next queue + continuation token. context/08.

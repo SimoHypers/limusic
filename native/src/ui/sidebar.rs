@@ -1088,7 +1088,13 @@ impl Sidebar {
                 )
             })
             .on_click(cx.listener(move |this, _, window, cx| match link.page() {
-                Some(page) => nav::go(page, cx),
+                Some(page) => {
+                    let search = page == nav::Page::Search;
+                    nav::go(page, cx);
+                    if search {
+                        let _ = this.shell.update(cx, |s, cx| s.focus_search(window, cx));
+                    }
+                }
                 None => {
                     let _ = this.shell.update(cx, |s, cx| {
                         s.open_settings(super::settings::Tab::General, None, window, cx)

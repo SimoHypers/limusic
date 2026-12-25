@@ -132,6 +132,27 @@ enum Row {
     End,
 }
 
+/// A row of cards as it lands over the skeleton: it fades and rises in, a beat after the row
+/// above it, as Home's shelves do.
+pub(super) fn arriving(
+    landed: Option<Instant>,
+    nth: usize,
+    el: AnyElement,
+    window: &mut Window,
+    cx: &App,
+) -> AnyElement {
+    let Some(at) = landed else { return el };
+    let delay = nth.min(6) as f32 * STAGGER;
+    let p = ((at.elapsed().as_secs_f32() - delay) / ARRIVE.as_secs_f32()).clamp(0., 1.);
+    if p >= 1. {
+        return el;
+    }
+    window.request_animation_frame();
+    let shown = motion::enter(cx).sample(p);
+    let rise = if motion::still(cx) { 0. } else { RISE * (1. - shown) };
+    div().relative().top(px(rise)).opacity(shown).child(el).into_any_element()
+}
+
 pub struct GridPage {
     state: Arc<AppState>,
     page: Page,
@@ -313,7 +334,7 @@ impl GridPage {
                     self.width,
                     cx,
                 )));
-                self.arriving(r, el, window, cx)
+                arriving(self.landed, r, el, window, cx)
             }
             Row::Item(i) => {
                 let Some(item) = self.shown.get(i) else { return div().into_any_element() };
@@ -328,25 +349,10 @@ impl GridPage {
                         cx,
                     ))
                     .into_any_element();
-                self.arriving(i / 4, el, window, cx)
+                arriving(self.landed, i / 4, el, window, cx)
             }
             Row::End => div().h_6().into_any_element(),
         }
-    }
-
-    /// A row of cards as it lands over the skeleton: it fades and rises in, a beat after the row
-    /// above it, as Home's shelves do.
-    fn arriving(&self, nth: usize, el: AnyElement, window: &mut Window, cx: &App) -> AnyElement {
-        let Some(at) = self.landed else { return el };
-        let delay = nth.min(6) as f32 * STAGGER;
-        let p = ((at.elapsed().as_secs_f32() - delay) / ARRIVE.as_secs_f32()).clamp(0., 1.);
-        if p >= 1. {
-            return el;
-        }
-        window.request_animation_frame();
-        let shown = motion::enter(cx).sample(p);
-        let rise = if motion::still(cx) { 0. } else { RISE * (1. - shown) };
-        div().relative().top(px(rise)).opacity(shown).child(el).into_any_element()
     }
 
     /// The title, how many there are, Play and Shuffle for a grid of songs; the filter, the sort

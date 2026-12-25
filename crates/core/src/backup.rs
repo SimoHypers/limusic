@@ -181,13 +181,14 @@ pub const NATIVE_KEYS: [&str; 74] = [
 /// whether it ran well enough here to retire the classic app (Windows), when it took over the
 /// Tauri app's look on this profile (D120), when the AI filter last checked its lists, and which
 /// picked app icon this computer's shortcuts were given.
-pub const NATIVE_INTERNAL_KEYS: [&str; 14] = [
+pub const NATIVE_INTERNAL_KEYS: [&str; 15] = [
     "native_ai_checked_at",
     "native_front",
     "native_exe",
     "native_ran",
     "native_recents",
     "native_recent_searches",
+    "native_recent_faces",
     "native_last_playlist",
     "native_queue_art",
     "native_mood_art",

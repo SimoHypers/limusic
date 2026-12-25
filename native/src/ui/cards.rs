@@ -34,12 +34,11 @@ use crate::i18n::{t, tf};
 use crate::theme;
 
 mod spotlight;
+pub(super) use spotlight::{layer, picture_of as shot};
 pub use spotlight::{lineup, Poster};
 
 /// A card's slot (`w-40`, the web UI's medium card size).
 pub const CARD_W: f32 = 160.;
-/// An artist's poster frame (`aspect-[3/4]`).
-const PORTRAIT_H: f32 = CARD_W * 4. / 3.;
 /// A music video's card: its 16:9 picture.
 const WIDE_W: f32 = 256.;
 const WIDE_H: f32 = WIDE_W * 9. / 16.;
@@ -522,6 +521,8 @@ enum Tag {
     Plays,
     /// STATION, in the danger red: a live stream (Stations).
     Station,
+    /// `item.duration`, where a video's picture has it.
+    Length,
 }
 
 /// `tag` on a picture whose ⋯ fades in over the same corner: it fades out as the ⋯ comes, `fade` of
@@ -537,6 +538,7 @@ fn tag_on(tag: Tag, item: &BrowseItem, fade: f32, cx: &App) -> Option<Div> {
             gpui::white(),
         ),
         Tag::Station => (t("home.station").to_uppercase(), theme.danger, theme.danger_foreground),
+        Tag::Length => (item.duration.clone()?, gpui::black().opacity(0.6), gpui::white()),
     };
     Some(
         div()
@@ -946,7 +948,100 @@ fn face(
         .when(!live && !hover::under(), |d| d.bg(bg))
         .when(live, |d| d.cursor_pointer().on_click(move |_, _, cx| open_item(&open, cx)))
         .child(cover_box)
-        .child(caption(item, round, true, on, cx))
+        .child(match tag {
+            Tag::Length => caption(&watched(item), round, true, on, cx),
+            _ => caption(item, round, true, on, cx),
+        })
+}
+
+/// `item` with its views after its channel, as a search's videos have them: for a caption only,
+/// since a card that plays is named by its subtitle.
+fn watched(item: &BrowseItem) -> BrowseItem {
+    let line = [item.subtitle.as_deref(), item.play_count.as_deref()];
+    let line = line.into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" • ");
+    BrowseItem { subtitle: Some(line).filter(|l| !l.is_empty()), ..item.clone() }
+}
+
+/// A video as its own picture, `w` by `h`, the name and the channel set on the foot of it: what a
+/// mosaic of them is built from (Search's All). The whole tile plays it.
+pub(super) fn video_tile(item: &BrowseItem, w: f32, h: f32, id: ElementId, cx: &App) -> AnyElement {
+    surface(item, id, cx, move |item, id, look, live, on, cx| {
+        video_face(item, w, h, id, look, live, on, cx)
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn video_face(
+    item: &BrowseItem,
+    w: f32,
+    h: f32,
+    id: &ElementId,
+    look: Look,
+    live: bool,
+    on: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = cx.theme();
+    let (radius, white, black) = (theme::radius_xl(), gpui::white(), gpui::black());
+    let big = w >= 400.;
+    // YouTube sends a list's still 400 px wide; the big one asks for the whole of it.
+    let still = item.thumbnail.as_deref().filter(|u| big && u.contains("i.ytimg.com"));
+    let still = still.and_then(|u| u.split('?').next()).map(str::to_owned);
+    let art = BrowseItem { thumbnail: still.or(item.thumbnail.clone()), ..item.clone() };
+    let scrim = linear_gradient(
+        180.,
+        linear_color_stop(black.opacity(0.), if big { 0.4 } else { 0.2 }),
+        linear_color_stop(black.opacity(0.88), 1.),
+    );
+    let line = watched(item).subtitle;
+    let open = item.clone();
+    div()
+        .id(id.clone())
+        .relative()
+        .w(px(w))
+        .h(px(h))
+        .flex_none()
+        .rounded(radius)
+        // Opaque, so the hover layer's copy covers the tile under it.
+        .bg(theme.muted)
+        .when(live, |d| d.cursor_pointer().on_click(move |_, _, cx| open_item(&open, cx)))
+        .child(div().absolute().inset_0().child(photo(&art, w, h, radius, "Video01Icon", cx)))
+        .child(div().absolute().inset_0().rounded(radius).bg(scrim))
+        .when(!live, |d| {
+            d.child(dim(radius, look.t)).child(motion::reveal(
+                div().absolute().inset_0().flex().items_center().justify_center().child(
+                    icon("PlayIcon").size(px(if big { 40. } else { 28. })).text_color(white),
+                ),
+                look.t,
+            ))
+        })
+        .child(
+            div()
+                .absolute()
+                .left(px(if big { 18. } else { 12. }))
+                .bottom(px(if big { 16. } else { 10. }))
+                .right(px(60.))
+                .min_w_0()
+                .text_color(white)
+                .child(
+                    div()
+                        .map(|d| match big {
+                            true => d.font_family(theme::heading()).text_xl().line_clamp(2),
+                            false => d.text_sm().truncate(),
+                        })
+                        .font_weight(if big { FontWeight::BOLD } else { FontWeight::SEMIBOLD })
+                        .when(on, |d| d.text_color(theme.primary))
+                        .child(item.title.clone()),
+                )
+                .children(
+                    line.map(|l| {
+                        div().text_xs().truncate().text_color(white.opacity(0.75)).child(l)
+                    }),
+                ),
+        )
+        .children(tag_on(Tag::Length, item, look.t, cx))
+        .child(more_spot(id, live, look.t, 8., h - 40., black.opacity(0.5), white))
+        .child(if on { ring(radius, theme.primary) } else { hairline(radius, white) })
 }
 
 /// The line round a cover: the ink at a tenth over the picture's edge, so it takes the
@@ -1026,14 +1121,15 @@ pub(super) fn dim(radius: Pixels, t: f32) -> Div {
 /// An artist's card in a shelf (`PortraitCard.svelte`): the photograph in a tall frame with the
 /// name set on it. A name under a circle crops the one picture worth seeing down to a face; the
 /// poster keeps it, and puts the words where the eye already is.
-pub fn portrait(item: &BrowseItem, id: impl Into<ElementId>, cx: &App) -> AnyElement {
-    surface(item, id.into(), cx, |item, id, look, live, _, cx| {
-        portrait_face(item, id, look, live, cx)
+pub fn portrait(item: &BrowseItem, w: f32, id: impl Into<ElementId>, cx: &App) -> AnyElement {
+    surface(item, id.into(), cx, move |item, id, look, live, _, cx| {
+        portrait_face(item, w, id, look, live, cx)
     })
 }
 
 fn portrait_face(
     item: &BrowseItem,
+    w: f32,
     id: &ElementId,
     look: Look,
     live: bool,
@@ -1042,7 +1138,7 @@ fn portrait_face(
     let theme = cx.theme();
     let bg = theme.background;
     let radius = theme::radius_2xl();
-    let (w, h) = (CARD_W, PORTRAIT_H);
+    let h = (w * 4. / 3.).round();
     let art = photo(item, w, h, radius, "UserCircleIcon", cx);
     // The photograph stays clear at rest; the web's scrim (black/85 via black/20 to clear) comes
     // in with the hover, and the name holds on a soft shadow of its own meanwhile.
@@ -1266,7 +1362,7 @@ pub fn lead_card(
 }
 
 /// A cover decoded and its aura (`aura`): what an aura card draws once its cover has loaded.
-type Lit = (Arc<RenderImage>, Arc<RenderImage>);
+pub(super) type Lit = (Arc<RenderImage>, Arc<RenderImage>);
 
 /// An aura card `w` by `h` (D68, D69); a tile is one at a smaller size, its words smaller. The
 /// card is its cover's own light ([`aura`]), deeper toward the words; the cover floats on it, inset
@@ -1594,7 +1690,7 @@ fn tint(art: &RenderImage) -> Option<Hsla> {
 
 /// `c`, dark and calm enough for white text over it: its hue kept, its lightness and saturation
 /// capped.
-fn shade(c: Hsla) -> Hsla {
+pub(super) fn shade(c: Hsla) -> Hsla {
     Hsla { s: c.s.min(0.6), l: c.l.min(0.28), a: 1., ..c }
 }
 
@@ -2241,8 +2337,10 @@ pub fn seeded_shelf(
                         spotlight::feature(item, kicker, shot, w, id.into(), cx)
                     }
                     (Shape::Large, _, _) => sized(item, id.into(), w, w, tag, cx),
-                    (_, Some("artist"), "artist") => portrait(item, id, cx),
-                    (_, Some("video"), _) => sized(item, id.into(), WIDE_W, WIDE_H, tag, cx),
+                    (_, Some("artist"), "artist") => portrait(item, CARD_W, id, cx),
+                    (_, Some("video"), _) => {
+                        sized(item, id.into(), WIDE_W, WIDE_H, Tag::Length, cx)
+                    }
                     _ => sized(item, id.into(), w, w, tag, cx),
                 }
             })
@@ -2365,13 +2463,79 @@ pub fn grid_row(
     width: f32,
     cx: &App,
 ) -> Div {
+    grid_of(key, items, r, cols, width, |item, id, w| sized(item, id, w, w, Tag::None, cx))
+}
+
+/// [`grid_row`] of artists' posters, as a shelf of them.
+pub fn poster_row(
+    key: &str,
+    items: &[BrowseItem],
+    r: usize,
+    cols: usize,
+    width: f32,
+    cx: &App,
+) -> Div {
+    grid_of(key, items, r, cols, width, |item, id, w| portrait(item, w, id, cx))
+}
+
+/// [`grid_row`] of music videos' 16:9 cards, `cols` from [`wide_columns`].
+pub fn video_row(
+    key: &str,
+    items: &[BrowseItem],
+    r: usize,
+    cols: usize,
+    width: f32,
+    cx: &App,
+) -> Div {
+    grid_of(key, items, r, cols, width, |item, id, w| {
+        sized(item, id, w, (w * 9. / 16.).round(), Tag::Length, cx)
+    })
+}
+
+/// [`grid_row`] of banners (D62), a playlist's four covers edge to edge under its name: `cols`
+/// from [`banner_columns`].
+pub(super) fn banner_row(
+    key: &str,
+    items: &[BrowseItem],
+    r: usize,
+    cols: usize,
+    width: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let start = (r * cols).min(items.len());
+    let row = &items[start..(start + cols).min(items.len())];
+    let tints: Vec<Hsla> = row.iter().map(|i| tint_of(i, window, cx)).collect();
+    let tint = |id: &str| row.iter().position(|i| i.id == id).map_or(tints[0], |i| tints[i]);
+    grid_of(key, items, r, cols, width, |item, id, w| banner(item, tint(&item.id), w, id, cx))
+}
+
+/// How many banners fit across `width`.
+pub(super) fn banner_columns(width: f32) -> usize {
+    (((width + GRID_GAP) / (280. + GRID_GAP)).floor() as usize).max(1)
+}
+
+/// How many 16:9 cards fit across `width`.
+pub fn wide_columns(width: f32) -> usize {
+    (((width + GRID_GAP) / (WIDE_W + GRID_GAP)).floor() as usize).max(1)
+}
+
+fn grid_of(
+    key: &str,
+    items: &[BrowseItem],
+    r: usize,
+    cols: usize,
+    width: f32,
+    card: impl Fn(&BrowseItem, ElementId, f32) -> AnyElement,
+) -> Div {
     let start = (r * cols).min(items.len());
     let end = (start + cols).min(items.len());
     let w = fill(width, cols);
     div().w_full().flex().gap(px(GRID_GAP)).when(r > 0, |d| d.pt(px(GRID_GAP))).children(
-        items[start..end].iter().zip(start..).map(|(item, i)| {
-            sized(item, SharedString::from(format!("{key}-{i}")).into(), w, w, Tag::None, cx)
-        }),
+        items[start..end]
+            .iter()
+            .zip(start..)
+            .map(|(item, i)| card(item, SharedString::from(format!("{key}-{i}")).into(), w)),
     )
 }
 

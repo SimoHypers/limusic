@@ -752,7 +752,7 @@ sleeve are baked on the CPU (`search::disc`, `search::sleeve`, at the tile's rig
 on resize) and the copy bakes them again each frame they move, one tile at a time: about 1 ms a
 frame at scale 1, 4-5 ms at scale 2 in the dev build. `hover::Look::since` (when the pointer came)
 is what lets a copy keep moving while it stays. Not copied: the press scale to 98% (an element
-scaled a few px steps, D25).
+scaled a few px steps, D25). (The tiles are posters since D155: no record, no sleeve.)
 **Binds:** a new "see more" that is a browse grid uses `Page::Grid`.
 
 ### D46. App-wide keys are one keystroke interceptor, `ui/keys.rs` (2026-12-04, keyboard shortcuts)
@@ -3338,3 +3338,39 @@ name and cover in place of the link, which costs a YouTube request each time a l
 setting that remembers the answer, until someone asks.
 **Binds:** a new way in for a link builds a `palette::Offer` and shows its `hows`; nothing calls
 `start_radio` from a link by itself.
+
+### D155. Search is one field over a board of results, and every tab keeps loading (2026-12-25, maintainer's picks)
+**Decision:** the Search page redrawn, no longer after the Tauri app's.
+- **One field.** The page's own is the field: the titlebar's steps aside while the page shows (it is
+  back when the player view covers it), and the page has no title. It stays pinned, with the category
+  chips beside it, or under it on a narrow page. It takes the cursor when the page opens empty and when
+  Search is picked in the sidebar, with an earlier search selected so typing replaces it; never on
+  Back. It takes links too, as the titlebar's does.
+- **All is a board, not an artist's page** (`search/board.rs`): the top result as a photo card about a
+  third of the page wide beside the songs (ten in two columns, five in one, under it when narrow), those
+  YouTube puts with it first; the first video large among small ones; albums and artists side by side; playlists
+  by their four covers. What the top result shows is not repeated below it.
+- **The top result's card** (`search/top.rs`) shows the artist behind it: their photograph, with the album or
+  song found, or for an artist their newest release, as a cover on its corner. Play, then radio (artist,
+  song) or shuffle (album, playlist), then the ⋯.
+- **Related searches**, YouTube's own completions of the query, are pills in a line over every tab.
+- **Every tab but All goes on as it scrolls**, 20 at a time (`Feed`, one a category; `more_songs` and
+  `more_cards` in `endpoints.rs`). A page that brings nothing new ends the list; one that fails says so
+  with a Try again and is not asked for again by itself. Videos name their channel and views.
+- **Recent searches are pills**, two lines at most, with the picture of what they found
+  (`native_recent_faces`, this computer's own, kept out of backups like the searches). A link opened from the field is not
+  kept as one.
+- **A mood is a poster**: three covers from inside it, joined into one picture (`covers::collage`) that fades
+  into its colour and leans in as one under the pointer, its name, and on the larger ones what is in it. This drops D45's records and sleeves, their hover animations and the code that baked
+  them, and `hover::Look::since` with it.
+**Cost:** a search sends three requests as before, then its completions when the field has not already asked for
+them, the artist's page when the top result has one (what Home keeps in `native-artists.json` is used while
+fresh), and the first page of albums, artists or playlists when their row on the board is drawn and the search
+found too few to fill it. The artist's page is never stored: the bell reads a kept artist as one to watch
+(`artists::one`). The tabs' next pages are asked for signed out, as their first ones are.
+**Why:** the page still had the Tauri app's layout, and stopped at 20 of anything. A first redraw, an artist's
+banner across the page with large recent cards and moods as aura cards, was turned down: it read as an artist page,
+and the aura card is Home's weakest.
+**Dropped:** that banner; the primary's wash behind the title.
+**Binds:** a page with a search field as its subject hides the titlebar's (`topbar.rs`, `on_page`). Nothing
+stores an artist only searched for. A list YouTube pages keeps loading as it scrolls; it does not stop at the first page.

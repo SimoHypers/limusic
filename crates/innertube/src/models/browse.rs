@@ -784,12 +784,20 @@ fn bucket_item(li: &Value, r: &mut SearchResults) {
     }
 }
 
-/// Parse a filtered (album/artist/playlist) search into a flat card list — the "Show more" pages.
-pub fn parse_search_cards(root: &Value) -> Vec<BrowseItem> {
-    find_all(root, "musicResponsiveListItemRenderer")
+/// A page of a filtered (album/artist/playlist) search.
+#[derive(Debug, Clone, Default)]
+pub struct SearchCards {
+    pub items: Vec<BrowseItem>,
+    pub continuation: Option<String>,
+}
+
+/// Parse a filtered (album/artist/playlist) search, its first page or a later one.
+pub fn parse_search_cards(root: &Value) -> SearchCards {
+    let items = find_all(root, "musicResponsiveListItemRenderer")
         .into_iter()
         .filter_map(list_item_to_browse_item)
-        .collect()
+        .collect();
+    SearchCards { items, continuation: continuation_token(root) }
 }
 
 /// A search-result list row → a card. Album/artist/playlist rows navigate (item-level
@@ -888,6 +896,7 @@ fn card_shelf_main(card: &Value) -> Option<BrowseItem> {
         .and_then(|b| b.get("browseId"))
         .and_then(Value::as_str)?;
     let (kind, id) = browse_target(bid);
+    let runs = card.get("subtitle").and_then(|s| s.get("runs")).and_then(Value::as_array);
     Some(BrowseItem {
         kind,
         id,
@@ -896,7 +905,8 @@ fn card_shelf_main(card: &Value) -> Option<BrowseItem> {
         thumbnail,
         duration: None,
         album_id: None,
-        artist_runs: Vec::new(),
+        // Whose album it is: the search page shows it on their photograph.
+        artist_runs: runs.map(|r| artist_runs(r)).unwrap_or_default(),
         play_count: None,
         is_video: false,
         is_upload: false,

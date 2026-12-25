@@ -233,6 +233,7 @@
 		"recent": "Recent searches",
 		"clear_recent": "Clear",
 		"forget": "Remove “{query}” from recent searches",
+		"no_results_hint": "Check the spelling, or try fewer words.",
 		"filters": "Result types"
 	},
 	"errors": {

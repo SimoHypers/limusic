@@ -11,7 +11,7 @@ why.
 1. For something the Tauri app had and this one lacks: its Svelte source, from the history (above).
    Spacing, type, states and transitions start there. Note what to copy and what to improve (D39).
 2. The nearest finished native screen. Search (`ui/search.rs`) is the model page: a `list` of a
-   `Row` enum, a skeleton, an error state, shelves, a grid, a baked backdrop, a pinned field.
+   `Row` enum, a skeleton, an error state, shelves, grids, a pinned field, and its parts in files of their own (`search/`).
    Detail pages (`ui/detail.rs`) for headers, Library (`ui/library.rs`) for tabs and grids.
 3. The helpers in section 4 below. Use them; do not rebuild a cover, a button or a row.
 
@@ -77,10 +77,10 @@ the pinned crate.
 | A new card shape | One face function `(item, id, look, live, on, cx)` through `cards::surface`, which reports it to the hover layer and draws the lit copy from the same function (D24, D60); its slot width goes in `seeded_shelf` |
 | SectionHeading with See all | `cards::heading(title, mark, more, cx)`: with `more`, the title and its chevron are the See all (D57) |
 | A shelf YouTube seeds ("Similar to" + a picture) | `cards::seeded_shelf(.., Some(&cards::Seed { strapline, picture, round }), ..)`: the picture before the title, the strapline over it (D59) |
-| `SearchSuggest` (a search field's typeahead) | The page implements `suggest::Host`, wraps the field's box in `suggest::keys`, calls `suggest::typed` on a change and draws `suggest::panel(s, width, right, cx)` in the box (D65) |
+| `SearchSuggest` (a search field's typeahead) | The page implements `suggest::Host`, wraps the field's box in `suggest::keys`, calls `suggest::typed` on a change and draws `suggest::panel(&typeahead, width, right, cx)` in the box (D65). A typed or pasted link takes the panel by itself; `suggest::focused` also offers one from the clipboard, which only the titlebar's field asks for (D155) |
 | `DevicePicker.svelte`, `DevicesSettings.svelte`, `LinkSharePrompt.svelte` (device link) | `ui/devices.rs`: the `Link` model of `link-state`, `bar_button` in the player bar, `DevicesPage` drawn in Settings › Devices (D99); this computer's sound outputs are rows of the same picker, `ui/output.rs` (D109) |
 | `SpeedPicker.svelte`, a podcast episode's skips (`SKIP_SECS`, `skipBy`) | `ui/episode.rs`: `speed_chip` in shuffle's place when `speed_here`, the skips from `skip_now` with `length_menu` on a right-click, `skip` to seek; never a fixed 15 seconds (D109) |
-| `Titlebar.svelte`, `LinkDialog.svelte` | `topbar.rs`: a button in the bar is `plain`, a status with a menu `status_button` + `status_menu`, shown only while its feature is on (`topbar::Status`). The middle field is `topbar::TopSearch`, a `suggest::Host`. A link opens through `palette::Offer` / `open_link` (core's `ytlink::parse`), never a dialog of its own; one from outside through `palette::hand_in`. A song's link never replaces a queue unasked: `Offer::hows` lists what can be done with it, a row each (D153). A badge on a kit `Button`'s child sits inside the child's box: the button clips to it (D77) |
+| `Titlebar.svelte`, `LinkDialog.svelte` | `topbar.rs`: a button in the bar is `plain`, a status with a menu `status_button` + `status_menu`, shown only while its feature is on (`topbar::Status`). The middle field is `topbar::TopSearch`, a `suggest::Host`; it steps aside on the Search page, whose own field is the one (D155). A link opens through `palette::Offer` / `open_link` (core's `ytlink::parse`), never a dialog of its own; one from outside through `palette::hand_in`. A song's link never replaces a queue unasked: `Offer::hows` lists what can be done with it, a row each (D153). A badge on a kit `Button`'s child sits inside the child's box: the button clips to it (D77) |
 | Refresh (`refreshView`) | The titlebar's button and F5, both `Shell::refresh` for the page on screen (`nav::refresh`); never a page's own button (D65) |
 | Home's header light | `sky::Sky`, a view the shell lays under the Home page: the cover's colours as pools that drift while music plays (D59). Never inside the page |
 | Edit Home (`HomeLayoutDialog`), a new Home row | `home::Own` with its key and its strip in `home/edit.rs`; the page's rows come from `layout_rows` in the listener's order (`limusic_core::home_layout`) and change through `relayout` (D110). Its switches for the cover's light reach `sky::Sky::set_cover_light` |
@@ -88,6 +88,10 @@ the pinned crate.
 | An album's or playlist's header (`routes/album`, `routes/playlist`), or a header like one (a folder's) | `detail::hero` for `page_width`, under the cover's wash (`detail::wash`): the cover at `art_side` in `art_frame` (a shadow all round and a foreground hairline over its edge), the title at `title_size` of its measured `title_width`, the maker as `byline`, each fact a `badge` in `badge_row`, the filter and sort in the tools row under it (D66) |
 | An artist's header (`routes/artist`) | `DetailPage::artist_header`: the banner over `hero_height`, cropped by `cover_at` under a content mask, the name at `name_size`, D66's `badge`s, round Play, heart, ⋯ (D71) |
 | One aura card outside a shelf (an artist's latest release) | `cards::lead_card(item, w, id, window, cx)`, `cards::LEAD_H` tall; the newest release is `artists::newest(page)` (D71) |
+| A grid of cards, a row per list item | `cards::grid_row` (`columns`), `poster_row` for artists, `video_row` for 16:9 cards (`wide_columns`), `banner_row` for playlists by their four covers (`banner_columns`), each with `skeleton::wide` or its own; rows that rise in over their skeleton through `grid::arriving`. A video over its caption at any size is `cards::video_tile` |
+| A card whose picture is several covers | `covers::collage(urls)`: the first beside the next two as one picture, joined off the main thread; draw it with `cards::layer`, which zooms it (D155) |
+| A list YouTube pages | `search::Feed`: `add` drops repeats and ends on a page with nothing new, the last row (`Row::More`) asks for the next page as it is drawn, shows a skeleton meanwhile and a Try again on a failure, and `layout` splices from the first changed row so the scroll stays put (D155) |
+| Panels of different shapes on one page (Search's All) | `search/board.rs`: `split` for a card beside a list, `mosaic` for one large among small, each a pure function of the width with a test (D155) |
 | `TrackRow` | `tracks::track_row(id, song, RowOpts, From, cx, on_play)`; `compact` only where the web passes it (D33); `album` on an artist's own page names the album under the title (D71); under a column header the row shows like and dislike while the pointer is on it (D137) |
 | `PlaylistSuggestions` (a row with its own trailing action, a list's dates) | `detail/picks.rs`; a row's trailing pill is `RowOpts.add` with `tracks::pick_row` (`row_face_with` in a panel drawn in place, `in_place`), a row on a tinted card sets `RowOpts.card`. A date in a list reads in words for a week (`tracks::added_label`), the full date and time in its tooltip (D113) |
 | `TrackColumns` and a row's `columns` | `RowOpts.columns: Some(tracks::Cells)`: the row lays out as the header does (`tracks::share` for the title's 4 parts and the album's 3, fixed cells by `Col::width`, `tracks::END_W` for the length and ⋯, both always shown). The choice is `columns::chosen(cx)`, one `Set` for every list; a page shows `columns::fit(available.and(chosen), list width)` (`DetailPage::columns_header`). Such a row is the table: bold title, the saved and liked marks after it, artist and album links (D67) |
@@ -377,10 +381,8 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   `room::stretch_round` at the live radius. Never bake the corner into the picture: it goes stale
   when the roundness setting moves (2026-12-04, mood tiles; paint-time clip 2026-12-14).
 - **GPUI cannot turn a picture** (`paint_image` has no transform; only monochrome svgs take a
-  `Transformation`). A turning or tilting cover is baked on the CPU, and only in its hover copy,
-  baked again each frame it moves; `Look::since` says how long the pointer has stayed. Retire
-  frames a frame late with `drop_image` (`search::moving`). One 120 px record: 1 ms a frame at
-  scale 1 in the dev build (D45, 2026-12-04).
+  `Transformation`). A turning or tilting cover has to be baked on the CPU for every frame it moves,
+  about 1 ms for 120 px in the dev build (the mood tiles' records did, until D155).
 - **A kit `Popover` trigger must be `Selectable`, so it is a `Button`; its content closure builds
   the view's elements through a `WeakEntity::update`** (Settings selects and the colour picker,
   2026-12-04).
@@ -606,7 +608,7 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   `trigger_style(StyleRefinement::default().flex_1().min_w_0())` (2026-12-05).
 - **`room::stretch` draws a texel past each edge of the picture and needs a clip inside it.** Pass
   `page.intersect(&at)`, not the page: otherwise that texel, and its atlas neighbour, shows as a
-  line under a header that has scrolled up (Stats, 2026-12-09; Search still passes the page).
+  line under a header that has scrolled up (Stats, 2026-12-09).
 - **Crop a picture with a content mask, never by `paint_image`'s bounds.** Bounds that cut a
   picture off round to whole texels, so a stretched, cropped picture shifts as it moves. Wrap
   `room::stretch(window, at, at, art)` in `with_content_mask` at the crop instead (Home's light,
@@ -954,3 +956,21 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   until each text told the layer itself (`press_on_text`, 2026-12-25).
 - **From one character's place to another's is not a box in Arabic or Hebrew**: the end is on the left.
   Paint a range with the kit's `text::paint_selected`, or by glyph (2026-12-25).
+- **A row that takes its skeleton's exact place does not fade in.** The skeleton goes in the frame the
+  row comes, so a fade from nothing blinks dark between the two. Draw the row's box at once and fade in
+  what fills it (Search's top result), and keep the rise for the rows under it (2026-12-25).
+- **Buttons on a surface that is itself one click:** the click and the right-click go on an empty
+  `absolute` layer under the words and the buttons, not on their parent, and each button stops its
+  mouse press. Then no button's click opens the surface as well (Search's top result, 2026-12-25).
+- **What lies pinned over a scrolling list needs `block_mouse_except_scroll()`.** A click on Search's chips
+  also reached the card scrolled under them and played it; `occlude()` stops that but the wheel as well
+  (2026-12-25).
+- **A grid that evens out its last row must never fold to one column:** one a row always comes out even, so five
+  posters at the window minimum took a page each (`browse::tile_grid`, 2026-12-25).
+- **Several pictures on one card zoom as one picture, or they stutter.** Three covers each zoomed in their own
+  frame drift apart and step by a texel at three different moments; join them first (`covers::collage`).
+  Joining three on the main thread took frames of 100 ms and more in the dev build: do it in an `Asset`
+  (2026-12-25).
+- **A zoom inside a frame takes its bounds from `widgets::zoomed`.** `paint_image` rounds the visible part's
+  start and its width to whole texels apart from each other, so a picture grown about its middle by hand
+  sways back and forth by half a texel; `zoomed` cuts the same whole number off both sides (2026-12-25).

@@ -213,7 +213,7 @@ async fn relocate_album(
         None => {
             let first = heard.first()?;
             let q = format!("{} {}", first.album.as_deref()?, first.artists);
-            let cards = state.it.search_cards(client, q.trim(), "albums").await.ok()?;
+            let cards = state.it.search_cards(client, q.trim(), "albums").await.ok()?.items;
             replacement(id, &heard, &cards)?.id.clone()
         }
     };

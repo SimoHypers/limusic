@@ -455,14 +455,35 @@ pub(super) fn zoomed_cover(
     canvas(
         |_, _, _| {},
         move |frame, _, window, _| {
-            let fit = ObjectFit::Cover.get_bounds(frame, art.size(0));
-            let grown = Bounds::centered_at(fit.center(), fit.size.map(|d| d * zoom));
+            let grown = zoomed(frame, art.size(0), zoom);
             let _ = window.paint_image(frame, grown, Corners::all(radius), art.clone(), 0, false);
         },
     )
     .size(px(side))
     .flex_none()
     .into_any_element()
+}
+
+/// Where a picture of `art`'s size goes to cover `frame` (`object-fit: cover`), `zoom` times larger about
+/// its middle, with the same whole number of texels cut off both sides. `paint_image` rounds where
+/// the visible part starts and how wide it is apart from each other, so any other bounds sway by
+/// half a texel as they grow.
+pub(super) fn zoomed(
+    frame: Bounds<Pixels>,
+    art: gpui::Size<gpui::DevicePixels>,
+    zoom: f32,
+) -> Bounds<Pixels> {
+    let fit = ObjectFit::Cover.get_bounds(frame, art);
+    // A side's place and length: `n` texels, of which the frame shows all but `cut` at each end.
+    let side = |at: Pixels, shown: Pixels, whole: Pixels, n: i32| {
+        let n = n as f32;
+        let cut = (n * (1. - shown / (whole * zoom)) / 2.).round().max(0.);
+        let texel = shown / (n - 2. * cut).max(1.);
+        (at - texel * cut, texel * n)
+    };
+    let (x, w) = side(frame.origin.x, frame.size.width, fit.size.width, art.width.0);
+    let (y, h) = side(frame.origin.y, frame.size.height, fit.size.height, art.height.0);
+    Bounds::new(gpui::point(x, y), gpui::size(w, h))
 }
 
 /// A cover file decoded at the size it is asked for: the scan keeps a local file's art as the
@@ -918,7 +939,34 @@ fn body(
 
 #[cfg(test)]
 mod tests {
-    use super::{clock, shrink, thumb};
+    use super::{clock, shrink, thumb, zoomed};
+    use gpui::{point, px, size, Bounds, DevicePixels};
+
+    #[test]
+    fn a_zoom_cuts_whole_texels_evenly_and_never_steps_back() {
+        let frame = Bounds::new(point(px(10.), px(20.)), size(px(316.), px(211.)));
+        for (w, h) in [(512, 341), (400, 400), (1280, 720)] {
+            let mut last = (0., 0.);
+            for i in 0..=100 {
+                let art = size(DevicePixels(w), DevicePixels(h));
+                let b = zoomed(frame, art, 1. + 0.05 * i as f32 / 100.);
+                // The texels cut off before the frame and after it, on one axis.
+                let cut = |a0: f32, a: f32, f0: f32, f: f32, n: i32| {
+                    let t = a / n as f32;
+                    let (before, after) = ((f0 - a0) / t, (a0 + a - f0 - f) / t);
+                    assert!((before - after).abs() < 0.05, "{before} {after}");
+                    assert!((before - before.round()).abs() < 0.05, "{before}");
+                    before.round()
+                };
+                let x = cut(b.origin.x.into(), b.size.width.into(), 10., 316., w);
+                let y = cut(b.origin.y.into(), b.size.height.into(), 20., 211., h);
+                assert!(x >= last.0 && y >= last.1, "{x} {y} after {last:?}");
+                last = (x, y);
+            }
+        }
+        let none = zoomed(Bounds::default(), size(DevicePixels(400), DevicePixels(400)), 1.05);
+        assert_eq!(f32::from(none.size.width), 0.);
+    }
 
     #[test]
     fn a_big_disk_cover_comes_back_as_a_small_bgra_square() {

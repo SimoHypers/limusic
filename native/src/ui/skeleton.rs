@@ -43,6 +43,23 @@ pub fn grid(n: usize, width: f32) -> Div {
     div().grid().grid_cols(cols as u16).gap_4().children((0..n).map(|_| card_w(w)))
 }
 
+/// `rows` rows of `cols` 16:9 cards across `width`: videos, with their captions (`words`), or
+/// playlists' banners, whose names are on them.
+pub fn wide(rows: usize, cols: usize, width: f32, words: bool) -> Div {
+    let w = fill(width, cols);
+    div().grid().grid_cols(cols as u16).gap_4().children((0..rows * cols).map(|_| {
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(Skeleton::new().w(px(w)).h(px(w * 9. / 16.)).rounded(theme::radius_lg()))
+            .when(words, |d| {
+                d.child(Skeleton::new().h(px(14.)).w(relative(0.75)).rounded(theme::radius_md()))
+                    .child(Skeleton::new().h_3().w(relative(0.5)).rounded(theme::radius_md()))
+            })
+    }))
+}
+
 /// Home's Top picks: a heading over a row of tall cards.
 pub fn picks() -> Div {
     div().child(Skeleton::new().mb_3().h_6().w(px(120.)).rounded(theme::radius_md())).child(

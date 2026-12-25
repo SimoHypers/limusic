@@ -314,7 +314,7 @@ async fn every_surface_yields_a_scrobbleable_artist() {
     // Single-artist albums: the case that shipped broken. Compilations keep a per-row artist, so
     // these are deliberately all one-artist records.
     for q in ["Rumours Fleetwood Mac", "Midnights Taylor Swift", "IGOR Tyler The Creator"] {
-        let cards = it.search_cards(c, q, "albums").await.expect("album search");
+        let cards = it.search_cards(c, q, "albums").await.expect("album search").items;
         let Some(card) = cards.iter().find(|b| b.kind == "album") else {
             problems.push(format!("album search {q:?} returned no album card"));
             continue;
