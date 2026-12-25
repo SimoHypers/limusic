@@ -342,20 +342,57 @@ fn add_video(decks: &Arc<Decks>, deck: usize, audio: String, url: String) {
     let Some(mpv) = decks.mpv(deck).cloned() else { return };
     let decks = decks.clone();
     let _ = std::thread::Builder::new().name("mpv-video-add".into()).spawn(move || {
+        let started = std::time::Instant::now();
+        tracing::debug!(deck, "video: opening");
         if let Err(e) = mpv.command("video-add", &[&quoted(&url), "auto"]) {
             tracing::warn!(deck, error = %e, "video: mpv could not open the picture");
             let _ = decks.tx.send(crate::PlayerEvent::VideoFailed(audio));
             return;
         }
-        let _serial = decks.videos.lock().unwrap();
-        let shown = decks.video_visible.load(Ordering::SeqCst)
-            && decks.active.load(Ordering::SeqCst) == deck;
-        let track = shown.then(|| newest_video_track(&mpv)).flatten();
-        let _ = match track {
+        let current = |v: &Videos| {
+            v.loaded[deck].as_deref() == Some(&audio) && v.video_for(deck).as_ref() == Some(&url)
+        };
+        let visible = || {
+            decks.video_visible.load(Ordering::SeqCst)
+                && decks.active.load(Ordering::SeqCst) == deck
+        };
+        let videos = decks.videos.lock().unwrap();
+        if !current(&videos) {
+            return;
+        }
+        let track = visible().then(|| newest_video_track(&mpv)).flatten();
+        decks.first_frame_pending[deck].store(true, Ordering::Release);
+        let result = match track {
             Some(id) => mpv.set_property("vid", id),
             None => mpv.set_property("vid", "no"),
         };
-        tracing::debug!(deck, ?track, "video: attached");
+        if let Err(e) = result {
+            tracing::warn!(deck, ?track, error = %e, "video: track selection failed");
+            return;
+        }
+        drop(videos);
+        tracing::debug!(deck, ?track, ms = started.elapsed().as_millis(), "video: attached");
+
+        // Late video-add can read from zero to catch up. Give mpv a chance to start its
+        // demuxer first: an immediate reselect can be coalesced with the initial selection.
+        // Reselect only the picture so the audio clock and buffer keep running.
+        let Some(id) = track else { return };
+        if mpv.get_property::<f64>("time-pos").unwrap_or_default() <= 3.0 {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let videos = decks.videos.lock().unwrap();
+        if current(&videos)
+            && visible()
+            && decks.first_frame_pending[deck].load(Ordering::Acquire)
+            && mpv.get_property::<String>("video-frame-info/picture-type").is_err()
+        {
+            tracing::debug!(deck, "video: resyncing late picture");
+            if let Err(e) = mpv.set_property("vid", "no").and_then(|()| mpv.set_property("vid", id))
+            {
+                tracing::warn!(deck, error = %e, "video: reselect failed");
+            }
+        }
     });
 }
 
