@@ -13,8 +13,9 @@ use std::time::Duration;
 
 use gpui::Focusable as _;
 use gpui::{
-    div, img, prelude::*, px, Anchor, AnyElement, AnyView, App, ClickEvent, Context, Entity,
-    EventEmitter, FontWeight, Global, Hsla, MouseButton, StyleRefinement, Subscription, Window,
+    div, img, prelude::*, px, Anchor, AnyElement, AnyView, App, ClickEvent, Context, Decorations,
+    Entity, EventEmitter, FontWeight, Global, Hsla, MouseButton, StyleRefinement, Subscription,
+    Window,
 };
 use gpui_base::ElementExt as _;
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -1018,9 +1019,16 @@ impl Shell {
             nav.page == Page::Search && !(self.panels.read(cx).player && self.showing.is_some());
         let folded = !on_page && search.read(cx).place(window).is_none();
         let room = search.read(cx).room.clone();
+        // Under Windows' own caption (Use system title bar) its buttons are the window's. Linux
+        // needs nothing: the kit reads what the compositor granted, and keeps them where it
+        // refused (GNOME).
+        let own_buttons = !(cfg!(windows) && super::system_frame(&nav::state(cx).db));
+        let framed = cfg!(target_os = "linux")
+            && !matches!(window.window_decorations(), Decorations::Client { .. });
+        let controls = if own_buttons && !framed { CONTROLS } else { 0. };
         let bar = cx.global::<Bar>();
         let account_w = search.read(cx).account_w.get();
-        let space = f32::from(window.viewport_size().width) - LEAD - CONTROLS - account_w - MIDDLE;
+        let space = f32::from(window.viewport_size().width) - LEAD - controls - account_w - MIDDLE;
         // The account's own width is out of the sum already.
         let width = |i: Item| if i == Item::Account { 0. } else { i.width() };
         let [left, right] = bar.fit(space, |i| shows(i, cx), width);
@@ -1030,10 +1038,6 @@ impl Shell {
         };
         let (left, right) = (draw(left, Side::Left), draw(right, Side::Right));
 
-        // Under Windows' own caption (Use system title bar) its buttons are the window's. Linux
-        // needs nothing: the kit reads what the compositor granted, and keeps them where it
-        // refused (GNOME).
-        let own_buttons = !(cfg!(windows) && super::system_frame(&nav::state(cx).db));
         let bar = TitleBar::new()
             .h(px(36.))
             .window_controls(own_buttons)
