@@ -168,12 +168,14 @@ pub(super) fn video_w(window: &Window, p: &Panels) -> f32 {
 /// The view as the shell lays it out. A click on its empty space closes it, the way a dialog's
 /// backdrop does (#302), while `appearance.emptyClickTogglesPlayer` is on; the regions that own
 /// their clicks hold their presses (`keep`), at both ends, so a drag that starts or ends on one
-/// closes nothing.
+/// closes nothing. `under` is how much of its right side runs on under the side panels: only its
+/// light goes there.
 pub(super) fn view(
     now: &Entity<NowPlaying>,
     column: &Entity<NpColumn>,
     room: &Entity<room::Room>,
     panels: &Entity<Panels>,
+    under: f32,
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
@@ -247,7 +249,7 @@ pub(super) fn view(
         let wide = video::videos(cx).read(cx).on_stage(pb.now.as_ref());
         // The player bar's card floats over the view's foot: the room runs under it, the picture
         // and the words stop above it (D72).
-        root.justify_center().px(px(x)).pt(px(y)).pb(px(y + BAR_H)).child(
+        root.justify_center().pl(px(x)).pr(px(x + under)).pt(px(y)).pb(px(y + BAR_H)).child(
             div()
                 .relative()
                 .flex()
@@ -257,7 +259,7 @@ pub(super) fn view(
                 .children(kids),
         )
     } else {
-        root.children(kids)
+        root.pr(px(under)).children(kids)
     }
 }
 
@@ -286,6 +288,8 @@ pub struct NowPlaying {
     video_at: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The song drawn and its rating, so a position tick does not re-render the stage.
     showing: Option<(String, Option<String>, Option<Rating>)>,
+    /// The artists and the album under the cover: a long one scrolls under the pointer.
+    names: [Scroll; 2],
     /// The wheel over the cover is the volume: travel not yet a step, and the level while it shows.
     wheel: Pixels,
     level: Option<(i64, Task<()>)>,
@@ -335,6 +339,7 @@ impl NowPlaying {
             pic,
             video_at,
             showing: None,
+            names: Default::default(),
             wheel: px(0.),
             level: None,
         }
@@ -508,7 +513,7 @@ impl NowPlaying {
         cx: &mut App,
     ) -> Div {
         let theme = cx.theme();
-        let (fg, muted, primary) = (theme.foreground, theme.muted_foreground, theme.primary);
+        let (muted, primary) = (theme.muted_foreground, theme.primary);
         let local = limusic_core::local::is_local_song(&now.video_id);
         // There is no page per song, so the title goes to its album. Files on this machine have
         // none to go to.
@@ -525,14 +530,16 @@ impl NowPlaying {
                 Some(UnderlineStyle { thickness: px(2.), ..Default::default() });
             s
         };
+        let title_px = (side * 0.06).clamp(20., 32.);
         let title = SharedString::from(now.title.clone());
         let title = div()
             .id("np-title")
             .font_family(theme::heading())
             .font_weight(FontWeight::BOLD)
-            .text_size(px((side * 0.06).clamp(20., 32.)))
+            .text_size(px(title_px))
             .line_height(relative(1.15))
             .line_clamp(2)
+            .text_ellipsis()
             .tooltip({
                 let title = title.clone();
                 move |window, cx| Tooltip::new(title.clone()).build(window, cx)
@@ -546,6 +553,11 @@ impl NowPlaying {
             })
             .child(selectable("words", title).when(album_id.is_some(), |d| d.cursor_pointer()));
         let dot = || div().flex_none().text_color(muted.opacity(0.6)).child("•");
+        let [artists, albums] = &self.names;
+        let size_px = f32::from(window.rem_size());
+        let artists = artists.artists("np-artist", song, size_px, window, cx);
+        let album = album.map(|a| albums.album("np-album", &a, album_id, size_px, window, cx));
+        // Under the buttons too, the cover's whole width: the names get all the room there is.
         let meta = div()
             .mt_0p5()
             .min_w_0()
@@ -555,13 +567,11 @@ impl NowPlaying {
             .text_base()
             .text_color(muted)
             .when(super::ai::song_is(song, cx), |d| d.child(super::ai::badge(cx)))
-            .child(artist_line("np-artist", song, None, cx))
+            .child(artists)
             .when_some(album, |d, album| {
-                d.child(dot())
-                    .child(album_link("np-album", album, album_id, fg))
-                    .when_some(year, |d, y| {
-                        d.child(dot()).child(selectable("np-year", y).flex_none())
-                    })
+                d.child(dot()).child(album).when_some(year, |d, y| {
+                    d.child(dot()).child(selectable("np-year", y).flex_none())
+                })
             });
 
         // A like pops the heart, as the bar's does (D28).
@@ -581,8 +591,10 @@ impl NowPlaying {
             .dropdown_menu_with_anchor(Anchor::BottomRight, move |m, window, cx| {
                 tracks::track_menu(m, &menu, tracks::From::Bar, window, cx)
             });
+        // Centred on the title's first line, and no taller than it, so the names stay close under it.
         let buttons = div()
             .flex_none()
+            .h(px((title_px * 1.15).max(32.)))
             .flex()
             .items_center()
             .gap_0p5()
@@ -626,11 +638,15 @@ impl NowPlaying {
             .child(more);
         div()
             .mt_3()
-            .flex()
-            .items_start()
-            .gap_3()
-            .child(div().min_w_0().flex_1().child(title).child(meta))
-            .child(buttons)
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap_3()
+                    .child(div().min_w_0().flex_1().child(title))
+                    .child(buttons),
+            )
+            .child(meta)
     }
 }
 

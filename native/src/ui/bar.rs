@@ -17,7 +17,6 @@ use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _};
 use gpui_component::slider::{SliderEvent, SliderState};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
-use innertube::SongItem;
 use limusic_core::rt;
 use limusic_core::state::{AppState, RepeatMode};
 
@@ -224,17 +223,6 @@ pub(super) fn repeat_step(repeat: &str) -> (&'static str, RepeatMode, String) {
         "all" => ("RepeatIcon", RepeatMode::One, t("player.repeat_all")),
         "one" => ("RepeatOne01Icon", RepeatMode::Off, t("player.repeat_one")),
         _ => ("RepeatIcon", RepeatMode::All, t("player.repeat_off")),
-    }
-}
-
-/// The artist line as it is drawn: the runs' own text, or `song.artists` when nothing links. The
-/// scroll measures this, so the copy it carries behind lines up with the first.
-fn artist_text(song: &SongItem) -> String {
-    let runs = &song.artist_runs;
-    if runs.iter().any(|r| r.id.is_some()) {
-        runs.iter().map(|r| r.text.as_str()).collect()
-    } else {
-        song.artists.clone()
     }
 }
 

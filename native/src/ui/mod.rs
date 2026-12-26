@@ -1648,9 +1648,13 @@ impl Render for Shell {
         let rise = if still { 0. } else { 8. * (1. - arrive) };
         let np = motion::follow("np", player, motion::slow(cx), enter.clone(), false, window, cx);
         // Untabbed, open side panels take their width off the view from `lg` up.
+        // Material You's panels have round corners: there it runs on under the first one's, or the
+        // page's plain colour shows in them (#1001).
         let np_inset = now::inset(self.panels.read(cx), window);
-        let np_view = (np > 0.)
-            .then(|| now::view(&self.now, &self.np_column, &self.room, &self.panels, window, cx));
+        let np_under = if material { np_inset.min(SHEET_R) } else { 0. };
+        let np_view = (np > 0.).then(|| {
+            now::view(&self.now, &self.np_column, &self.room, &self.panels, np_under, window, cx)
+        });
         self.video(np, false, window, cx);
         // The selection bar of an album, a playlist or the search, and a list's way back to its
         // playing row, above the hover layer like Home's way up.
@@ -1864,7 +1868,7 @@ impl Render for Shell {
                     div()
                         .absolute()
                         .left_0()
-                        .right(px(np_inset))
+                        .right(px(np_inset - np_under))
                         .h_full()
                         .top(relative(if still { 0. } else { 1. - np }))
                         .opacity(np)
