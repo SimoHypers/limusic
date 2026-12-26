@@ -198,15 +198,11 @@ pub struct AppState {
     /// resume-position persistence.
     latest_position: AtomicU64,
     last_pos_persist: AtomicU64,
-    /// Wall-clock secs of the last position push to the OS media controls (throttled ~1s).
+    /// Wall-clock secs of the last position tick handed to Discord and Last.fm (throttled ~1s).
     last_media_push: AtomicU64,
-    /// Last `(playing, position)` actually handed to the OS media controls, so the steady-state
-    /// scrubber tick can be dropped. souvlaki emits a D-Bus `PropertiesChanged` broadcast on every
-    /// `set_playback` even when nothing changed, waking every MPRIS client on the desktop; and
-    /// MPRIS `Position` is read-on-demand, so the signal does not even carry the one value that
-    /// moved. It cannot be dropped entirely: souvlaki answers a `Position` read from the progress
-    /// of the last push, so the value still has to be refreshed periodically.
-    last_media_state: std::sync::Mutex<Option<(bool, f64)>>,
+    /// What the OS media controls were last told, so a tick they can work out themselves is
+    /// dropped ([`MediaPush::due`]).
+    last_media_state: std::sync::Mutex<Option<MediaPush>>,
     /// videoId → (the googlevideo URL the loopback proxy streams from, unix seconds it stops being
     /// treated as usable). Written by the `video_stream` command, read by `videoproxy::handle` and
     /// by `video_stream` itself: an entry that is still live answers a reopen with no network at
@@ -243,6 +239,32 @@ pub struct AppState {
     /// loaded yet and mpv's file is the one the queue left: its end, its failure and anything
     /// appended behind it are not the queue's.
     loading: AtomicU64,
+}
+
+/// A position handed to the OS media controls. Every one is a broadcast that wakes each media
+/// widget on the desktop, so only news is sent.
+#[derive(Clone, Copy)]
+struct MediaPush {
+    playing: bool,
+    pos: f64,
+    speed: f64,
+    at: std::time::Instant,
+}
+
+impl MediaPush {
+    fn new(playing: bool, pos: f64, speed: f64) -> Self {
+        Self { playing, pos, speed, at: std::time::Instant::now() }
+    }
+
+    /// Whether `pos` is news: play or pause, or a position the controls would not count to by
+    /// themselves (a seek, a stall). MPRIS counts on in the vendored souvlaki. Windows' and
+    /// macOS's controls are not trusted to and hear it every 3 seconds as well.
+    fn due(&self, playing: bool, pos: f64) -> bool {
+        let ran = if self.playing { self.at.elapsed().as_secs_f64() } else { 0.0 };
+        playing != self.playing
+            || (pos - self.pos - ran * self.speed).abs() > 1.0
+            || (cfg!(not(target_os = "linux")) && ran >= 3.0)
+    }
 }
 
 /// Repeat mode for the queue. Serialized lowercase for the UI + `queue_json`.
@@ -4409,6 +4431,7 @@ impl AppState {
         // New track ⇒ let the next position tick through immediately instead of waiting out the
         // ~1s throttle, so a restored seek position (and the play-state self-heal) lands at once.
         self.last_media_push.store(0, Ordering::Relaxed);
+        *self.last_media_state.lock().unwrap() = None;
     }
 
     /// The OS media widget's track (context/16).
@@ -4568,8 +4591,9 @@ impl AppState {
         if let Some(m) = &self.media {
             let pos = self.current_position();
             // Record what the controls now hold, or the next tick would repeat this very push.
-            *self.last_media_state.lock().unwrap() = Some((playing, pos));
-            m.set_playback(playing, pos, self.player.speed());
+            let speed = self.player.speed();
+            *self.last_media_state.lock().unwrap() = Some(MediaPush::new(playing, pos, speed));
+            m.set_playback(playing, pos, speed);
         }
         self.app.set_playing(playing);
         #[cfg(any(target_os = "linux", windows))]
@@ -4938,6 +4962,9 @@ impl AppState {
             })
         };
         self.emit_own(if unchanged { "queue-index" } else { "queue-changed" }, payload);
+        if let Some(m) = self.media.as_ref().filter(|_| !self.showing_remote()) {
+            m.set_modes(q.shows_shuffle(), q.repeat);
+        }
         if self.link.linked() {
             self.link.publish_status(link_status(&q, self.autoplay_enabled()));
         }
@@ -5631,33 +5658,25 @@ impl AppState {
             self.last_pos_persist.store(now, Ordering::Relaxed);
             self.db.set_setting("queue_position", &pos.to_string());
         }
-        // Update the OS scrubber (~1s), throttled separately from the DB write. Discord rides the
-        // same tick — not to redraw its bar (it runs its own clock off the timestamps we pushed)
-        // but so it can notice a seek and re-push. A tick is NOT proof of playback (mpv also fires
-        // `time-pos` on seeks while paused), so ask mpv for the play state rather than assuming it.
+        // Never ask mpv anything here: this runs on the event pump, and `mpv_get_property` is
+        // synchronous on mpv's core lock. `is_playing` is kept current by `PlayerEvent::Playing`,
+        // which mpv now pushes (it derives from `idle-active`, not just `pause`). A tick is NOT
+        // proof of playback (mpv also fires `time-pos` on seeks while paused).
+        let speed = self.player.speed();
+        if let Some(m) = &self.media {
+            let playing = self.is_playing.load(Ordering::Relaxed);
+            let mut last = self.last_media_state.lock().unwrap();
+            if last.is_none_or(|l| l.due(playing, pos)) {
+                *last = Some(MediaPush::new(playing, pos, speed));
+                drop(last);
+                m.set_playback(playing, pos, speed);
+            }
+        }
+        // Discord and Last.fm (~1s), throttled separately from the DB write. Discord not to redraw
+        // its bar (it runs its own clock off the timestamps we pushed) but so it can notice a seek
+        // and re-push.
         if now.saturating_sub(self.last_media_push.load(Ordering::Relaxed)) >= 1 {
             self.last_media_push.store(now, Ordering::Relaxed);
-            // Never ask mpv anything here — this runs on the event pump, and `mpv_get_property` is
-            // synchronous on mpv's core lock. `is_playing` is kept current by `PlayerEvent::Playing`,
-            // which mpv now pushes (it derives from `idle-active`, not just `pause`).
-            let playing = self.is_playing.load(Ordering::Relaxed);
-            let speed = self.player.speed();
-            if let Some(m) = &self.media {
-                // Push when the play state flipped, or when the position moved further than one
-                // tick of ordinary playback explains (a seek, a track change). Not every second:
-                // see `last_media_state`. At a 1 s gate this settles into a push every 2-3
-                // seconds, which keeps a polled scrubber within a couple of seconds of the truth.
-                let mut last = self.last_media_state.lock().unwrap();
-                let send = match *last {
-                    None => true,
-                    Some((p, at)) => p != playing || (pos - at).abs() > 2.0,
-                };
-                if send {
-                    *last = Some((playing, pos));
-                    drop(last);
-                    m.set_playback(playing, pos, speed);
-                }
-            }
             if let Some(d) = &self.discord {
                 d.set_position(pos, speed);
             }
@@ -6262,6 +6281,24 @@ impl AppState {
         self.change_shuffle(|_, dynamic_allowed| match mode {
             Shuffle::Dynamic if !dynamic_allowed => Shuffle::On,
             mode => mode,
+        })
+        .await;
+    }
+
+    /// Shuffle on or off from the system's media controls (#871), for the device they show.
+    pub async fn system_shuffle(self: &std::sync::Arc<Self>, on: bool) {
+        if !self.link_route(|_| Some(RemoteAction::SetShuffle { on })) {
+            self.switch_shuffle(on).await;
+        }
+    }
+
+    /// Shuffle on or off for this desktop's own queue, asked from outside the app, whose button
+    /// has two states: on leaves dynamic as it is, off ends both.
+    async fn switch_shuffle(self: &std::sync::Arc<Self>, on: bool) {
+        self.change_shuffle(|cur, _| match (on, cur) {
+            (false, _) => Shuffle::Off,
+            (true, Shuffle::Off) => Shuffle::On,
+            (true, cur) => cur,
         })
         .await;
     }
@@ -6943,15 +6980,7 @@ impl AppState {
                     self.add_to_queue(linkable_songs(&tracks, None).0, from, None).await
                 }
                 RemoteAction::ClearQueued => self.clear_queued().await,
-                // The phone's button has two states: on leaves dynamic as it is, off ends both.
-                RemoteAction::SetShuffle { on } => {
-                    self.change_shuffle(|cur, _| match (on, cur) {
-                        (false, _) => Shuffle::Off,
-                        (true, Shuffle::Off) => Shuffle::On,
-                        (true, cur) => cur,
-                    })
-                    .await
-                }
+                RemoteAction::SetShuffle { on } => self.switch_shuffle(on).await,
                 RemoteAction::SetRepeat { mode } => {
                     if let Ok(mode) = serde_json::from_value(serde_json::Value::String(mode)) {
                         self.set_repeat(mode).await;
@@ -7065,6 +7094,10 @@ impl AppState {
             sent.0 = key;
         }
         if all || sent.1 != sig {
+            if let Some(m) = &self.media {
+                let repeat = serde_json::from_value(queue["repeat"].clone()).unwrap_or_default();
+                m.set_modes(queue["shuffle"].as_bool().unwrap_or_default(), repeat);
+            }
             let _ = self.app.emit("queue-changed", queue);
             sent.1 = sig;
         }
@@ -7731,6 +7764,7 @@ fn skip_reason(e: &ResolveError) -> &'static str {
     match e {
         ResolveError::UploadUnavailable(_) | ResolveError::SignInRequired(_) => "sign-in needed",
         ResolveError::StreamSilent(_) => "its server did not answer",
+        ResolveError::NotOffered(_) => crate::orchestrator::NOT_OFFERED,
         _ => "unavailable",
     }
 }
@@ -9211,6 +9245,22 @@ mod tests {
         a.sort();
         b.sort();
         assert_eq!(a, b); // nothing lost, nothing duplicated
+    }
+
+    #[test]
+    fn media_controls_hear_only_what_they_cannot_count() {
+        let mut last = super::MediaPush::new(true, 60.0, 1.0);
+        last.at -= std::time::Duration::from_secs(2);
+        assert!(!last.due(true, 62.0)); // two seconds on, as they counted
+        assert!(last.due(false, 62.0)); // paused
+        assert!(last.due(true, 90.0)); // a seek
+        assert!(last.due(true, 60.0)); // a stall
+        last.speed = 2.0;
+        assert!(!last.due(true, 64.0));
+        // Paused, nothing moves until a seek does it.
+        last.playing = false;
+        assert!(!last.due(false, 60.0));
+        assert!(last.due(false, 62.0));
     }
 
     #[test]

@@ -84,6 +84,11 @@ pub enum ResolveError {
     /// (issue #292).
     #[error("YouTube would not serve {0} without an account. Sign in from the account menu.")]
     SignInRequired(String),
+    /// Every client refused it and YouTube Music is not offered where the connection comes out: a
+    /// country without it, or a VPN that ends in one. Only the likely reason, so the words say
+    /// "may". Not an outage: the clients that are not YouTube Music's own still play most songs.
+    #[error("{NOT_OFFERED} ({0})")]
+    NotOffered(String),
     /// A local file that was in the library but is no longer on disk (context: local.rs).
     #[error("this file is no longer on your disk: {0}")]
     LocalMissing(String),
@@ -102,6 +107,10 @@ pub enum ResolveError {
     #[error("YouTube's audio servers did not answer. Check your connection, VPN or firewall, then press play ({0})")]
     StreamSilent(String),
 }
+
+/// How an error says that YouTube Music is not offered where the connection comes out. The window
+/// looks for these words and shows its own, in the listener's language.
+pub const NOT_OFFERED: &str = "YouTube Music may not be offered where you are connecting from";
 
 impl ResolveError {
     /// Would every other track in the queue fail this way too? A caller deciding whether to skip
@@ -268,9 +277,25 @@ impl Orchestrator {
         quality: AudioQuality,
         disabled: &HashSet<String>,
     ) -> Result<PlaybackData, ResolveError> {
+        let started = crate::db::now_secs();
         match self.resolve_as(video_id, is_upload, quality, disabled, true).await {
             Err(ResolveError::StreamsUnreachable(id)) if self.first_silent(video_id) => {
                 Err(ResolveError::StreamSilent(id))
+            }
+            // A plain refusal may have a reason that is not the song's. Silence, a sign-in and an
+            // upload have their own words, and so does a bot check.
+            Err(ResolveError::AllClientsFailed(id))
+                if BOT_CHECK_AT.load(std::sync::atomic::Ordering::Relaxed) < started =>
+            {
+                let offered = match self.clients.get(MAIN_CLIENT) {
+                    Some(main) => self.it.music_offered(main).await,
+                    None => None,
+                };
+                Err(if offered == Some(false) {
+                    ResolveError::NotOffered(id)
+                } else {
+                    ResolveError::AllClientsFailed(id)
+                })
             }
             resolved => resolved,
         }

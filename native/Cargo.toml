@@ -188,7 +188,8 @@ gpui-fast-windows = { path = "vendor/gpui-fast-windows" }
 # the GPU (`paint_glyph_moved`, D151). Marked `LIMUSIC`; a GPUI bump re-vendors it.
 gpui-fast = { path = "vendor/gpui-fast" }
 # The media keys' crate on Linux (MPRIS) without its 10 ms poll: 100 wakeups a second for as long as the
-# app ran, playing or not (DECISIONS.md D144). Marked `LIMUSIC`.
+# app ran, playing or not (DECISIONS.md D144). Its position counts on between two updates, and it carries
+# shuffle and repeat, on Windows too (D166). Marked `LIMUSIC`.
 souvlaki = { path = "vendor/souvlaki" }
 # GPUI's text on Linux with the system's font list kept on disk (DECISIONS.md D149): it opened every
 # installed font at each start, and again for each weight and style, 2 to 3 s when nothing had read

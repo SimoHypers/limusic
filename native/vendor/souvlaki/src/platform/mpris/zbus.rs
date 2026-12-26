@@ -4,13 +4,14 @@ use std::convert::TryFrom;
 use std::convert::TryInto;
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use zbus::{dbus_interface, ConnectionBuilder, SignalContext};
 use zvariant::{ObjectPath, Value};
 
 use crate::{
-    MediaControlEvent, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig, SeekDirection,
+    MediaControlEvent, MediaMetadata, MediaPlayback, MediaPosition, MediaRepeat, PlatformConfig,
+    SeekDirection,
 };
 
 use super::Error;
@@ -32,6 +33,7 @@ enum InternalEvent {
     ChangeMetadata(OwnedMetadata),
     ChangePlayback(MediaPlayback),
     ChangeVolume(f64),
+    ChangeModes(bool, MediaRepeat),
     Kill,
 }
 
@@ -39,7 +41,29 @@ enum InternalEvent {
 struct ServiceState {
     metadata: OwnedMetadata,
     playback_status: MediaPlayback,
+    /// LIMUSIC: when `playback_status` was set, for `position`.
+    since: Instant,
     volume: f64,
+    shuffle: bool,
+    repeat: MediaRepeat,
+}
+
+impl ServiceState {
+    /// LIMUSIC: where the song is now, counted on from the last update while it plays. As
+    /// published it was the last update itself, so every seek bar that asked stood still between
+    /// two of them.
+    fn position(&self) -> Duration {
+        let at = match self.playback_status {
+            MediaPlayback::Playing { progress: Some(p) } => p.0 + self.since.elapsed(),
+            MediaPlayback::Paused { progress: Some(p) } => p.0,
+            _ => return Duration::ZERO,
+        };
+        // 0 is a length nobody knows, a live broadcast's.
+        match self.metadata.duration {
+            Some(length) if length > 0 => at.min(Duration::from_micros(length as u64)),
+            _ => at,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -129,6 +153,11 @@ impl MediaControls {
     pub fn set_volume(&mut self, volume: f64) -> Result<(), Error> {
         self.send_internal_event(InternalEvent::ChangeVolume(volume))?;
         Ok(())
+    }
+
+    /// LIMUSIC: what the shuffle and repeat buttons show.
+    pub fn set_modes(&mut self, shuffle: bool, repeat: MediaRepeat) -> Result<(), Error> {
+        self.send_internal_event(InternalEvent::ChangeModes(shuffle, repeat))
     }
 
     fn send_internal_event(&mut self, event: InternalEvent) -> Result<(), Error> {
@@ -324,20 +353,46 @@ impl PlayerInterface {
         self.send_event(MediaControlEvent::SetVolume(volume));
     }
 
+    // LIMUSIC: shuffle and repeat, both optional in the spec: a client shows the buttons when the
+    // properties are there.
+    #[dbus_interface(property)]
+    fn shuffle(&self) -> bool {
+        self.state.shuffle
+    }
+
+    #[dbus_interface(property)]
+    fn set_shuffle(&self, shuffle: bool) {
+        self.send_event(MediaControlEvent::SetShuffle(shuffle));
+    }
+
+    #[dbus_interface(property)]
+    fn loop_status(&self) -> &'static str {
+        match self.state.repeat {
+            MediaRepeat::None => "None",
+            MediaRepeat::Track => "Track",
+            MediaRepeat::Playlist => "Playlist",
+        }
+    }
+
+    #[dbus_interface(property)]
+    fn set_loop_status(&self, status: String) {
+        let repeat = match status.as_str() {
+            "None" => MediaRepeat::None,
+            "Track" => MediaRepeat::Track,
+            "Playlist" => MediaRepeat::Playlist,
+            _ => return,
+        };
+        self.send_event(MediaControlEvent::SetRepeat(repeat));
+    }
+
     #[dbus_interface(property)]
     fn position(&self) -> i64 {
-        let position = match self.state.playback_status {
-            MediaPlayback::Playing {
-                progress: Some(pos),
-            }
-            | MediaPlayback::Paused {
-                progress: Some(pos),
-            } => pos.0.as_micros(),
-            _ => 0,
-        };
-
-        position.try_into().unwrap_or(0)
+        self.state.position().as_micros().try_into().unwrap_or(0)
     }
+
+    /// LIMUSIC: a seek, which the spec wants said: a client counts on by itself until it hears one.
+    #[dbus_interface(signal)]
+    async fn seeked(ctxt: &SignalContext<'_>, position: i64) -> zbus::Result<()>;
 
     #[dbus_interface(property)]
     fn minimum_rate(&self) -> f64 {
@@ -395,7 +450,10 @@ async fn run_service(
         state: ServiceState {
             metadata: OwnedMetadata::default(),
             playback_status: MediaPlayback::Stopped,
+            since: Instant::now(),
             volume: 1.0,
+            shuffle: false,
+            repeat: MediaRepeat::None,
         },
         event_handler,
     };
@@ -429,12 +487,24 @@ async fn run_service(
                 interface.metadata_changed(&ctxt).await?;
             }
             InternalEvent::ChangePlayback(playback) => {
+                let expected = interface.state.position();
                 interface.state.playback_status = playback;
+                interface.state.since = Instant::now();
                 interface.playback_status_changed(&ctxt).await?;
+                let position = interface.state.position();
+                if position.abs_diff(expected) > Duration::from_millis(500) {
+                    PlayerInterface::seeked(&ctxt, position.as_micros() as i64).await?;
+                }
             }
             InternalEvent::ChangeVolume(volume) => {
                 interface.state.volume = volume;
                 interface.volume_changed(&ctxt).await?;
+            }
+            InternalEvent::ChangeModes(shuffle, repeat) => {
+                interface.state.shuffle = shuffle;
+                interface.state.repeat = repeat;
+                interface.shuffle_changed(&ctxt).await?;
+                interface.loop_status_changed(&ctxt).await?;
             }
             InternalEvent::Kill => (),
         }

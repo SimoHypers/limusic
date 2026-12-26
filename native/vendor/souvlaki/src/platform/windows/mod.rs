@@ -10,7 +10,8 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::System::WinRT::ISystemMediaTransportControlsInterop;
 
 use crate::{
-    MediaControlEvent, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig, SeekDirection,
+    MediaControlEvent, MediaMetadata, MediaPlayback, MediaPosition, MediaRepeat, PlatformConfig,
+    SeekDirection,
 };
 
 /// A handle to OS media controls.
@@ -123,6 +124,38 @@ impl MediaControls {
         });
         self.button_handler_token = Some(self.controls.ButtonPressed(&button_handler)?);
 
+        // LIMUSIC: shuffle and repeat, which a flyout offers once the app listens for them.
+        let shuffle_handler = TypedEventHandler::new({
+            let event_handler = event_handler.clone();
+            move |_, args: &Option<_>| {
+                let args: &ShuffleEnabledChangeRequestedEventArgs = args.as_ref().unwrap();
+                let shuffle = args.RequestedShuffleEnabled()?;
+                (event_handler.lock().unwrap())(MediaControlEvent::SetShuffle(shuffle));
+                Ok(())
+            }
+        });
+        self.controls
+            .ShuffleEnabledChangeRequested(&shuffle_handler)?;
+
+        let repeat_handler = TypedEventHandler::new({
+            let event_handler = event_handler.clone();
+            move |_, args: &Option<_>| {
+                let args: &AutoRepeatModeChangeRequestedEventArgs = args.as_ref().unwrap();
+                let mode = args.RequestedAutoRepeatMode()?;
+                let repeat = if mode == MediaPlaybackAutoRepeatMode::Track {
+                    MediaRepeat::Track
+                } else if mode == MediaPlaybackAutoRepeatMode::List {
+                    MediaRepeat::Playlist
+                } else {
+                    MediaRepeat::None
+                };
+                (event_handler.lock().unwrap())(MediaControlEvent::SetRepeat(repeat));
+                Ok(())
+            }
+        });
+        self.controls
+            .AutoRepeatModeChangeRequested(&repeat_handler)?;
+
         let position_handler = TypedEventHandler::new({
             move |_, args: &Option<_>| {
                 let args: &PlaybackPositionChangeRequestedEventArgs = args.as_ref().unwrap();
@@ -172,6 +205,17 @@ impl MediaControls {
 
         self.controls
             .UpdateTimelineProperties(&self.timeline_properties)?;
+        Ok(())
+    }
+
+    /// LIMUSIC: what the shuffle and repeat buttons show.
+    pub fn set_modes(&mut self, shuffle: bool, repeat: MediaRepeat) -> Result<(), Error> {
+        self.controls.SetShuffleEnabled(shuffle)?;
+        self.controls.SetAutoRepeatMode(match repeat {
+            MediaRepeat::None => MediaPlaybackAutoRepeatMode::None,
+            MediaRepeat::Track => MediaPlaybackAutoRepeatMode::Track,
+            MediaRepeat::Playlist => MediaPlaybackAutoRepeatMode::List,
+        })?;
         Ok(())
     }
 

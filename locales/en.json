@@ -241,7 +241,9 @@
 		"streams_unreachable": "YouTube's audio servers didn't answer. Check your connection, VPN or firewall, then press play.",
 		"offline_title": "No connection",
 		"offline_body": "Limusic can't reach YouTube Music. Check your internet connection, then try again.",
-		"generic_title": "Something went wrong"
+		"generic_title": "Something went wrong",
+		"not_offered": "YouTube Music looks unavailable where you are connecting from, most likely because of your country or a VPN.",
+		"not_offered_skip": "YouTube Music looks unavailable here, most likely because of your country or a VPN. Skipped {title}."
 	},
 	"nav": {
 		"home": "Home",

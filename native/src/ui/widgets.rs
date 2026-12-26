@@ -189,21 +189,15 @@ pub(super) fn artist_copy(
     }))
 }
 
-/// The album beside the artist line (the player view, theater), a link where it has a page.
-pub(super) fn album_link(
-    id: &'static str,
-    album: String,
-    album_id: Option<String>,
-    fg: Hsla,
-) -> gpui::Stateful<Div> {
-    let words = selectable("words", album).when(album_id.is_some(), |d| d.cursor_pointer());
-    div().id(id).min_w_0().truncate().child(words).when_some(album_id, |d, id| {
-        d.hover(move |s| s.text_color(fg).underline()).on_click(move |ev, _, cx| {
-            if !dragged(ev) {
-                super::nav::go(super::nav::Page::Album(id.clone()), cx)
-            }
-        })
-    })
+/// The artist line as it is drawn: the runs' own text, or `song.artists` when nothing links. The
+/// scroll measures this, so the copy it carries behind lines up with the first.
+pub(super) fn artist_text(song: &SongItem) -> String {
+    let runs = &song.artist_runs;
+    if runs.iter().any(|r| r.id.is_some()) {
+        runs.iter().map(|r| r.text.as_str()).collect()
+    } else {
+        song.artists.clone()
+    }
 }
 
 /// Blank space between a scrolling line and the copy chasing it, in px (`Marquee.svelte`'s GAP).
@@ -233,9 +227,88 @@ pub(super) struct Scroll {
     run: RefCell<Option<(u64, f32, Instant)>>,
     /// The next step's frame is already asked for.
     queued: Rc<Cell<bool>>,
+    /// Held at its start, cut short like any line: one that scrolls only under the pointer.
+    parked: Cell<bool>,
 }
 
 impl Scroll {
+    /// The artists under a big cover (the player view, theater), at `size` px. Cut short at rest;
+    /// under the pointer a line too long for its box scrolls, so it can be read (#957).
+    pub(super) fn artists(
+        &self,
+        id: &'static str,
+        song: &SongItem,
+        size: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> gpui::Stateful<Div> {
+        let hover = super::motion::Hover::new(&gpui::ElementId::from(id), window, cx);
+        let cx: &App = cx;
+        self.parked.set(!hover.on);
+        let text = artist_text(song);
+        let box_w = self.box_w.get();
+        // Too long, it is one text at rest: cut run by run, a run with no room left goes without its
+        // "…" and leaves a hole (#980). Under the pointer the names are links again.
+        let cut = !super::motion::still(cx)
+            && box_w > 0.
+            && self.width(&text, size, FontWeight::NORMAL, window, cx) > box_w + 1.;
+        let line = self.line(
+            &text,
+            0,
+            size,
+            FontWeight::NORMAL,
+            window,
+            cx,
+            || match cut {
+                true => div().min_w_0().truncate().child(text.clone()).into_any_element(),
+                false => artist_line(id, song, None, cx).into_any_element(),
+            },
+            |live| artist_copy(id, song, live, None, cx).into_any_element(),
+        );
+        hover.track(line.id(id))
+    }
+
+    /// The album beside them, scrolling the same way; a link where it has a page. The link is the
+    /// whole strip: mid-pass the copy under the pointer can be the trailing one.
+    pub(super) fn album(
+        &self,
+        id: &'static str,
+        album: &str,
+        album_id: Option<String>,
+        size: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> gpui::Stateful<Div> {
+        let hover = super::motion::Hover::new(&gpui::ElementId::from(id), window, cx);
+        let cx: &App = cx;
+        self.parked.set(!hover.on);
+        let fg = cx.theme().foreground;
+        let link = album_id.is_some();
+        let words = || selectable("words", album.to_owned()).when(link, |d| d.cursor_pointer());
+        let line = self.line(
+            album,
+            0,
+            size,
+            FontWeight::NORMAL,
+            window,
+            cx,
+            || div().min_w_0().truncate().child(words()).into_any_element(),
+            |live| match live {
+                true => words().into_any_element(),
+                false => album.to_owned().into_any_element(),
+            },
+        );
+        hover.track(line.id(id)).when_some(album_id, |d, id| {
+            d.cursor_pointer().hover(move |s| s.text_color(fg).underline()).on_click(
+                move |ev, _, cx| {
+                    if !dragged(ev) {
+                        super::nav::go(super::nav::Page::Album(id.clone()), cx)
+                    }
+                },
+            )
+        })
+    }
+
     /// The line `text`: `fit` draws it when it fits its box, `copy` draws the two copies when it
     /// scrolls (both inert: the caller makes the strip they sit in the click target). `token` says
     /// what the line is about (the track): a new one starts the pass over, so a line that reads the
@@ -253,12 +326,13 @@ impl Scroll {
     ) -> Div {
         // Before anything else, so a track whose title happens to fit still resets the pass the
         // next track starts.
-        if self.token.replace(Some(token)) != Some(token) {
+        let parked = self.parked.get();
+        if self.token.replace(Some(token)) != Some(token) || parked {
             self.run.take();
         }
         let text_w = self.width(text, size, weight, window, cx);
         let box_w = self.box_w.get();
-        let moving = !super::motion::still(cx) && box_w > 0. && text_w > box_w + 1.;
+        let moving = !parked && !super::motion::still(cx) && box_w > 0. && text_w > box_w + 1.;
         let dx =
             if moving { self.advance(super::motion::hash(text), text_w, window, cx) } else { 0. };
         let measured = self.box_w.clone();
@@ -535,7 +609,7 @@ pub(super) fn error_state(
     let (title, body) = if offline {
         (t("errors.offline_title"), t("errors.offline_body"))
     } else {
-        (t("errors.generic_title"), msg.to_owned())
+        (t("errors.generic_title"), super::toast::words(msg))
     };
     div()
         .py_6()
