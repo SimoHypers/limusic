@@ -1089,7 +1089,6 @@
 			"mode_hint": "System follows your computer's setting and switches with it.",
 			"match": "Match my other devices",
 			"match_hint_any": "Take the look of whichever linked device changed it last: theme, colors, roundness and fonts. Light or dark stays each device's own. Turn it on there too and it takes the changes you make here.",
-			"match_hint": "Take your linked phone's theme and follow its changes. Turn it on there too and changes here go to the phone.",
 			"mode_light": "Light",
 			"mode_dark": "Dark",
 			"mode_system": "System",
