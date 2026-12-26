@@ -158,6 +158,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     cx.set_global(Ui {
         state: state.clone(),
         playback: playback.clone(),
+        queue: queue.clone(),
         library: library.clone(),
         nav,
         panels,

@@ -40,6 +40,8 @@ pub enum From {
     /// A queue row, by its index: the menu can take it out. Ticked while others are, it has them
     /// too, as [`From::Picked`].
     Queue(usize, Option<Many>),
+    /// The queue's playing row, which can't leave the queue.
+    Playing,
     /// A row of a playlist you can edit: the menu can take it out or move it, through the page.
     Playlist(Yours),
     /// A ticked row while others are ticked with it: Save to playlist, Play next, Add to queue, a drag
@@ -107,6 +109,16 @@ pub fn track_menu(
         menu = menu.item(strip(song, songs.clone(), cx)).separator();
     }
     menu = playlist_rows(menu, songs.clone(), window, cx).separator();
+    // Not red: it only changes what plays next, and red is for what leaves your playlist (D125).
+    let unqueue = |ix: usize| {
+        item(
+            &t("player.remove_from_queue"),
+            "Delete02Icon",
+            Rc::new(move |cx| {
+                nav::run(cx, move |st| Box::pin(async move { st.remove_from_queue(ix).await }))
+            }),
+        )
+    };
     if !matches!(from, From::Bar) {
         let (s, s2) = (songs.clone(), songs);
         menu = menu
@@ -120,6 +132,9 @@ pub fn track_menu(
                 "ArrowDownWideNarrowIcon",
                 Rc::new(move |cx| nav::enqueue(cx, s2.clone(), false, None, None)),
             ));
+        if let From::Queue(ix, None) = &from {
+            menu = menu.item(unqueue(*ix));
+        }
     }
     if !local {
         let s = song.clone();
@@ -229,17 +244,24 @@ pub fn track_menu(
                 }),
         );
     }
-    if let From::Queue(ix, _) = from {
-        menu = menu.item(
-            item(
-                &t("player.remove_from_queue"),
-                "Delete02Icon",
-                Rc::new(move |cx| {
-                    nav::run(cx, move |st| Box::pin(async move { st.remove_from_queue(ix).await }))
-                }),
-            )
-            .danger(true),
-        );
+    // Among several ticked, Play next and Add to queue take them all and this only its row: apart.
+    if let From::Queue(ix, Some(_)) = &from {
+        menu = menu.item(unqueue(*ix));
+    }
+    // Playing from your playlist: out of that too (#1049). Not among several ticked, where it would
+    // read as all of them.
+    let row = match from {
+        From::Queue(ix, None) => Some(Some(ix)),
+        From::Playing | From::Bar => Some(None),
+        _ => None,
+    };
+    if let Some(row) = row.and_then(|ix| super::queue::playlist_row(song, ix, cx)) {
+        let video = song.video_id.clone();
+        let remove = Rc::new(move |cx: &mut App| {
+            super::queue::remove_from_playlist(video.clone(), row.clone(), cx)
+        });
+        let entry = item(&t("player.remove_from_this_playlist"), "PlayListRemoveIcon", remove);
+        menu = menu.item(entry.danger(true));
     }
     match from {
         From::Playlist(yours) | From::Picked(_, Some(yours)) => {

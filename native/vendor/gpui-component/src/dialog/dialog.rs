@@ -691,6 +691,15 @@ impl RenderOnce for Dialog {
             .map_or(1.0, |motion| motion.visibility.clamp(0., 1.));
         let fade_overlay = closing && self.props.overlay_visible;
         let dim = overlay_color(true, cx).opacity(self.props.overlay_dim);
+        // LIMUSIC: the backdrop ends at the window's frame, corners and all. Over the whole surface
+        // it also grayed the clear margin a Wayland window keeps for its shadow.
+        let radii = crate::window_border::window_corner_radii(window, cx);
+        let round = move |d: gpui::Div| {
+            d.rounded_tl(radii.top_left)
+                .rounded_tr(radii.top_right)
+                .rounded_bl(radii.bottom_left)
+                .rounded_br(radii.bottom_right)
+        };
         let travel = motion.distance_short.to_pixels(window.rem_size());
         let width = self
             .props
@@ -737,7 +746,7 @@ impl RenderOnce for Dialog {
                     .w(view_size.width)
                     .h(view_size.height)
                     .when(fade_overlay, |this| {
-                        this.child(div().absolute().inset_0().bg(dim))
+                        this.child(round(div().absolute().inset_0()).bg(dim))
                     })
                     .child(
                         self.base
@@ -750,9 +759,12 @@ impl RenderOnce for Dialog {
                             .dismiss_below_y(TITLE_BAR_HEIGHT)
                             .when(self.props.overlay && !closing, |this| {
                                 this.backdrop(
-                                    div()
+                                    round(div())
                                         .absolute()
-                                        .size_full()
+                                        .top(window_paddings.top)
+                                        .left(window_paddings.left)
+                                        .right(window_paddings.right)
+                                        .bottom(window_paddings.bottom)
                                         .window_control_area(WindowControlArea::Drag)
                                         .when(self.props.overlay_visible, |overlay| {
                                             overlay.bg(dim)

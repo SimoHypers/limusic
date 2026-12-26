@@ -638,12 +638,14 @@ fn paint_over(layout: &TextLayout, jobs: &[Over], brush: &Brush, window: &mut Wi
         // draws the letter, which is the heading's own unless that face has no such character.
         let whole = em.round().max(1.);
         let crest = job.crest.and_then(|(k, letter)| {
-            let face = theme::outline_face(&brush.family, brush.weight, letter);
+            let face = theme::outline_face(&brush.family, brush.weight, letter)?;
             letter_sprite(face, whole, letter, sf).map(|sprite| (k, sprite))
         });
         let Some((k, sprite)) = crest else {
-            // No outline to move (a face with no such letter, or a word being sung): the glyph
-            // itself, so a span the text left clear always has something painted over it.
+            // No outline to move (a font that isn't bundled, a face with no such letter, or a word
+            // being sung): the glyph itself, so a span the text left clear always has something
+            // painted over it. A cresting one still grows and lifts, by its picture.
+            let crested = job.crest.map(|(k, _)| crested(&room, k));
             for g in mine {
                 // It has no ink to light, and drawn as if it had would be left out.
                 if g.emoji {
@@ -651,10 +653,11 @@ fn paint_over(layout: &TextLayout, jobs: &[Over], brush: &Brush, window: &mut Wi
                     let _ = window.paint_emoji(g.at + by, g.font, g.id, font_size);
                     continue;
                 }
-                let (scale, shift) = job.moves.map_or((1., Point::default()), |m| m.at(&room, g));
+                let moved = job.moves.map(|m| m.at(&room, g)).or(crested);
+                let (scale, shift) = moved.unwrap_or((1., Point::default()));
                 let to = point(ScaledPixels(shift.x * sf), ScaledPixels(shift.y * sf));
                 let paint = |w: &mut Window, c: Hsla| {
-                    let _ = match job.moves {
+                    let _ = match moved {
                         Some(_) => w.paint_glyph_moved(g.at, g.font, g.id, font_size, c, scale, to),
                         None => w.paint_glyph(g.at, g.font, g.id, font_size, c),
                     };
@@ -697,6 +700,14 @@ fn paint_over(layout: &TextLayout, jobs: &[Over], brush: &Brush, window: &mut Wi
         let c = flat.unwrap_or(brush.lit);
         let _ = window.paint_svg(box_, sprite.key.clone(), Some(&sprite.svg), m, c, cx);
     }
+}
+
+/// Where a letter `k` into its crest is drawn: a point p of it goes to `scale * p + shift`, grown
+/// about the letter's centre and lifted.
+fn crested(r: &Room, k: f32) -> (f32, Point<f32>) {
+    let scale = 1. + CREST * k;
+    let rest = |mid: f32| (1. - scale) * mid;
+    (scale, point(rest((r.x0 + r.x1) / 2.), rest(r.y) - CREST * k * r.em))
 }
 
 /// Paints a letter across `span` one device pixel column at a time where `level` (0 lit, 1 dim)
@@ -1141,7 +1152,7 @@ mod tests {
 
     #[test]
     fn a_letter_outline_sits_on_whole_device_pixels() {
-        let face = theme::outline_face("IBM Plex Sans", FontWeight::BOLD, 'o');
+        let face = theme::outline_face("IBM Plex Sans", FontWeight::BOLD, 'o').unwrap();
         let o = outline(face, 20., 'o', 5., 1.5).expect("an outline");
         assert!(o.svg.contains("<path"), "{}", o.svg);
         assert!(o.left == 5. && o.top > o.left && o.w > 2. * o.left);
@@ -1149,7 +1160,7 @@ mod tests {
         assert!(outline(face, 20., ' ', 5., 1.).is_none(), "nothing to draw");
         assert_ne!(
             face.as_ptr(),
-            theme::outline_face("IBM Plex Sans", FontWeight::SEMIBOLD, 'o').as_ptr()
+            theme::outline_face("IBM Plex Sans", FontWeight::SEMIBOLD, 'o').unwrap().as_ptr()
         );
     }
 
@@ -1227,16 +1238,28 @@ mod tests {
     fn every_bundled_heading_can_cut_a_cyrillic_letter() {
         // The reported heading: Google Sans has no Cyrillic, so its crest comes from the face the
         // text itself falls back to, IBM Plex Sans.
-        assert_eq!(
-            theme::outline_face("Google Sans", FontWeight::BOLD, 'о').as_ptr(),
-            theme::outline_face("IBM Plex Sans", FontWeight::BOLD, 'о').as_ptr()
-        );
+        let cut = |family| theme::outline_face(family, FontWeight::BOLD, 'о').map(<[u8]>::as_ptr);
+        assert_eq!(cut("Google Sans"), cut("IBM Plex Sans"));
         for family in ["Oxanium", "IBM Plex Sans", "Montserrat", "Outfit", "DM Sans", "Google Sans"]
         {
             for letter in ['о', 'б', 'л', 'ы', 'Я'] {
-                let face = theme::outline_face(family, FontWeight::BOLD, letter);
+                let face = theme::outline_face(family, FontWeight::BOLD, letter).unwrap();
                 assert!(outline(face, 20., letter, 5., 2.).is_some(), "{family}: {letter}");
             }
         }
+    }
+
+    /// A font the listener loaded has no bundled outline: its held notes are the text's own glyph,
+    /// grown about the letter's centre and lifted as an outline is.
+    #[test]
+    fn a_held_note_keeps_a_font_that_is_not_bundled() {
+        assert!(theme::outline_face("Comic Neue", FontWeight::BOLD, 'o').is_none());
+        let r = Room { x0: 10., x1: 30., y: 50., em: 20., rtl: false };
+        assert_eq!(crested(&r, 0.), (1., point(0., 0.)));
+        let (scale, shift) = crested(&r, 1.);
+        let at = |x: f32, y: f32| (x * scale + shift.x, y * scale + shift.y);
+        let (x, y) = at(20., 50.);
+        assert!((x - 20.).abs() < 1e-3 && (y - (50. - CREST * 20.)).abs() < 1e-3, "{x} {y}");
+        assert!(at(10., 50.).0 < 10. && at(30., 50.).0 > 30.);
     }
 }

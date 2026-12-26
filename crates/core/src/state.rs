@@ -539,6 +539,11 @@ struct QueueState {
     /// The ids a playlist `/next` has already paired in queue `.0`, so a playlist played in order
     /// asks once per window, not once per track (`refresh_playlist_twins`, #542).
     paired: (u64, HashSet<String>),
+    /// The ids the pointer has been on in queue `.0`, so turning shuffle on partway knows which of
+    /// the rows behind the playing one were passed over and still have their turn to come.
+    /// shortcut: not saved, so after a restart every row before the playing one counts as unplayed;
+    /// save it with the queue if replays after a restart bother anyone.
+    played: (u64, HashSet<String>),
 }
 
 /// What was playing before a click replaced the whole queue, so Previous can go back to it.
@@ -559,6 +564,7 @@ struct PrevContext {
     source_name: Option<String>,
     source_id: Option<String>,
     radio: bool,
+    played: HashSet<String>,
     /// Where mpv had got to, so the track resumes instead of starting over.
     position: f64,
 }
@@ -685,6 +691,12 @@ impl QueueState {
 
     /// Move the play pointer within the same queue.
     fn seek_to(&mut self, index: usize) {
+        if self.played.0 != self.epoch {
+            self.played = (self.epoch, HashSet::new());
+        }
+        if let Some(left) = self.items.get(self.current) {
+            self.played.1.insert(left.video_id.clone());
+        }
         self.current = index;
         // Every advance and every jump routes through here, which makes it the one place the
         // one-retry marker can go stale. Without this it is "retried once, ever": a track that
@@ -753,6 +765,7 @@ impl QueueState {
         // Clamped, so `restore_context` can index with it: a queue whose tail was trimmed under a
         // pointer sitting on it would otherwise be a panic hours later, in an unrelated press.
         let current = self.current.min(self.items.len() - 1);
+        let (epoch, played) = std::mem::take(&mut self.played);
         self.prev_context = Some(PrevContext {
             items: std::mem::take(&mut self.items),
             current,
@@ -762,6 +775,7 @@ impl QueueState {
             source_name: self.source_name.take(),
             source_id: self.source_id.take(),
             radio: self.radio,
+            played: if epoch == self.epoch { played } else { HashSet::new() },
             position,
         });
     }
@@ -794,6 +808,7 @@ impl QueueState {
         let video_id = prev.items[prev.current].video_id.clone();
         self.items = prev.items;
         self.epoch += 1;
+        self.played = (self.epoch, prev.played);
         self.current = prev.current;
         self.shuffle_orig = prev.shuffle_orig;
         self.dynamic = prev.dynamic;
@@ -834,9 +849,35 @@ impl QueueState {
             && !is_mix(self.source_id.as_deref())
     }
 
+    /// Move the playlist's rows before the playing one that this queue never played behind it, for
+    /// shuffle to deal out with the rest: starting at track 55 and then turning shuffle on means
+    /// the whole playlist, not what's left of it. What was played stays in front, as history.
+    fn take_back_unplayed(&mut self, whole: bool) {
+        // A radio is no playlist: what's behind the playing song was passed over on purpose.
+        if self.radio {
+            return;
+        }
+        let none = HashSet::new();
+        let played = if self.played.0 == self.epoch { &self.played.1 } else { &none };
+        // By either version: the music video setting may have swapped a row since it played.
+        let heard = |i: &SongItem| {
+            played.contains(&i.video_id)
+                || i.counterpart.as_ref().is_some_and(|other| played.contains(other))
+        };
+        let playing = self.items[self.current].video_id.clone();
+        let rest = self.items.split_off(self.current);
+        let (back, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.items)
+            .into_iter()
+            .partition(|i| takes_suggestion(i, whole) && i.video_id != playing && !heard(i));
+        self.current = kept.len();
+        self.items = kept;
+        self.items.extend(rest);
+        self.items.extend(back);
+    }
+
     /// Move shuffle to `next`. Turning it on snapshots the order and shuffles what's still to
-    /// play; on to dynamic only marks the queue, the suggestions arrive with their fetch
-    /// ([`AppState::top_up_suggestions`]). Turning it off restores the snapshot, which never holds
+    /// play, the playlist's rows that were passed over included; on to dynamic only marks the
+    /// queue, the suggestions arrive with their fetch ([`AppState::top_up_suggestions`]). Turning it off restores the snapshot, which never holds
     /// a suggestion, so they all go with it. Returns whether anything changed.
     fn set_shuffle(&mut self, next: Shuffle, whole: bool) -> bool {
         let cur = self.shuffle_mode();
@@ -846,6 +887,7 @@ impl QueueState {
         match (cur, next) {
             (Shuffle::Off, _) => {
                 self.shuffle_orig = Some(self.items.clone());
+                self.take_back_unplayed(whole);
                 let current = self.current;
                 shuffle_upcoming(&mut self.items, current, whole);
             }
@@ -9628,6 +9670,48 @@ mod tests {
         let mut want = ids.clone();
         want.sort();
         assert_eq!(got, want);
+    }
+
+    // Started partway into a playlist, shuffle turned on after: the songs before it have their turn
+    // too, and only what was played stays behind.
+    #[test]
+    fn shuffle_turned_on_partway_takes_in_the_whole_playlist() {
+        let added = |id: &str| innertube::SongItem { queued_end: true, ..song(id, None) };
+        let mut items: Vec<_> = (0..8).map(|i| song(&format!("p{i}"), None)).collect();
+        items.insert(1, added("mine"));
+        let mut q = QueueState { items, current: 5, epoch: 3, ..QueueState::default() };
+        assert_eq!(q.items[5].video_id, "p4");
+        q.seek_to(6); // p4 was played, now p5
+        assert!(q.set_shuffle(Shuffle::On, false));
+        assert_eq!(joined(&q.items[..=q.current]), "mine,p4,p5", "played rows and an add stay");
+        let mut next: Vec<_> = q.items[q.current + 1..].iter().map(|i| &*i.video_id).collect();
+        next.sort();
+        assert_eq!(next, ["p0", "p1", "p2", "p3", "p6", "p7"]);
+
+        // Off puts the playlist back in its order, still on the playing song.
+        assert!(q.set_shuffle(Shuffle::Off, false));
+        assert_eq!(q.items[q.current].video_id, "p5");
+        assert_eq!(joined(&q.items), "p0,mine,p1,p2,p3,p4,p5,p6,p7");
+
+        // Gone to another queue and Back to this one: still played, under its other version too.
+        q.keep_context(0.0);
+        q.epoch += 1;
+        let prev = q.prev_context.take().unwrap();
+        q.restore_context(prev);
+        let p4 = q.items.iter_mut().find(|i| i.video_id == "p4").unwrap();
+        (p4.video_id, p4.counterpart) = ("p4-video".into(), Some("p4".into()));
+        assert!(q.set_shuffle(Shuffle::On, false));
+        assert_eq!(joined(&q.items[..=q.current]), "mine,p4-video,p5");
+        assert!(q.set_shuffle(Shuffle::Off, false));
+
+        // Another queue starts with a clean slate, and a radio has nothing to go back for.
+        q.epoch += 1;
+        assert!(q.set_shuffle(Shuffle::On, false));
+        assert_eq!(joined(&q.items[..=q.current]), "mine,p5");
+        let mut q =
+            QueueState { items: playlist(4), current: 2, radio: true, ..QueueState::default() };
+        assert!(q.set_shuffle(Shuffle::On, false));
+        assert_eq!(joined(&q.items[..3]), "now,p0,p1");
     }
 
     #[test]
