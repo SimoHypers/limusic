@@ -7,7 +7,9 @@
 //! GPU holds what is on screen once browsing stops (D133).
 
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::path::Path;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -129,17 +131,15 @@ pub(super) fn load(
     if due {
         sweep_soon(window, cx);
     }
-    // GPUI keeps a failure until the app quits. A 404 is final; a dropped connection gets one
-    // more try (an artist's banner stayed blank all session after a reset).
+    // GPUI keeps a failure until the app quits. A missing picture is final; a dropped connection or a
+    // busy server gets one more try (an artist's banner stayed blank all session after a reset, #729).
     let once = match key {
         Key::Net(uri, _) => Some(Key::Net(uri.clone(), WHOLE)),
         Key::Collage(_) => Some(key.clone()),
         Key::Disk(..) | Key::Baked(..) => None,
     };
     if let (Some(Err(e)), Some(once)) = (&got, once) {
-        if !matches!(e, ImageCacheError::BadStatus { .. })
-            && cx.default_global::<Covers>().retried.insert(once)
-        {
+        if !missing(e) && cx.default_global::<Covers>().retried.insert(once) {
             retry_soon(key.clone(), window, cx);
         }
     }
@@ -158,9 +158,27 @@ impl Asset for NetCover {
         (uri, fit): Self::Source,
         cx: &mut App,
     ) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
-        let whole = ImgResourceLoader::load(Resource::Uri(uri), cx);
-        async move { whole.await.map(|art| shrunk(art, fit)) }
+        // Google's server has answered 404 for a size of a cover it has at 400 px.
+        let proven = SharedUri::from(thumb(uri.as_ref(), 400));
+        let mut get = |url| -> Pin<Box<dyn Future<Output = Self::Output> + Send>> {
+            Box::pin(ImgResourceLoader::load(Resource::Uri(url), cx))
+        };
+        let proven = (proven != uri).then(|| get(proven));
+        let whole = get(uri);
+        async move {
+            let art = match (whole.await, proven) {
+                (Err(e), Some(proven)) if missing(&e) => proven.await,
+                (got, _) => got,
+            };
+            art.map(|art| shrunk(art, fit))
+        }
     }
+}
+
+/// The picture is not there, so asking again changes nothing. Any other answer (429, 503) or a
+/// dropped connection may pass.
+fn missing(e: &ImageCacheError) -> bool {
+    matches!(e, ImageCacheError::BadStatus { status, .. } if matches!(status.as_u16(), 404 | 410))
 }
 
 /// `art` at the smallest size that still covers `fit`, its shape kept; as it is when it is no
@@ -202,8 +220,8 @@ impl Asset for Collage {
             for cover in all {
                 match cover.await {
                     Ok(art) => arts.push(art),
-                    // One that may pass on a retry outranks a 404, which is final.
-                    Err(ImageCacheError::BadStatus { .. }) if failed.is_some() => {}
+                    // One that may pass on a retry outranks a missing one, which is final.
+                    Err(e) if missing(&e) && failed.is_some() => {}
                     Err(e) => failed = Some(e),
                 }
             }
@@ -485,6 +503,21 @@ mod tests {
 
     fn key(n: u32) -> Key {
         Key::Disk(Arc::from(Path::new("/c.jpg")), n)
+    }
+
+    #[test]
+    fn only_a_missing_cover_is_final() {
+        let status = |code: u16| ImageCacheError::BadStatus {
+            uri: "https://x/a".into(),
+            status: http_client::StatusCode::from_u16(code).unwrap(),
+            body: String::new(),
+        };
+        assert!(missing(&status(404)) && missing(&status(410)));
+        for passing in
+            [status(429), status(503), ImageCacheError::Other(anyhow::anyhow!("reset").into())]
+        {
+            assert!(!missing(&passing), "{passing}");
+        }
     }
 
     #[test]
