@@ -291,11 +291,12 @@ impl MdxModel {
         progress: &mut dyn FnMut(usize, usize),
     ) -> anyhow::Result<[Vec<f32>; 2]> {
         let cancel = std::sync::atomic::AtomicBool::new(false);
-        self.separate_cancellable(mix, overlap, denoise, 0, &cancel, progress, None)
+        self.separate_cancellable(mix, overlap, denoise, &|| 0, &cancel, progress, None)
     }
 
-    /// Separates `mix`, starting with the chunk under `first_frame` and running to the end before
-    /// going back for the start: the song from where it is playing comes out first. `emit`, when
+    /// Separates `mix`, always taking next the first unfinished chunk from the frame `focus` returns
+    /// on (asked before every chunk), and going back for the start once the end is done: the song
+    /// from where it is playing comes out first, wherever that has moved to since. `emit`, when
     /// given, gets each stretch of output as soon as it is final (no chunk left to add to it),
     /// as `(first frame, left, right)` after `compensate`. Every frame is emitted exactly once, and
     /// the result is the same as a plain front-to-back pass.
@@ -305,7 +306,7 @@ impl MdxModel {
         mix: [&[f32]; 2],
         overlap: f32,
         denoise: bool,
-        first_frame: usize,
+        focus: &dyn Fn() -> usize,
         cancel: &std::sync::atomic::AtomicBool,
         mut progress: impl FnMut(usize, usize),
         mut emit: Option<&mut dyn FnMut(usize, &[f32], &[f32])>,
@@ -350,13 +351,13 @@ impl MdxModel {
         // A frame is covered by at most two chunks only while chunks overlap by half or less,
         // which `newly_final` relies on.
         debug_assert!(step * 2 >= chunk_size);
-        let first = chunks.iter().rposition(|&(s, _)| s <= first_frame + trim).unwrap_or(0);
         let mut done = vec![false; total_chunks];
 
         let input_name = self.session.inputs()[0].name().to_string();
         let n_bins = self.stft.n_bins();
 
-        for (pass, chunk_idx) in (first..total_chunks).chain(0..first).enumerate() {
+        let mut pass = 0;
+        while let Some(chunk_idx) = next_chunk(&chunks, &done, focus() + trim) {
             let (start, end) = chunks[chunk_idx];
             if cancel.load(std::sync::atomic::Ordering::Relaxed) {
                 anyhow::bail!("cancelled");
@@ -497,7 +498,8 @@ impl MdxModel {
                 }
             }
 
-            progress(pass + 1, total_chunks);
+            pass += 1;
+            progress(pass, total_chunks);
         }
 
         let mut final_l = vec![0.0f32; l];
@@ -515,6 +517,13 @@ impl MdxModel {
 
         Ok([final_l, final_r])
     }
+}
+
+/// The first unfinished chunk from the one that starts closest before mixture frame `at` on, going
+/// around to the start of the song. `None` when all are done.
+fn next_chunk(chunks: &[(usize, usize)], done: &[bool], at: usize) -> Option<usize> {
+    let from = chunks.iter().rposition(|&(s, _)| s <= at).unwrap_or(0);
+    (from..chunks.len()).chain(0..from).find(|&k| !done[k])
 }
 
 /// The mixture frames that became final when chunk `k` finished: the ones no unfinished chunk
@@ -545,6 +554,22 @@ fn newly_final(chunks: &[(usize, usize)], done: &[bool], k: usize) -> Vec<(usize
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The work follows a seek: back to a part not made yet, then on from there, skipping what is
+    /// done, and nothing is made twice.
+    #[test]
+    fn the_next_chunk_is_the_one_the_listener_needs() {
+        let chunks: Vec<_> = (0..8).map(|k| (k * 100, k * 100 + 130)).collect();
+        let mut done = [false; 8];
+        let mut order = Vec::new();
+        // Playing from 510, back to 210 after two chunks, then left alone.
+        while let Some(k) = next_chunk(&chunks, &done, if order.len() < 2 { 510 } else { 210 }) {
+            done[k] = true;
+            order.push(k);
+        }
+        assert_eq!(order, [5, 6, 2, 3, 4, 7, 0, 1]);
+        assert_eq!(next_chunk(&chunks, &[false; 8], 5000), Some(7));
+    }
 
     /// Whatever chunk the stream starts in, every output frame is emitted exactly once, and only
     /// once nothing else covers it.

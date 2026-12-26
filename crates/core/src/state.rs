@@ -4004,6 +4004,7 @@ impl AppState {
         let was_paused = self.player.is_paused();
         // `load` replaces mpv's playlist; `prime_lookahead` below queues the next again.
         self.unpin_karaoke(PinSlot::Next);
+        engine.start_stream_at(video_id, pos);
         if let Err(e) = self.player.load_wav_stream(url, self.track_gain(loudness), Some(pos)) {
             tracing::warn!(target: "app_lib::karaoke", error = %e, "karaoke stream load failed");
             return;
@@ -4041,8 +4042,9 @@ impl AppState {
 
     /// Playback was on `video_id`'s stream and can't stay there: the job stopped, or a seek went
     /// where nothing is written yet. Back to the cached instrumental if it is done, else the
-    /// original; the stream's progress switches over again once it covers the new spot. The
-    /// caller has taken the playing stream (`take_playing_stream`), so this runs once.
+    /// original; the job goes on from the new spot, so the stream's progress switches over again a
+    /// few chunks later (#662). The caller has taken the playing stream (`take_playing_stream`), so
+    /// this runs once.
     async fn karaoke_stream_fallback(self: &std::sync::Arc<Self>, video_id: &str) {
         let was_current = {
             let mut q = self.queue.lock().await;

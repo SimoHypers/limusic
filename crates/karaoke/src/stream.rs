@@ -98,8 +98,9 @@ impl GrowingWav {
         *r = merged;
     }
 
-    /// The stream starts at `frame` (where the song was playing): everything before it is
-    /// written last.
+    /// The stream is about to be played from `frame`: what is not written yet is waited for from
+    /// there on, and handed out as silence before it. Set again each time playback goes back on it,
+    /// since a seek may have moved it.
     pub fn set_start(&self, frame: usize) {
         let byte = (HEADER_LEN + frame as u64 * BYTES_PER_FRAME).min(self.len());
         self.hold_from.store(byte, Ordering::SeqCst);
@@ -110,10 +111,10 @@ impl GrowingWav {
     ///
     /// mpv reads forward from the top of the file after opening it, before it seeks to where the
     /// song is playing, and its reader can't take the seek while it waits on a read. Holding those
-    /// bytes, written last when karaoke went on mid-song, froze playback until the whole job was
-    /// done (measured: over a minute). Only what lies ahead of the stream's start is worth waiting
-    /// for. The file is created zero-filled, so the silence costs nothing, and it never counts as
-    /// ready: a seek into it still goes back to the original.
+    /// bytes, often written last when karaoke went on mid-song, froze playback until the whole job
+    /// was done (measured: over a minute). Only what lies ahead of the stream's start is worth
+    /// waiting for. The file is created zero-filled, so the silence costs nothing, and it never
+    /// counts as ready: a seek into it still goes back to the original.
     pub fn servable_from(&self, byte: u64) -> u64 {
         let ready = self.ready_from(byte);
         let hold = self.hold_from.load(Ordering::SeqCst);
