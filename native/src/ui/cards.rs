@@ -2478,7 +2478,8 @@ pub fn poster_row(
     grid_of(key, items, r, cols, width, |item, id, w| portrait(item, w, id, cx))
 }
 
-/// [`grid_row`] of music videos' 16:9 cards, `cols` from [`wide_columns`].
+/// [`grid_row`] of music videos' 16:9 cards, `cols` from [`wide_columns`]. `over` gets each card with
+/// its picture's width and height, to lay something on it.
 pub fn video_row(
     key: &str,
     items: &[BrowseItem],
@@ -2486,9 +2487,11 @@ pub fn video_row(
     cols: usize,
     width: f32,
     cx: &App,
+    over: impl Fn(&BrowseItem, AnyElement, f32, f32) -> AnyElement,
 ) -> Div {
     grid_of(key, items, r, cols, width, |item, id, w| {
-        sized(item, id, w, (w * 9. / 16.).round(), Tag::Length, cx)
+        let h = (w * 9. / 16.).round();
+        over(item, sized(item, id, w, h, Tag::Length, cx), w, h)
     })
 }
 
