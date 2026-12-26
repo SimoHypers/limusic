@@ -7764,6 +7764,7 @@ fn skip_reason(e: &ResolveError) -> &'static str {
     match e {
         ResolveError::UploadUnavailable(_) | ResolveError::SignInRequired(_) => "sign-in needed",
         ResolveError::StreamSilent(_) => "its server did not answer",
+        ResolveError::NotOffered(_) => crate::orchestrator::NOT_OFFERED,
         _ => "unavailable",
     }
 }

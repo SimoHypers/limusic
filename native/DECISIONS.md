@@ -3565,3 +3565,12 @@ media widget on the desktop, so sending more of them was the wrong way out: play
 alone. macOS shows no shuffle or repeat. The system has one shuffle: on keeps dynamic shuffle as it is, off ends both.
 **Binds:** both workspaces patch souvlaki to `native/vendor/souvlaki` (root `Cargo.toml` too, or the engine's own tests do not
 build). A new thing the controls should show goes to them only when it changes.
+
+### D167. An empty Home or a refused song asks once whether YouTube Music is offered here (2026-12-27)
+**Decision:** when Home comes back with nothing, or no client will play a song, the engine opens YouTube Music's front page, at most once
+a minute. Visitors from a country without it, or behind a VPN that ends in one, are sent to `/coming-soon`, and only then
+does the app say that the country or a VPN is the likely reason. No connection, a bot check and a sign-in keep their own words.
+**Why:** a listener's Home stayed empty with no reason given, and the reason was where his VPN came out. The replies themselves do
+not say: a refused song reads "Video unavailable", the same as a deleted one (#564).
+**Binds:** `InnerTube::music_offered`. The words say "most likely": the redirect is a fact, why it happened is not. Songs are
+still skipped one by one there, since the clients that are not YouTube Music's own play most of them.
