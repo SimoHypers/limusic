@@ -361,8 +361,13 @@ impl Settings {
         let Some(id) = translate::with(&self.state.db) else { return };
         let form = &mut self.translator;
         let ai = form.ai(cx);
-        if translate::ai(&self.state.db, &id) == ai {
+        let old = translate::ai(&self.state.db, &id);
+        if old == ai {
             return;
+        }
+        if (&old.url, &old.key) != (&ai.url, &ai.key) {
+            // The models were another address's or key's, one still on its way too.
+            (form.models, form.asked) = (Vec::new(), None);
         }
         (form.status, form.changed) = (Status::Unknown, true);
         let had_key = !ai.key.is_empty();

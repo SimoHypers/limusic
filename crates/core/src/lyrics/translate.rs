@@ -154,9 +154,12 @@ fn key(texts: &[&str], to: &str, with: &With) -> String {
 /// shortcut: only English is told apart; a song already in any other language is sent once, and its
 /// lines come back unchanged. A language detector in the engine would spare those too.
 fn english(texts: &[&str]) -> bool {
-    const COMMON: [&str; 24] = [
-        "the", "and", "you", "i'm", "i", "don't", "my", "it's", "with", "that", "of", "is", "this",
-        "what", "your", "to", "in", "we", "on", "for", "it", "all", "be", "never",
+    // None that another language writes the same way ("i", "for", "is", "we", "on"): a line taken for
+    // English wrongly is never translated, one missed only costs a request.
+    const COMMON: [&str; 23] = [
+        "the", "and", "you", "i'm", "don't", "it's", "with", "that", "this", "what", "your",
+        "never", "can't", "when", "know", "they", "there", "from", "you're", "i'll", "i've", "are",
+        "but",
     ];
     let all = texts.join(" ").to_lowercase().replace('’', "'");
     if all.chars().any(|c| c.is_alphabetic() && c > '\u{24f}') {
@@ -165,7 +168,7 @@ fn english(texts: &[&str]) -> bool {
     let words: Vec<&str> =
         all.split(|c: char| !c.is_alphabetic() && c != '\'').filter(|w| !w.is_empty()).collect();
     let common = words.iter().filter(|w| COMMON.contains(w)).count();
-    words.len() >= 12 && common * 5 >= words.len()
+    words.len() >= 12 && common * 7 >= words.len()
 }
 
 /// The translation the source sent is in the listener's language: people wrote it, so it stays.
@@ -505,6 +508,12 @@ mod tests {
         assert!(!english(&[es]));
         assert!(!english(&[en, "緑のランプ"]), "a line in Japanese still needs one");
         assert!(!english(&["the lamp"]), "too little to tell");
+        let no = "jeg teller klokker i et hus for deg og for en lampe i en grønn båt";
+        assert!(!english(&[no]), "words it shares with English are no sign of it");
+        let nl = "de lamp is groen en we tellen in de nacht of in de dag op een boot";
+        assert!(!english(&[nl]));
+        let plain = "i'm in love with the night, we run on empty, all is gold in here";
+        assert!(english(&[plain]), "few of the words are enough");
     }
 
     #[test]
