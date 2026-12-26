@@ -9,6 +9,9 @@ import { writeFileSync } from 'node:fs';
 
 const icons = createRequire(import.meta.url)('@hugeicons/core-free-icons');
 
+// Units an icon moves right: a triangle centered by its edges looks left of center in a round button.
+const nudge = { PlayIcon: 1.2 };
+
 const kebab = (s) => s.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
 for (const arg of process.argv.slice(2)) {
 	const [name, mode] = arg.split(':');
@@ -26,7 +29,7 @@ for (const arg of process.argv.slice(2)) {
 		})
 		.join('');
 	const drawn = flip ? `<g transform="rotate(180 12 12)">${body}</g>` : body;
-	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="${fill ? 'currentColor' : 'none'}">${drawn}</svg>\n`;
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="${-(nudge[name] ?? 0)} 0 24 24" fill="${fill ? 'currentColor' : 'none'}">${drawn}</svg>\n`;
 	const file = fill ? `${name}Fill` : flip ? `${name}Flip` : name;
 	writeFileSync(new URL(`./assets/icons/${file}.svg`, import.meta.url), svg);
 }
