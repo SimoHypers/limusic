@@ -1478,7 +1478,7 @@ impl Editor {
         l
     }
 
-    fn set_preview(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn set_preview(&mut self, on: bool, cx: &mut Context<Self>) {
         self.commit_field(cx);
         if !on {
             self.preview = None;
@@ -1496,10 +1496,8 @@ impl Editor {
             lyrics,
             library: self.models.library.clone(),
         };
-        let (st, panels) = (self.state.clone(), self.panels.clone());
-        self.preview = Some(
-            cx.new(|cx| super::lyrics::LyricsView::new(st, &models, panels, window, cx).bare()),
-        );
+        let st = self.state.clone();
+        self.preview = Some(cx.new(|cx| super::lyrics::LyricsView::preview(st, &models, cx)));
         self.mode = Mode::Preview;
         // The preview plays at the song's real speed.
         self.sync_active(cx);

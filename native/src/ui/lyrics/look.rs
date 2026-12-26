@@ -439,7 +439,7 @@ impl Sample {
 impl Render for Sample {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let prefs = *cx.global::<Prefs>();
-        let ink = Ink { fade: fade_for(prefs.fill, false, cx), ..ink(window, cx) };
+        let ink = Ink { fade: fade_for(prefs.fill, false, cx), ..ink(&prefs, window, cx) };
         let ms = self.at.get_or_insert_with(Instant::now).elapsed().as_secs_f64() * 1000.;
         let line = div()
             .font_family(theme::heading())
@@ -456,7 +456,15 @@ impl Render for Sample {
         }
         self.clock.follow(&self.words, |w| ink.lasts(w), ms, Some(1.), window, cx);
         let words: Vec<&LyricWord> = self.words.iter().collect();
-        line.text_color(ink.lit).child(sweep::run(&words, ms, true, true, FontWeight::BOLD, &ink))
+        line.text_color(ink.lit).child(sweep::run(
+            &words,
+            ms,
+            true,
+            true,
+            FontWeight::BOLD,
+            &ink,
+            None,
+        ))
     }
 }
 

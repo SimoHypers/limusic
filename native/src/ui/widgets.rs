@@ -229,9 +229,16 @@ pub(super) struct Scroll {
     queued: Rc<Cell<bool>>,
     /// Held at its start, cut short like any line: one that scrolls only under the pointer.
     parked: Cell<bool>,
+    /// Set in the heading font, which is measured with it.
+    heading: bool,
 }
 
 impl Scroll {
+    /// A line its caller draws in `theme::heading()`.
+    pub(super) fn heading() -> Self {
+        Scroll { heading: true, ..Default::default() }
+    }
+
     /// The artists under a big cover (the player view, theater), at `size` px. Cut short at rest;
     /// under the pointer a line too long for its box scrolls, so it can be read (#957).
     pub(super) fn artists(
@@ -423,13 +430,16 @@ impl Scroll {
         window: &mut Window,
         cx: &App,
     ) -> f32 {
-        let family = cx.theme().font_family.clone();
+        let family = match self.heading {
+            true => theme::heading(),
+            false => cx.theme().font_family.clone(),
+        };
         let key = super::motion::hash((text, size.to_bits(), weight.0.to_bits(), family.as_str()));
         let cached = *self.shaped.borrow();
         if cached.0 == key && cached.1 > 0. {
             return cached.1;
         }
-        let width = text_width(text, size, weight, window, cx);
+        let width = width_in(family, text, size, weight, window);
         *self.shaped.borrow_mut() = (key, width);
         width
     }
@@ -443,11 +453,21 @@ pub(super) fn text_width(
     window: &Window,
     cx: &App,
 ) -> f32 {
+    width_in(cx.theme().font_family.clone(), text, size, weight, window)
+}
+
+fn width_in(
+    family: SharedString,
+    text: &str,
+    size: f32,
+    weight: FontWeight,
+    window: &Window,
+) -> f32 {
     let line = text.replace('\n', " ");
     let run = TextRun {
         len: line.len(),
         font: Font {
-            family: cx.theme().font_family.clone(),
+            family,
             weight,
             style: FontStyle::Normal,
             features: FontFeatures::default(),

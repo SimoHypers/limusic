@@ -3278,7 +3278,7 @@ sweep instead of in place of it. Everything is off by default.
   text would glow as a smudge, so the accent glows there.
 - **Color:** the theme's text, its accent, or one of the eight accent picks, each brought to the
   brightness the light or dark mode needs. It reuses `native_lyrics_accent` ("0", "1", "#rrggbb").
-  The mini player's column, which lights whole lines, takes the color and nothing else.
+  (The mini player drew whole lines in this color and nothing else until D186.)
 - **One panel, two places** (`lyrics/look.rs`): the lyrics footer's popover and Settings › Playback ›
   Lyrics display. A sample line at its top sings each pick, so Settings is no longer tuned blind, and a
   reset appears once anything is off its default.
@@ -3607,6 +3607,26 @@ still skipped one by one there, since the clients that are not YouTube Music's o
 better words and for the day Google closes that door, which it may without notice: the endpoint is not a public API. A model
 shipped with the app (Firefox's) was turned down: 15 to 85 MB for each language and an engine to build on three systems.
 **Layouts:** the side panel, the now playing view and theater mode draw the same view and footer, so all three have it. The mini
-player shows no translations yet.
+player draws the translations without the footer (D186).
 **Binds:** a new view of the lyrics draws `LyricLine::translation` and never asks for one itself. A new setting that says where
 lyrics are sent goes in `NATIVE_INTERNAL_KEYS`.
+
+### D186. One lyrics view for every place, and a new highlight turns into place (2026-12-27)
+**Decision:** the mini player's column is `LyricsView` too, instead of a smaller copy that lit whole lines. A view is made for
+one of three places (`Place`): the player's (`new`: the tab, the side panel, theater), a page's preview (`preview`: the lyric
+editor, the review page) and the mini player (`mini`). A place only says what comes around the lines and how big they start:
+the footer with its source picker and display popover, a menu, a scrollbar, padding. How a line lights, moves, glows, reads and
+translates is the same code for all, and the listener's text size scales each from its own start (20 px in a panel, 30 px
+enlarged, 14 px in the mini player).
+- **The mini player has no footer and no menu:** its window has no kit root to open either in, and the card is 180 px tall. What
+  the footer switches in the app holds there. A failed translation says so in the app only.
+- **A pick that changes how words light up** (Highlight, guessed word timing) turns one look into the other over `normal`, on the
+  lines being sung (`Looks`, `sweep::blend`). It mixes the two looks' colours inside one drawing. Two drawings over each other
+  were tried first: letters both light alike came out bolder at every soft edge, a flash at the moment of the click.
+
+**Why:** the column had its own copy of the line search, the scrolling and the glide, and was missing word timing, readings,
+translations and the text size, each of which would have been written a second time.
+**Layouts:** the side panel, the now playing view, theater, the line under the cover, the mini player, the lyric editor's preview
+and the review page's player.
+**Binds:** a new thing the lyrics can show goes in `LyricsView` and reaches every place at once; ask `Place` only for what is
+around the lines. A new way for words to light up gets a `sweep::Show` for each moment, so `blend` can mix it.

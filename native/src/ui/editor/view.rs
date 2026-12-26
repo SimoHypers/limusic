@@ -888,9 +888,7 @@ impl Editor {
                 )
                 .flex_none()
                 .on_click(
-                    cx.listener(move |this, _, window, cx| {
-                        this.set_preview(!preview_on, window, cx)
-                    }),
+                    cx.listener(move |this, _, _, cx| this.set_preview(!preview_on, cx)),
                 ),
             )
             .child(
@@ -990,7 +988,7 @@ impl Editor {
                     small(
                         button("ready-preview").outline().label(t("lyrics_editor.ready_preview")),
                     )
-                    .on_click(cx.listener(|this, _, window, cx| this.set_preview(true, window, cx)))
+                    .on_click(cx.listener(|this, _, _, cx| this.set_preview(true, cx)))
                     .into_any_element(),
                     small(button("ready-send").primary().label(t(if self.fixing.is_some() {
                         "review.approve_fixes"

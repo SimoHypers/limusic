@@ -197,7 +197,7 @@ impl Render for ReviewPage {
                         .child(self.queue_column(cx)),
                 )
                 .child(div().flex_1().min_w_0().h_full().child(match self.open {
-                    Some(_) => self.detail(true, window, cx),
+                    Some(_) => self.detail(true, cx),
                     None => self.pick(cx),
                 }))
                 .into_any_element()
@@ -207,7 +207,7 @@ impl Render for ReviewPage {
                 .min_h_0()
                 .border_t_1()
                 .border_color(theme.border)
-                .child(self.detail(false, window, cx))
+                .child(self.detail(false, cx))
                 .into_any_element()
         } else {
             div()
@@ -597,7 +597,7 @@ impl ReviewPage {
 
     // --- One submission -----------------------------------------------------------------------
 
-    fn detail(&mut self, wide: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn detail(&mut self, wide: bool, cx: &mut Context<Self>) -> AnyElement {
         let Some(open) = self.open.clone() else { return div().into_any_element() };
         let theme = cx.theme().clone();
         let muted = theme.muted_foreground;
@@ -782,7 +782,7 @@ impl ReviewPage {
                     .border_1()
                     .border_color(theme.border)
                     .bg(theme::extra(cx).card)
-                    .child(self.content(window, cx)),
+                    .child(self.content(cx)),
             )
             .into_any_element()
     }
@@ -1041,7 +1041,7 @@ impl ReviewPage {
             .into_any_element()
     }
 
-    fn content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn content(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let muted = theme.muted_foreground;
         let say =
@@ -1081,9 +1081,8 @@ impl ReviewPage {
                         lyrics: self.player_lyrics.clone(),
                         library: self.models.library.clone(),
                     };
-                    let (st, panels) = (self.state.clone(), self.panels.clone());
-                    self.player =
-                        Some(cx.new(|cx| LyricsView::new(st, &models, panels, window, cx).bare()));
+                    let st = self.state.clone();
+                    self.player = Some(cx.new(|cx| LyricsView::preview(st, &models, cx)));
                 }
                 match self.player.clone() {
                     Some(p) => div().flex_1().min_h_0().pt_2().child(p).into_any_element(),

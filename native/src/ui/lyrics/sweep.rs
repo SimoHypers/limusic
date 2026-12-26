@@ -52,6 +52,7 @@ const HALO_IDLE: Duration = Duration::from_secs(5);
 const PULSE_MS: f64 = 1600.;
 
 /// The colours, curves and face a run of words is drawn with.
+#[derive(Clone)]
 pub struct Ink {
     pub dim: Hsla,
     pub lit: Hsla,
@@ -298,6 +299,19 @@ struct Span {
     /// A right-to-left word fills from the right.
     rtl: bool,
     moves: Option<Moves>,
+    /// What the look this one replaces, or replaces it, shows here, and its share ([`blend`]).
+    mix: Option<(Show, f32)>,
+}
+
+/// How a run lit up before another pick of that, and how much of it still shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Was {
+    pub sung: bool,
+    pub glow: bool,
+    /// Its [`Ink::fade`] and [`Ink::feather`].
+    pub fade: Option<f64>,
+    pub feather: f32,
+    pub left: f32,
 }
 
 /// What a span painted over the text is filled with.
@@ -319,6 +333,8 @@ struct Over {
     /// A right-to-left word fills from the right.
     rtl: bool,
     moves: Option<Moves>,
+    /// Another look's colour here, the line's own when None, and its share of what is drawn.
+    mix: Option<(Option<Hsla>, f32)>,
 }
 
 /// What the spans painted over the text are drawn with.
@@ -406,7 +422,7 @@ fn spans(
             }
             if sung || moves.is_some() {
                 let show = if sung { inked(w, ms, ink) } else { Show::Own };
-                out.push(Span { range: r.clone(), show, rtl, moves });
+                out.push(Span { range: r.clone(), show, rtl, moves, mix: None });
             }
             continue;
         };
@@ -423,16 +439,49 @@ fn spans(
                 }
             }
             if sung {
-                out.push(Span { range, show: lettered(l, ms, ink), rtl, moves: None });
+                let show = lettered(l, ms, ink);
+                out.push(Span { range, show, rtl, moves: None, mix: None });
             }
         }
     }
     (text, out, under)
 }
 
+/// Two looks of the same words as one: the finer cut of the two (one has a held note in letters
+/// where the other has a word), each span with what the other shows there and how much of that is
+/// left. Mixed colours, not one drawing over the other: letters both light alike would come out
+/// bolder at every soft edge, and two half-clear ones would dip.
+fn blend(now: Vec<Span>, was: Vec<Span>, left: f32) -> Vec<Span> {
+    let (mut fine, coarse, share) = match was.len() > now.len() {
+        true => (was, now, 1. - left),
+        false => (now, was, left),
+    };
+    for s in &mut fine {
+        let other = coarse.iter().find(|c| c.range.contains(&s.range.start));
+        let show = other.map_or(Show::Own, |o| o.show);
+        if let (Some(m), None) = (&mut s.moves, other.and_then(|o| o.moves)) {
+            m.strength *= 1. - share;
+        }
+        s.mix = match (&mut s.show, show) {
+            // Both sweep, and only their edges differ.
+            (Show::Sweep(_), Show::Sweep(_)) => None,
+            (mine, Show::Sweep(_)) => Some((std::mem::replace(mine, show), 1. - share)),
+            (Show::Crest(..), Show::Crest(..)) => None,
+            (mine, _) => {
+                if let Show::Crest(k, _) = mine {
+                    *k *= 1. - share;
+                }
+                Some((show, share))
+            }
+        };
+    }
+    fine
+}
+
 /// A run of words at `ms`, wrapping only between words, in a face of `weight`. `sung`: its line
 /// is being sung, so its words sweep; off it they take the line's colour. `glow`: its held notes
-/// keep their halo (the line being sung and the one before, which lets go of it).
+/// keep their halo (the line being sung and the one before, which lets go of it). `was`: how it lit
+/// before the pick it is turning from.
 pub fn run(
     words: &[&LyricWord],
     ms: f64,
@@ -440,19 +489,37 @@ pub fn run(
     glow: bool,
     weight: FontWeight,
     ink: &Ink,
+    was: Option<Was>,
 ) -> gpui::Div {
-    let (text, spans, under) = spans(words, ms, sung, glow, ink);
+    let (text, mut cut, mut under) = spans(words, ms, sung, glow, ink);
+    let mut feather = ink.feather;
+    if let Some(w) = was {
+        let before = Ink { fade: w.fade, ..ink.clone() };
+        let (_, old, old_under) = spans(words, ms, w.sung, w.glow, &before);
+        feather += (w.feather - feather) * w.left;
+        under.iter_mut().for_each(|g| g.t *= 1. - w.left);
+        under.extend(old_under.into_iter().map(|g| Glow { t: g.t * w.left, ..g }));
+        cut = blend(cut, old, w.left);
+    }
     let mut marks = Vec::new();
     let mut over = Vec::new();
-    for s in spans {
-        let paint = match s.show {
-            // Sung: a crest starts at the letter. The colour is the outline's, and the one glyph it
-            // falls back to is lit.
-            Show::Lit | Show::Crest(..) => Paint::Flat(ink.lit),
-            Show::Dim => Paint::Flat(ink.dim),
-            Show::Tint(t) => Paint::Flat(oklab_mix(ink.dim, ink.lit, t)),
-            Show::Sweep(p) => Paint::Edge(p),
-            Show::Own => Paint::Line,
+    let paint_of = |show: Show| match show {
+        // Sung: a crest starts at the letter. The colour is the outline's, and the one glyph it
+        // falls back to is lit.
+        Show::Lit | Show::Crest(..) => Paint::Flat(ink.lit),
+        Show::Dim => Paint::Flat(ink.dim),
+        Show::Tint(t) => Paint::Flat(oklab_mix(ink.dim, ink.lit, t)),
+        Show::Sweep(p) => Paint::Edge(p),
+        Show::Own => Paint::Line,
+    };
+    for s in cut {
+        let mix = s.mix.map(|(show, t)| match paint_of(show) {
+            Paint::Flat(c) => (Some(c), t),
+            _ => (None, t),
+        });
+        let (paint, mix) = match (paint_of(s.show), mix) {
+            (Paint::Flat(c), Some((Some(o), t))) => (Paint::Flat(oklab_mix(c, o, t)), None),
+            (paint, mix) => (paint, mix),
         };
         let crest = match s.show {
             Show::Crest(k, letter) => Some((k, letter)),
@@ -460,12 +527,12 @@ pub fn run(
         };
         match paint {
             // At rest and one colour: the text's own glyphs, in that colour.
-            Paint::Flat(c) if crest.is_none() && s.moves.is_none() => {
+            Paint::Flat(c) if crest.is_none() && s.moves.is_none() && mix.is_none() => {
                 marks.push((s.range, HighlightStyle { color: Some(c), ..Default::default() }));
             }
             _ => {
                 marks.push((s.range.clone(), clear()));
-                over.push(Over { range: s.range, paint, crest, rtl: s.rtl, moves: s.moves });
+                over.push(Over { range: s.range, paint, crest, rtl: s.rtl, moves: s.moves, mix });
             }
         }
     }
@@ -492,13 +559,8 @@ pub fn run(
     }
     el = el.child(text);
     if !over.is_empty() {
-        let brush = Brush {
-            dim: ink.dim,
-            lit: ink.lit,
-            feather: ink.feather,
-            family: ink.family.clone(),
-            weight,
-        };
+        let brush =
+            Brush { dim: ink.dim, lit: ink.lit, feather, family: ink.family.clone(), weight };
         el = el.child(layer(Box::new(move |window, cx| {
             paint_over(&layout, &over, &brush, window, cx)
         })));
@@ -610,7 +672,7 @@ fn paint_over(layout: &TextLayout, jobs: &[Over], brush: &Brush, window: &mut Wi
     let sf = window.scale_factor();
     let (dim, lit) = (Rgba::from(brush.dim), Rgba::from(brush.lit));
     // The gradient's own interpolation: sRGB, as a CSS gradient between two colours.
-    let tone = |t: f32| -> Hsla {
+    let edge = |t: f32| -> Hsla {
         let mix = |a: f32, b: f32| a + (b - a) * t;
         Rgba { r: mix(lit.r, dim.r), g: mix(lit.g, dim.g), b: mix(lit.b, dim.b), a: 1. }.into()
     };
@@ -625,6 +687,12 @@ fn paint_over(layout: &TextLayout, jobs: &[Over], brush: &Brush, window: &mut Wi
             Paint::Flat(c) => (Some(c), 1.),
             Paint::Line => (Some(style.color), 1.),
         };
+        let mixed = |c: Hsla| match job.mix {
+            Some((other, t)) => oklab_mix(c, other.unwrap_or(style.color), t),
+            None => c,
+        };
+        let flat = flat.map(mixed);
+        let tone = |t: f32| mixed(edge(t));
         // A crisp edge is a feather too narrow to see.
         let (w, f) = (x1 - x0, (brush.feather * em).max(0.01));
         // 0 lit, 1 dim: the lit stop one feather before the singer at the start, the dim one a
@@ -702,7 +770,7 @@ fn paint_over(layout: &TextLayout, jobs: &[Over], brush: &Brush, window: &mut Wi
             .translate(point(ScaledPixels(t.0), ScaledPixels(t.1)))
             .scale(size(s, s));
         // All of it sung: a crest starts at the letter.
-        let c = flat.unwrap_or(brush.lit);
+        let c = flat.unwrap_or_else(|| mixed(brush.lit));
         let _ = window.paint_svg(box_, sprite.key.clone(), Some(&sprite.svg), m, c, cx);
     }
 }
@@ -1220,6 +1288,29 @@ mod tests {
         assert_eq!(spans[0].show, Show::Sweep(0.5));
         assert!(spans[0].moves.is_none() && under.is_empty(), "nothing moves or glows");
         assert_eq!(ink.lasts(&word), 2050.);
+    }
+
+    /// Between two picks: whatever both draw alike keeps its colour, and the rest is a mix that starts
+    /// at the old look and ends at the new one.
+    #[test]
+    fn two_looks_of_a_line_mix_without_a_jump() {
+        let word = |text: &str, start_ms, end_ms| LyricWord {
+            text: text.into(),
+            start_ms,
+            end_ms,
+            bg: false,
+        };
+        let words = [word("a ", 0, 100), word("b ", 1000, 1200), word("c", 2000, 2200)];
+        let refs: Vec<&LyricWord> = words.iter().collect();
+        let look = |fade, sung| spans(&refs, 1100., sung, sung, &Ink { fade, ..ink() }).1;
+        // Sweep to Word: the word being sung keeps its edge under the other's flat colour.
+        let s = blend(look(Some(200.), true), look(None, true), 0.75);
+        assert_eq!((s[0].show, s[0].mix), (Show::Lit, Some((Show::Lit, 0.75))));
+        assert_eq!(s[1].show, Show::Sweep(0.5));
+        assert!(matches!(s[1].mix, Some((Show::Tint(_), t)) if t == 0.25), "{:?}", s[1].mix);
+        // Sweep to Line, which marks no word: the old spans, more and more in the line's colour.
+        let s = blend(look(None, false), look(None, true), 0.75);
+        assert_eq!((s.len(), s[2].show, s[2].mix), (3, Show::Dim, Some((Show::Own, 0.25))));
     }
 
     #[test]

@@ -455,10 +455,11 @@ Theater mode opens from the titlebar, as in the Tauri app.
       for line-synced lyrics (db3b8302)
 - [x] Translated into the listener's language, past the Tauri app (D185, #849, #1031): by Google or the
       listener's own AI, off until switched on, lit along with the words sung, in the side panel, the now
-      playing view and theater
+      playing view, theater and the mini player
 - [x] Word animations, glow, intensity, colours and a Crisp highlight, with a sample line, in the
       footer's popover and in Settings › Playback; the Tauri app's own picks come over (D151)
-- [ ] Changing the Highlight cross-fades the line being sung (it changes at once)
+- [x] Changing the Highlight or guessed word timing turns the line being sung from one look into the
+      other, in every layout (D186)
 
 ### Music videos
 
@@ -482,7 +483,7 @@ Windows and macOS are under [Platforms](#platforms).
 - [ ] Hidden pointer in calm on Linux (GPUI's Linux backends hide it on typing only)
 - [x] Ambient light: theater's room takes the video's colours as the player view's does
 - [x] Episode speed and skips, the same chip and lengths as the bar (4519587d)
-- [ ] The wave scrubber
+- [x] The wave scrubber, under Material You (05c307ce)
 - [x] Karaoke dot, on the lyrics button while the column is closed (86ec94f2)
 
 ### Mini player
@@ -499,8 +500,10 @@ Windows and macOS are under [Platforms](#platforms).
 - [ ] No Windows 11 border around the card (51340c96, built, not yet checked on Windows)
 - [ ] Dragged on Windows: GPUI's window move does nothing there, so the card asks Windows itself
       (built, not yet checked on Windows)
-- [ ] Lyrics: word sweep, romanization, translation, text size
-- [ ] Long titles scroll (`Marquee`), and the wave scrubber
+- [x] Lyrics are the app's own view: word by word, readings, translations, text size, colours and
+      animations, moving on a line together (D186)
+- [x] A long title or artist scrolls, in the full and the compact card; the wave scrubber, under
+      Material You (05c307ce)
 
 ### Comments
 

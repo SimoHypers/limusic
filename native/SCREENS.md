@@ -56,6 +56,7 @@ the pinned crate.
 | Range input (seek, volume) | `widgets::range`; over a picture `range_in` with the colour it fills with there, white where the accent could match the picture; under Material You the bar, mini player and theater draw the seek as `ui::wave`, a cached view of its own (D130) |
 | shadcn `<Slider>` (Settings, effects, the editor's speed) | `widgets::slider`: the same as `range` until Material You draws its thicker track and pill thumb (D130) |
 | A setting of the native app's own (a `native_` key) | Named in core's `backup::NATIVE_KEYS` when it is a preference a backup should carry, `NATIVE_INTERNAL_KEYS` when it is where the app got to or a cache; a test fails on one in neither (D97) |
+| Lyrics anywhere new | `LyricsView`, made for its `Place` (`new`, `preview`, `mini`), never a second list of lines (D186) |
 | Translated lyrics | `NowLyrics::translate` asks, `LyricLine::translation` is drawn; lit with the singing by `spread`; settings in `settings/translate.rs`, and `translate::again(cx)` after changing one (D185) |
 | A lyric setting (`LyricsSourcesSettings`, whole lines, the cover line's reading) | How lyrics draw: a field of `lyrics::Prefs`, set with `cx.set_global` so every lyrics view and the cover line follow, its control a row of `lyrics::Look`, the one panel the footer's display popover and Settings › Playback both show (D151); the player's layout (the cover line on or off): `Panels`. The sources list is `settings/sources.rs`. `EnhancedLyricsSettings` is `Look` too |
 | Something the listener should learn of later (a release, an update, a reviewer's note) | A notice in the bell (`bell.rs`): an `Item` kept on disk, or an `Entry` drawn from state another module keeps; never a YouTube request of its own (D88) |
@@ -1006,3 +1007,8 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **After a key press nothing is hovered, a drop target included.** GPUI's `is_hovered` is false in keyboard modality, and
   `on_drop` asks it: a file dropped right after Enter did nothing, with no error. The vendored `window.rs` counts a dragged file
   as the pointer now; code of your own that must work after a key asks the bounds, not `is_hovered` (D163, 2026-12-26).
+- **Do not cross-fade text by drawing it twice.** The old look at a falling opacity over the new one makes every soft edge both
+  share bolder for the first frames, and two half-clear copies dip by a quarter in the middle: either reads as a flash. Mix the
+  colours and draw once (`sweep::blend`, D186, 2026-12-27).
+- **A `Scroll` measures in the interface font.** A line set in the heading font starts scrolling too late, or not at all, unless it
+  is made with `Scroll::heading()` (the mini player's title, 2026-12-27).

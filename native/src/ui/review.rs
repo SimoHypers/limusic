@@ -40,7 +40,7 @@ use limusic_core::{romanize, rt};
 
 use super::lyrics::{LyricsView, Prefs};
 use super::nav::{self, Page, Ui};
-use super::{editor, engine, toast, Models, Panels};
+use super::{editor, engine, toast, Models};
 use crate::i18n::{t, tf};
 use crate::model::NowLyrics;
 
@@ -143,7 +143,6 @@ pub(super) struct Fix {
 pub(super) struct ReviewPage {
     state: Arc<AppState>,
     models: Models,
-    panels: Entity<Panels>,
     allowed: bool,
     /// An admin or a review lead: the team's button.
     lead: bool,
@@ -206,7 +205,6 @@ impl ReviewPage {
     pub(super) fn new(
         state: Arc<AppState>,
         models: &Models,
-        panels: Entity<Panels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -255,7 +253,6 @@ impl ReviewPage {
                 lyrics: models.lyrics.clone(),
                 library: models.library.clone(),
             },
-            panels,
             allowed: true,
             lead: false,
             viewer: None,
