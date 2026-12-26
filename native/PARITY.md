@@ -623,7 +623,7 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Scrobbling tab: Last.fm and ListenBrainz sign-in, options, rules, edits, live preview
       (319ac7e0)
 - [x] Scrobbling: import rules, edits and blocks from Pano Scrobbler and Web Scrobbler files, picked
-      or dropped, shown and asked about before anything is written (D163). Past the Tauri app: Pano's
+      or dropped, shown and asked about before anything is written (e9a49b15, D163). Past the Tauri app: Pano's
       older exports, Web Scrobbler's blocked tags, what cannot come over named with its reason, and
       several rules it read wrong (order, first match only, `$1st`, JavaScript's `\w`)
 - [ ] Scrobbling: counts grouped by the language ("1,234 scrobbles"), as Stats lacks too
