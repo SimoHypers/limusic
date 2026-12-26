@@ -36,6 +36,10 @@ const LB_SETTINGS: &str = "https://listenbrainz.org/settings/";
 const METABRAINZ_PROFILE: &str = "https://metabrainz.org/profile";
 /// Edits listed before "Show all": an import can bring hundreds.
 const EDITS_SHOWN: usize = 5;
+/// And how many more each press brings: every row drawn is built on every frame.
+const EDITS_MORE: usize = 100;
+/// Rules listed before "Show all": each has two fields, and Pano allows 300.
+const RULES_SHOWN: usize = 20;
 const FIELDS: [&str; 3] = ["title", "artist", "album"];
 const EDIT_ORDER: [&str; 3] = ["artist", "title", "album"];
 
@@ -142,7 +146,7 @@ fn load(state: &AppState) -> Value {
 }
 
 /// One rule's find and replace fields.
-struct RuleFields {
+pub(super) struct RuleFields {
     find: Entity<InputState>,
     replace: Entity<InputState>,
     _subs: [Subscription; 2],
@@ -161,10 +165,12 @@ enum Source {
 /// The tab's state that outlives a draw: the config being edited, its fields and sliders, the
 /// account profiles and the track editor.
 pub(super) struct Scrobbling {
-    cfg: Value,
+    /// Changed through `scrob_set` only, which counts the change for the preview.
+    pub(super) cfg: Value,
+    rev: u64,
     percent: Entity<SliderState>,
     minutes: Entity<SliderState>,
-    rules: Vec<RuleFields>,
+    pub(super) rules: Vec<RuleFields>,
     lb_token: Entity<InputState>,
     lb_url: Entity<InputState>,
     lb_custom: bool,
@@ -178,7 +184,8 @@ pub(super) struct Scrobbling {
     /// The editor's artist, title and album (`EDIT_ORDER`), and its skip switch.
     draft: [Entity<InputState>; 3],
     skip: bool,
-    all_edits: bool,
+    edits_shown: usize,
+    all_rules: bool,
     /// The last preview: a hash of what it read, the config it parsed, what core resolved.
     preview: Option<(u64, ScrobbleConfig, Resolved)>,
     /// What the bar and status drew last, so a playback tick redraws only when they move.
@@ -260,6 +267,7 @@ impl Scrobbling {
         }));
         let this = Scrobbling {
             cfg,
+            rev: 0,
             percent,
             minutes,
             rules: Vec::new(),
@@ -274,7 +282,8 @@ impl Scrobbling {
             editing: false,
             draft,
             skip: false,
-            all_edits: false,
+            edits_shown: EDITS_SHOWN,
+            all_rules: false,
             preview: None,
             drawn: 0,
         };
@@ -295,8 +304,14 @@ impl Scrobbling {
 impl Settings {
     /// Change the config: the preview at once, the scrobbler with `save` (a slider saves on its
     /// release, not on every step of the drag).
-    fn scrob_set(&mut self, f: impl FnOnce(&mut Value), save: bool, cx: &mut Context<Self>) {
+    pub(super) fn scrob_set(
+        &mut self,
+        f: impl FnOnce(&mut Value),
+        save: bool,
+        cx: &mut Context<Self>,
+    ) {
         f(&mut self.scrob.cfg);
+        self.scrob.rev += 1;
         if save {
             let st = &self.state;
             st.db.set_setting(CONFIG_KEY, &self.scrob.cfg.to_string());
@@ -399,6 +414,8 @@ impl Settings {
             preset.map(|i| PRESETS[i]).map_or(("title", "", ""), |(_, f, a, b)| (f, a, b));
         let fields = self.rule_fields(Some(find), Some(replace), window, cx);
         self.scrob.rules.push(fields);
+        // It lands at the end of the list.
+        self.scrob.all_rules |= self.scrob.rules.len() > RULES_SHOWN;
         let rule = json!({ "enabled": true, "field": field, "find": find, "replace": replace });
         self.scrob_set(
             |c| match c["rules"].as_array_mut() {
@@ -496,18 +513,19 @@ impl Settings {
     /// What `song` scrobbles as under the unsaved config, from core's `resolve`, kept until either
     /// changes (a rule's pattern compiles on every call).
     fn scrob_resolve(&mut self, song: &SongItem) {
-        let mut cfg = self.scrob.cfg.clone();
-        cfg["primary_artist"] = json!(self.on(PRIMARY_KEY, false));
-        cfg["primary_strict"] = json!(self.on(STRICT_KEY, false));
-        let json = cfg.to_string();
+        let (primary, strict) = (self.on(PRIMARY_KEY, false), self.on(STRICT_KEY, false));
         let mut h = DefaultHasher::new();
-        (&json, &song.video_id, &song.title, &song.artists, &song.album, song.is_video)
-            .hash(&mut h);
+        // The config by its count of changes: with an import's edits it is megabytes.
+        (self.scrob.rev, primary, strict).hash(&mut h);
+        (&song.video_id, &song.title, &song.artists, &song.album, song.is_video).hash(&mut h);
         let key = h.finish();
         if self.scrob.preview.as_ref().is_some_and(|p| p.0 == key) {
             return;
         }
-        let cfg = ScrobbleConfig::parse(&json);
+        let mut cfg = self.scrob.cfg.clone();
+        cfg["primary_artist"] = json!(primary);
+        cfg["primary_strict"] = json!(strict);
+        let cfg: ScrobbleConfig = serde_json::from_value(cfg).unwrap_or_default();
         let resolved = lastfm::resolve(&lastfm::Track::from(song), &cfg);
         self.scrob.preview = Some((key, cfg, resolved));
     }
@@ -1108,7 +1126,11 @@ impl Settings {
         let preview = self.scrob.preview.as_ref();
         let applied: Vec<usize> = preview.map(|p| p.2.rules.clone()).unwrap_or_default();
         let errors: Vec<(usize, String)> = preview.map(|p| p.2.errors.clone()).unwrap_or_default();
-        let rules = self.scrob.cfg["rules"].as_array().cloned().unwrap_or_default();
+        let mut rules = self.scrob.cfg["rules"].as_array().cloned().unwrap_or_default();
+        let total = rules.len();
+        if !self.scrob.all_rules {
+            rules.truncate(RULES_SHOWN);
+        }
         let theme = cx.theme();
         let (muted, danger, primary) = (theme.muted_foreground, theme.danger, theme.primary);
         let mono = theme.mono_font_family.clone();
@@ -1173,12 +1195,24 @@ impl Settings {
                                 .flex()
                                 .items_center()
                                 .gap(px(10.))
-                                .child(toggle)
-                                .child(picker)
-                                .when(applied.contains(&i), |d| {
-                                    d.child(pill(t("settings.scrobbling.rule_applied"), primary))
-                                })
-                                .child(div().ml_auto().flex_none().child(remove)),
+                                .child(div().flex_none().child(toggle))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .gap(px(10.))
+                                        .child(picker)
+                                        .when(applied.contains(&i), |d| {
+                                            d.child(pill(
+                                                t("settings.scrobbling.rule_applied"),
+                                                primary,
+                                            ))
+                                        }),
+                                )
+                                .child(div().flex_none().child(remove)),
                         )
                         .child(
                             div()
@@ -1218,9 +1252,30 @@ impl Settings {
             .collect();
         let n = items.len();
         let add = self.add_rule_button(cx);
+        let import = self.import_button(cx);
+        let all = (total > n).then(|| {
+            let count = total.to_string();
+            widgets::button("scrob-rules-all")
+                .custom(widgets::ghost(muted, cx))
+                .px_3()
+                .label(tf("settings.scrobbling.edits_show_all", &[("count", &count)]))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.scrob.all_rules = true;
+                    cx.notify();
+                }))
+        });
         self.heading("settings.scrobbling.section_rules", "settings.scrobbling.rules_hint", cx)
             .when(n > 0, |d| d.child(rows::card(items, cx).mb(px(10.))))
-            .child(div().flex().items_center().gap_2().child(add))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(add)
+                    .child(import)
+                    .children(all),
+            )
     }
 
     /// Add rule, with a blank rule and the presets under it.
@@ -1285,7 +1340,8 @@ impl Settings {
     }
 
     fn edits_block(&self, cx: &mut Context<Self>) -> Div {
-        let edits = self.scrob.cfg["edits"].as_array().cloned().unwrap_or_default();
+        // Borrowed, not copied: an import can bring thousands.
+        let edits = self.scrob.cfg["edits"].as_array().map(Vec::as_slice).unwrap_or_default();
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let view = cx.entity().downgrade();
@@ -1293,7 +1349,7 @@ impl Settings {
         let join = |parts: &[String]| {
             parts.iter().filter(|p| !p.trim().is_empty()).cloned().collect::<Vec<_>>().join(" · ")
         };
-        let shown = if self.scrob.all_edits { edits.len() } else { EDITS_SHOWN };
+        let shown = self.scrob.edits_shown;
         let mut items: Vec<AnyElement> = edits
             .iter()
             .take(shown)
@@ -1364,10 +1420,18 @@ impl Settings {
             );
         }
         let more = (edits.len() > EDITS_SHOWN).then(|| {
-            let label = if self.scrob.all_edits {
-                t("settings.scrobbling.edits_show_less")
+            let left = edits.len().saturating_sub(shown);
+            let (label, next) = if left == 0 {
+                (t("settings.scrobbling.edits_show_less"), EDITS_SHOWN)
+            } else if left <= EDITS_MORE {
+                let count = edits.len().to_string();
+                (tf("settings.scrobbling.edits_show_all", &[("count", &count)]), usize::MAX)
             } else {
-                tf("settings.scrobbling.edits_show_all", &[("count", &edits.len().to_string())])
+                let count = EDITS_MORE.to_string();
+                (
+                    tf("settings.scrobbling.edits_show_more", &[("count", &count)]),
+                    shown + EDITS_MORE,
+                )
             };
             let view = cx.entity().downgrade();
             div().mt(px(6.)).flex().child(
@@ -1379,7 +1443,7 @@ impl Settings {
                     .label(label)
                     .on_click(move |_, _, cx| {
                         let _ = view.update(cx, |this, cx| {
-                            this.scrob.all_edits = !this.scrob.all_edits;
+                            this.scrob.edits_shown = next;
                             cx.notify();
                         });
                     }),

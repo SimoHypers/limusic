@@ -59,6 +59,11 @@ impl Link {
     pub fn remote(&self) -> bool {
         self.snap["remote"].as_bool() == Some(true)
     }
+    /// Whether this computer matches the other devices' look.
+    pub fn matches_look(&self) -> bool {
+        self.snap["matchTheme"].as_bool() == Some(true)
+    }
+
     fn devices(&self) -> &[Value] {
         self.snap["devices"].as_array().map_or(&[], Vec::as_slice)
     }

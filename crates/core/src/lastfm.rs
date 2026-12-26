@@ -195,8 +195,8 @@ pub struct ScrobbleConfig {
     /// the song title itself ("Blinding Lights - Chromatics Remix"), and only the user knows
     /// which kind they listen to.
     split_video_titles: bool,
-    rules: Vec<Rule>,
-    edits: Vec<Edit>,
+    pub(crate) rules: Vec<Rule>,
+    pub(crate) edits: Vec<Edit>,
     /// `lastfm_primary_artist` / `lastfm_primary_strict` (#231). They predate the tab and keep
     /// their own settings rows, so [`Self::load`] copies them in; the preview passes them inline.
     /// Never written back into the blob: the rows are where they live.
@@ -243,12 +243,12 @@ impl ScrobbleConfig {
 /// is how a title like "Artist - Song" gets split without a dedicated option per site.
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 #[serde(default)]
-struct Rule {
-    enabled: bool,
+pub(crate) struct Rule {
+    pub(crate) enabled: bool,
     /// `title` | `artist` | `album`.
-    field: String,
-    find: String,
-    replace: String,
+    pub(crate) field: String,
+    pub(crate) find: String,
+    pub(crate) replace: String,
 }
 
 impl Default for Rule {
@@ -261,23 +261,23 @@ impl Default for Rule {
 /// scrobble already sent, so this is how a wrong one stops recurring.
 #[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 #[serde(default)]
-struct Edit {
+pub(crate) struct Edit {
     /// The video id this edit is for. Empty on edits imported from Pano Scrobbler, which match on
     /// the `from_` fields instead.
-    key: String,
+    pub(crate) key: String,
     /// What YouTube called the track. With a `key` this is only for display; without one, every
     /// non-empty field has to equal the track's (ignoring case), so `from_artist` alone matches
     /// every track by that artist.
-    from_artist: String,
-    from_title: String,
-    from_album: String,
+    pub(crate) from_artist: String,
+    pub(crate) from_title: String,
+    pub(crate) from_album: String,
     /// What Last.fm gets. Empty keeps YouTube's value. Rules don't touch an edited track: the edit
     /// is the user's final answer for it.
-    artist: String,
-    title: String,
-    album: String,
+    pub(crate) artist: String,
+    pub(crate) title: String,
+    pub(crate) album: String,
     /// Don't scrobble this track at all.
-    skip: bool,
+    pub(crate) skip: bool,
 }
 
 impl Edit {

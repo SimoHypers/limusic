@@ -315,16 +315,10 @@ fn file_name(title: &str) -> String {
         name.push(c);
     }
     let name = name.trim();
-    // Windows keeps device names for itself, whatever follows the first dot.
-    let stem = name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
-    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (stem.len() == 4
-            && (stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.as_bytes()[3].is_ascii_digit());
     // A name of dots alone is no file name on any system.
     match name.trim_matches('.') {
         "" => "playlist".into(),
-        _ if device => format!("{name} playlist"),
+        _ if limusic_core::lyrics::windows_device(name) => format!("_{name}"),
         _ => name.into(),
     }
 }
@@ -1108,8 +1102,8 @@ mod tests {
         assert_eq!(file_name("AC/DC: Best?"), "AC DC  Best");
         assert_eq!(file_name(" .. "), "playlist");
         assert_eq!(file_name("Road trip"), "Road trip");
-        assert_eq!(file_name("con"), "con playlist");
-        assert_eq!(file_name("COM1.mix"), "COM1.mix playlist");
+        assert_eq!(file_name("con"), "_con");
+        assert_eq!(file_name("COM1.mix"), "_COM1.mix");
         assert_eq!(file_name("Console"), "Console");
         assert_eq!(file_name(&"\u{591c}".repeat(100)).len(), 240);
     }

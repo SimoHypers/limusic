@@ -258,7 +258,10 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
       with the picture of what they found; moods as posters of the covers inside them
 - [x] Typeahead, recent searches, Moods & Genres with tile hovers and the browse grid page
       (1926f825, b80556b5, cf7257b4; merged a4e2359a)
-- [ ] Track selection
+- [x] Track selection (D160, f1754e2dc): the playlist's select mode over the songs' rows and the videos' cards,
+      on All and on their own tabs. Past the Tauri app: one selection for songs and videos where it had
+      two bars, Ctrl or Shift starts it, Escape leaves it, ticks stay as more results load, a
+      right-click and a drag take every ticked song
 - [x] Back and forward per search (515b5689)
 - [x] Hide videos setting, in Settings › Playback (dcf6f9f51)
 - [x] Right-click on suggestions (515b5689)
@@ -334,6 +337,8 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
 - [x] Multi-select: the header's toggle, Shift ranges, Select all walking a long playlist, and
       the bar's play next, add to queue, save to playlist, remove (your playlist), play on repeat
       (8a594e6c)
+- [x] Multi-select: Ctrl or Shift on a row starts it, Escape leaves it, and a ticked row's menu queues
+      every ticked song (D160, f1754e2dc)
 - [x] Multi-select: Remove on Liked Music, an unlike per song, paced and fifty at most (766952a0, D137)
 - [x] Now playing pill on the playlist page, and on albums; it leads to the copy that is playing when
       a song is in the list twice (766952a0, D137)
@@ -437,8 +442,11 @@ Theater mode opens from the titlebar, as in the Tauri app.
 - [x] Footer: the picker's lyric editor row, knowing about a draft (5ca4c572)
 - [ ] Footer: decimal mark, percent and the credited names' "and" in the app's language (a point,
       "115%" and commas for now)
-- [ ] LRC save and load
-- [ ] Rate and report
+- [x] LRC save and load, past the Tauri app (D159): a lyric file loads for the song playing, from the
+      picker or dropped on the lyrics (the web's went into the editor alone); the listener's own lyrics
+      save as an LRC with the timing nudge in it
+- [x] Rate and report, past the Tauri app (D159): the author sees the counts too, a second click on a
+      thumb is never lost, and what was reported stays reported when the picker is opened again
 - [x] Lyric settings: sources list (by mouse, pen or finger, or a row's menu), cover-line switches
       (c6c7a300)
 - [x] Whole-line highlighting switch (#825, from dev 2026-12-12) (c6c7a300)
@@ -622,7 +630,10 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Discord settings tab with every option and a live card preview (b9cfa090)
 - [x] Scrobbling tab: Last.fm and ListenBrainz sign-in, options, rules, edits, live preview
       (319ac7e0)
-- [ ] Scrobbling: import rules and edits from Pano Scrobbler and Web Scrobbler files
+- [x] Scrobbling: import rules, edits and blocks from Pano Scrobbler and Web Scrobbler files, picked
+      or dropped, shown and asked about before anything is written (e9a49b15, D163). Past the Tauri app: Pano's
+      older exports, Web Scrobbler's blocked tags, what cannot come over named with its reason, and
+      several rules it read wrong (order, first match only, `$1st`, JavaScript's `\w`)
 - [ ] Scrobbling: counts grouped by the language ("1,234 scrobbles"), as Stats lacks too
 - [x] Sidebar Discord entry (653883bb)
 
@@ -693,7 +704,7 @@ Windows and macOS are under [Platforms](#platforms).
 - [ ] Appearance: matugen
 - [x] Playback: lyric sources (c6c7a300d), ambient light, Experimental badges
 - [ ] Keyboard focus through rows, presets and dropdowns (the native app is pointer only so far;
-      select mode's Space, Escape and Ctrl+A come with it)
+      select mode's Space and Ctrl+A come with it; its Escape is built, D160)
 
 ### System integration
 
@@ -714,8 +725,9 @@ Windows and macOS are under [Platforms](#platforms).
 - [ ] While the bar shows another device, its song has no album, year or artist links: the link
       sends an id, a title, the artist line, a cover and a length. A song a phone starts on this
       computer has them, from YouTube's own row
-- [ ] Recent searches and the look shared with linked devices (`link-sync-searches`,
-      `link-sync-theme`, Appearance's Match switch)
+- [x] Recent searches and the look shared with linked devices, with Appearance's Match switch; beyond
+      1.6, a face of this computer's stays when a look names none, and searches come over with their
+      removals (D158, 35de2de4)
 - [x] Updater: preview releases on a channel of their own, signed, swapped in beside the binary
       and restarted (D86, 5d3a7e2b)
 - [x] Packaging: a macOS `.app` with libmpv inside (no Homebrew), a Windows per-user setup, a Linux

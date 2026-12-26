@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gpui::{div, prelude::*, px, AnyElement, App, Context, Div, ElementId, SharedString, Window};
 use gpui_component::skeleton::Skeleton;
-use innertube::SongItem;
+use innertube::BrowseItem;
 
 use super::super::nav::fetch;
 use super::super::widgets::icon;
@@ -51,7 +51,32 @@ fn mosaic(n: usize, w: f32) -> Option<(usize, f32)> {
     ok.then(|| (cols, ((w - VIDEO_GAP * (cols - 1) as f32) / cols as f32).floor()))
 }
 
+/// How many of `n` videos the board shows, `w` wide.
+fn videos_shown(n: usize, w: f32) -> usize {
+    match mosaic(n, w) {
+        Some((2, _)) => 3,
+        Some((cols, _)) => 1 + 2 * (cols - 2),
+        None => n.min(cards::wide_columns(w)),
+    }
+}
+
 impl SearchPage {
+    /// The songs beside the top result, by their place in the songs: the one it already is does not
+    /// show again.
+    pub(super) fn board_songs_shown(&self) -> Vec<usize> {
+        let top = self.top().map(|i| i.id.as_str());
+        let songs = self.song_rows.iter().enumerate();
+        let songs = songs.filter(|(_, s)| top != Some(s.video_id.as_str())).map(|(i, _)| i);
+        songs.take(ROWS * split(self.width).1.max(1)).collect()
+    }
+
+    /// The videos on the board, the big one first.
+    pub(super) fn board_videos_shown(&self) -> Vec<BrowseItem> {
+        let mut items = self.some(Cat::Videos, 7);
+        items.truncate(videos_shown(items.len(), self.width));
+        items
+    }
+
     pub(super) fn board_rows(&self) -> Vec<Row> {
         let has = |cat| !self.some(cat, 1).is_empty();
         let mut rows = Vec::new();
@@ -76,10 +101,7 @@ impl SearchPage {
     pub(super) fn board_top(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let (w, cols) = split(self.width);
         let top = self.top().cloned();
-        // The one the top result already is does not show again.
-        let songs =
-            self.song_rows.iter().filter(|s| top.as_ref().is_none_or(|i| i.id != s.video_id));
-        let songs: Vec<SongItem> = songs.take(ROWS * cols.max(1)).cloned().collect();
+        let songs = self.board_songs_shown();
         let (w, h) = if cols > 0 { (w, TOP_H) } else { (w, 260.) };
         let card = top.map(|i| self.top_card(&i, w, h, window, cx));
         div()
@@ -93,14 +115,15 @@ impl SearchPage {
     }
 
     /// The songs, down one column and then the next, under their heading and See all.
-    fn board_songs(&self, songs: &[SongItem], cx: &mut Context<Self>) -> Div {
+    fn board_songs(&self, songs: &[usize], cx: &mut Context<Self>) -> Div {
         let more = self.see_all(Cat::Songs, cx);
-        let columns = songs.chunks(ROWS).enumerate().map(|(c, songs)| {
+        let columns = songs.chunks(ROWS).map(|songs| {
+            let near = |i: usize| (i.checked_sub(1).map(|i| songs[i]), songs.get(i + 1).copied());
             let rows = songs.iter().enumerate();
             div()
                 .flex_1()
                 .min_w_0()
-                .children(rows.map(|(i, s)| self.song("songs", c * ROWS + i, s, false, cx)))
+                .children(rows.map(|(i, &s)| self.song("songs", s, near(i), false, cx)))
         });
         div()
             .child(cards::heading(t("common.songs"), None, Some(&more), cx))
@@ -111,23 +134,17 @@ impl SearchPage {
     /// One big video with small ones beside it, or a plain row of them when there are too few.
     pub(super) fn board_videos(&self, cx: &mut Context<Self>) -> Div {
         let more = self.see_all(Cat::Videos, cx);
-        let items = self.some(Cat::Videos, 7);
+        let items = self.board_videos_shown();
         let head = cards::heading(t("common.videos"), None, Some(&more), cx);
         let Some((cols, w)) = mosaic(items.len(), self.width) else {
             let cols = cards::wide_columns(self.width);
-            return div().child(head).child(cards::video_row(
-                "search-video",
-                &items,
-                0,
-                cols,
-                self.width,
-                cx,
-            ));
+            return div().child(head).child(self.video_row("search-video", &items, 0, cols, cx));
         };
         let h = (w * 9. / 16.).round();
         let tile = |i: usize, w: f32, h: f32| {
             let id: ElementId = ("search-video", i).into();
-            cards::video_tile(&items[i], w, h, id, cx)
+            let card = cards::video_tile(&items[i], w, h, id, cx);
+            self.pickable(&items[i], card, (w, h, theme::radius_xl()), cx)
         };
         let row = || div().flex().gap(px(VIDEO_GAP));
         let big = tile(0, 2. * w + VIDEO_GAP, 2. * h + VIDEO_GAP);
@@ -171,11 +188,25 @@ impl SearchPage {
         div().child(head).child(row)
     }
 
+    /// Row `r` of `items`' cards, `cols` across the page, each one to tick.
+    fn video_row(
+        &self,
+        key: &str,
+        items: &[BrowseItem],
+        r: usize,
+        cols: usize,
+        cx: &Context<Self>,
+    ) -> Div {
+        cards::video_row(key, items, r, cols, self.width, cx, |item, card, w, h| {
+            self.pickable(item, card, (w, h, theme::radius_lg()), cx)
+        })
+    }
+
     /// Row `r` of the grid on a category's own tab.
     pub(super) fn grid_row(&self, r: usize, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let (items, w, cols) = (self.grid(), self.width, self.grid_columns(self.width));
         match self.cat {
-            Cat::Videos => cards::video_row("search-card", items, r, cols, w, cx),
+            Cat::Videos => self.video_row("search-card", items, r, cols, cx),
             Cat::Artists => cards::poster_row("search-card", items, r, cols, w, cx),
             Cat::Playlists => cards::banner_row("search-card", items, r, cols, w, window, cx),
             _ => cards::grid_row("search-card", items, r, cols, w, cx),
@@ -322,6 +353,10 @@ mod tests {
             assert!(row <= w && row > w - cols as f32, "{w}: {cols} of {small}");
             assert!(cols == 2 || 1 + 2 * (cols - 2) <= 7, "{w}: {cols}");
         }
+        // What is picked from is what is drawn: a mosaic leaves out what does not fill it.
+        let shown = |n, w| videos_shown(n, w);
+        assert_eq!((shown(7, 1630.), shown(6, 1630.), shown(7, 592.)), (7, 5, 3));
+        assert_eq!((shown(2, 1630.), shown(1, 592.)), (2, 1));
         // Four videos fill the big one's side with two, on any page; two are a plain row.
         assert_eq!(mosaic(4, 1630.).map(|m| m.0), Some(3));
         assert_eq!((mosaic(2, 1630.), mosaic(2, 592.)), (None, None));

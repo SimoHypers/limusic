@@ -21,7 +21,16 @@ enum Kind {
 }
 
 pub fn error(cx: &mut App, msg: impl AsRef<str>) {
-    show(cx, Kind::Error, friendly(msg.as_ref(), &t("errors.unreachable")).into());
+    show(cx, Kind::Error, words(msg.as_ref()).into());
+}
+
+/// `raw` in the listener's language where we know it: a dead connection, or audio servers that stay
+/// silent while the rest of YouTube answers (the engine's `ResolveError::StreamsUnreachable`).
+fn words(raw: &str) -> String {
+    if raw.contains("audio servers did not answer") {
+        return t("errors.streams_unreachable");
+    }
+    friendly(raw, &t("errors.unreachable"))
 }
 
 pub fn success(cx: &mut App, msg: impl Into<SharedString>) {
@@ -182,7 +191,9 @@ fn net_at(raw: &str) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::friendly;
+    use super::{friendly, words};
+    use crate::i18n::t;
+    use limusic_core::orchestrator::ResolveError;
 
     const OFF: &str = "Offline.";
 
@@ -200,5 +211,18 @@ mod tests {
             "Couldn't sort this playlist: Offline."
         );
         assert_eq!(friendly("Sign in first to use this.", OFF), "Sign in first to use this.");
+    }
+
+    /// The engine's outages are told in the listener's words, and not as each other: with only the
+    /// audio servers out of reach, "can't reach YouTube Music" is untrue on a page that just loaded.
+    #[test]
+    fn the_engines_outages_are_recognised() {
+        let says = |e: ResolveError| words(&e.to_string());
+        let id = || "dQw4w9WgXcQ".to_owned();
+        assert_eq!(says(ResolveError::Unreachable(id())), t("errors.unreachable"));
+        for e in [ResolveError::StreamsUnreachable(id()), ResolveError::StreamSilent(id())] {
+            assert_eq!(says(e), t("errors.streams_unreachable"));
+        }
+        assert_ne!(t("errors.streams_unreachable"), "errors.streams_unreachable");
     }
 }

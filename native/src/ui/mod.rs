@@ -38,6 +38,7 @@ mod import;
 mod karaoke;
 mod keys;
 mod library;
+mod linked;
 mod lyrics;
 mod mini;
 pub mod motion;
@@ -167,6 +168,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     let account = account::init(cx);
     together::init(cx);
     devices::init(cx);
+    linked::init(cx);
     sleep::init(cx);
     output::init(&state, cx);
     episode::init(&state, cx);
@@ -300,6 +302,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                     settings::scrobbling_event(&name, &v, cx);
                     together::on_event(&name, &v, cx);
                     devices::on_event(&name, &v, cx);
+                    linked::on_event(&name, &v, cx);
                     sleep::on_event(&name, &v, cx);
                     output::on_event(&name, cx);
                     karaoke::on_event(&name, &v, cx);
@@ -626,7 +629,7 @@ pub(super) fn open_backup_settings(cx: &mut App) {
         if let Some(w) = cx.active_window() {
             let _ = w.update(cx, |_, window, cx| {
                 let land = Some("settings.data.auto_backup".into());
-                open_settings_on(settings::Tab::Data, land, window, cx)
+                open_settings_on(settings::Tab::Data, land, window, cx);
             });
         }
     });
@@ -634,12 +637,12 @@ pub(super) fn open_backup_settings(cx: &mut App) {
 
 /// Settings on one of its tabs (the titlebar's Discord and Last.fm menus).
 fn open_settings_at(tab: settings::Tab, window: &mut Window, cx: &mut App) {
-    open_settings_on(tab, None, window, cx)
+    open_settings_on(tab, None, window, cx);
 }
 
 /// Settings on Playback, scrolled to karaoke and lit (`openKaraokeSettings`).
 pub(super) fn open_karaoke_settings(window: &mut Window, cx: &mut App) {
-    open_settings_on(settings::Tab::Playback, Some(settings::KARAOKE.into()), window, cx)
+    open_settings_on(settings::Tab::Playback, Some(settings::KARAOKE.into()), window, cx);
 }
 
 /// Settings on `tab`, scrolled to the row whose title key is `land`, as a search hit lands.
@@ -648,11 +651,9 @@ fn open_settings_on(
     land: Option<SharedString>,
     window: &mut Window,
     cx: &mut App,
-) {
-    let shell = cx.try_global::<Main>().and_then(|m| m._shell.as_ref()).map(|(s, _)| s.clone());
-    if let Some(shell) = shell {
-        shell.update(cx, |s, cx| s.open_settings(tab, land, window, cx));
-    }
+) -> Option<Entity<settings::Settings>> {
+    let shell = cx.try_global::<Main>().and_then(|m| m._shell.as_ref()).map(|(s, _)| s.clone())?;
+    Some(shell.update(cx, |s, cx| s.open_settings(tab, land, window, cx)))
 }
 
 /// The engine's state as the window sees it, kept current by the event pump in [`open`].
@@ -942,6 +943,16 @@ pub struct Shell {
     _subs: Vec<Subscription>,
 }
 
+/// Files dropped anywhere in the window: a Limusic backup opens its restore, another scrobbler's
+/// export Settings on it; the Spotify export, one of its files or a CSV opens the import
+/// (`handleImportDrop`). A view that takes files of its own passes on the rest: GPUI ends the drag at
+/// the first view that listens, even one that refuses it.
+fn files_dropped(paths: &gpui::ExternalPaths, window: &mut Window, cx: &mut App) {
+    if !backup::dropped(paths, window, cx) {
+        settings::scrobble_dropped(paths, window, cx, import::dropped)
+    }
+}
+
 impl Shell {
     /// Search picked in the sidebar: its field takes the cursor.
     fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1218,6 +1229,24 @@ impl Shell {
         }
     }
 
+    /// Escape on a page in select mode leaves it. Whether it did.
+    fn stop_selecting(&mut self, cx: &mut Context<Self>) -> bool {
+        fn leave<P: select::Picking>(page: &Entity<P>, cx: &mut App) -> bool {
+            page.update(cx, |p, cx| {
+                let up = p.bar_up();
+                if up {
+                    p.set_selecting(false, cx);
+                }
+                up
+            })
+        }
+        match (&self.nav.read(cx).page, &self.detail) {
+            (Page::Search, _) => leave(&self.search, cx),
+            (Page::Album(_) | Page::Playlist(_), Some(d)) => leave(d, cx),
+            _ => false,
+        }
+    }
+
     /// The page `nav` points at: an album, artist or playlist page is made for it (and fetched).
     fn show_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let layer = cx.global::<Ui>().hover.clone();
@@ -1331,7 +1360,7 @@ impl Shell {
         land: Option<SharedString>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Entity<settings::Settings> {
         let (shell, win) = (cx.entity().downgrade(), window.window_handle());
         let redraw = move |cx: &mut App| {
             let shell = shell.clone();
@@ -1342,7 +1371,7 @@ impl Shell {
                 });
             });
         };
-        settings::open(self.state.clone(), redraw, tab, land, window, cx);
+        settings::open(self.state.clone(), redraw, tab, land, window, cx)
     }
 
     /// Make every view again, for a new language: strings stored when a view was made (input
@@ -1429,13 +1458,7 @@ impl Shell {
             .bg(bg)
             .text_color(fg)
             .track_focus(&self.focus)
-            // A Limusic backup dropped anywhere opens its restore; the Spotify export, one of its
-            // files or a CSV opens the import (`handleImportDrop`).
-            .on_drop(|paths: &gpui::ExternalPaths, window, cx| {
-                if !backup::dropped(paths, window, cx) {
-                    import::dropped(paths, window, cx)
-                }
-            })
+            .on_drop(files_dropped)
             // The editor's F/J, armed by the interceptor: tapped here, where `is_held` is known.
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 if let Some(e) = this.editor.clone() {
@@ -1474,7 +1497,7 @@ impl Shell {
                         }
                         stepped
                     });
-                    if stepped {
+                    if stepped || this.stop_selecting(cx) {
                         cx.stop_propagation();
                     }
                 } else if (key == "left" && alt && nav::back(cx))
@@ -1628,12 +1651,15 @@ impl Render for Shell {
         let np_view = (np > 0.)
             .then(|| now::view(&self.now, &self.np_column, &self.room, &self.panels, window, cx));
         self.video(np, false, window, cx);
-        // An album's or playlist's selection bar and its way back to the playing row, above the hover
-        // layer like Home's way up.
+        // The selection bar of an album, a playlist or the search, and a list's way back to its
+        // playing row, above the hover layer like Home's way up.
         let (select_bar, now_pill) = match (&page, &self.detail) {
             (Page::Album(_) | Page::Playlist(_), Some(d)) => {
                 let d = d.read(cx);
-                (Some(d.select_bar.clone()), Some(d.now_pill.clone()))
+                (Some(AnyView::from(d.select_bar.clone())), Some(d.now_pill.clone()))
+            }
+            (Page::Search, _) => {
+                (Some(AnyView::from(self.search.read(cx).select_bar.clone())), None)
             }
             _ => (None, None),
         };
@@ -1829,7 +1855,7 @@ impl Render for Shell {
             .when(np < 1. && self.editor.is_some() && matches!(page, Page::Editor(_)), |d| {
                 d.child(div().absolute().size_0().child(AnyView::from(self.playhead.clone())))
             })
-            .when_some(select_bar.filter(|_| np < 1.), |d, bar| d.child(AnyView::from(bar)))
+            .when_some(select_bar.filter(|_| np < 1.), |d, bar| d.child(bar))
             .when_some(now_pill.filter(|_| np < 1.), |d, pill| d.child(AnyView::from(pill)))
             .when_some(dock.filter(|_| np < 1.), |d, dock| d.child(AnyView::from(dock)))
             .when(np > 0., |d| {

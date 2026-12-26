@@ -19,7 +19,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     div, point, prelude::*, px, relative, AnyElement, AnyView, App, Context, ElementId, Entity,
-    FontWeight, Global, Hsla, MouseButton, Rgba, ScrollEvent, ScrollHandle, Task, Window,
+    ExternalPaths, FontWeight, Global, Hsla, MouseButton, Rgba, ScrollEvent, ScrollHandle, Task,
+    Window,
 };
 use gpui_base::{Easing, Interpolate, Transition};
 use gpui_component::menu::ContextMenuExt as _;
@@ -1133,7 +1134,28 @@ impl Render for LyricsView {
                     .cached(gpui::StyleRefinement::default().size_full()),
             )
         });
-        div().size_full().flex().flex_col().child(body).children(footer)
+        let drop_wash = cx.theme().primary.opacity(0.06);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            // A lyric file dropped here is this song's; any other file is the window's.
+            .when(!self.bare, |d| {
+                d.drag_over::<ExternalPaths>(move |s, paths, _, _| {
+                    match footer::lyric_file(paths) {
+                        Some(_) => s.bg(drop_wash),
+                        None => s,
+                    }
+                })
+                .on_drop(cx.listener(
+                    |this, paths: &ExternalPaths, window, cx| match footer::lyric_file(paths) {
+                        Some(path) => this.footer.update(cx, |f, cx| f.load_file(path, cx)),
+                        None => super::files_dropped(paths, window, cx),
+                    },
+                ))
+            })
+            .child(body)
+            .children(footer)
     }
 }
 

@@ -2412,6 +2412,7 @@ first thing `main` reads. Anything that starts the classic app from here goes th
 to take the classic install over, which this beta does not do.
 
 ### D120. The Tauri app's look, pins and saved library come over once; the saved library is a row of the engine (2026-12-19, packet S1)
+Recent searches come over too since D158 (2026-12-26).
 **Decision:** the first start that finds the Tauri app's copy of its webview preferences
 (`auto_backup_web_prefs`, written at every start since 1.6) writes each value this app
 understands into its own `native_` row, never over one already set here, logs what it leaves out
@@ -3421,3 +3422,118 @@ of switches would not show an order that runs sideways; a copy of the bar is how
 later shows by itself. A new icon is an `Item`, drawn in `Shell::bar_item`; one that reports something shows only while it
 is on (`Item::is_service`) unless the listener wants it always. The top bar comes as D77 left it: a new `Item` that is not
 part of that starts under Add to the bar.
+
+### D158. Linked devices share the look and the recent searches, as Limusic 1.6 does (2026-12-26)
+Adds to D99, refines D120.
+**Decision:** Settings › Appearance has "Match my other devices" while a link exists, and recent searches go both ways
+with a device both sides share with (the switch D99 has on each device). The messages are 1.6's and the phone's, unchanged:
+`sync_theme` and `sync_searches` (`limusic_core::devicelink`), read and written in `ui/linked.rs` and `search/recent.rs`.
+- **What the look is:** the preset, the accent, the tint, the roundness and the two bundled faces; null is the preset's
+  own, so matching a device that set none of them clears the ones here. **Light or dark is not on the wire**, nor are a
+  song's colours: each device keeps its own. A face only this computer has goes out as null, and a look that names no
+  face leaves that one where it is; 1.6 dropped it.
+- **No echo:** what is drawn is held against the wire's look as last sent or taken (`linked::Sent`), after every
+  `theme::apply`. Only a difference counts as a change by the listener. So a look put on, light or dark, a cover's colours
+  and the same theme picked again send nothing, and a new way to change the look is covered without calling anything.
+- **Several devices:** the newest look wins on its own time and is passed on under it. From when the engine takes a look
+  until the window has it on, a device that asks gets nothing: it used to get the old look under the new time, and kept it.
+  A change made here is always stamped past the look it replaces, so a device with a fast clock cannot turn it down.
+- **Searches** keep when each was made, the last 50 removals and the last clear, in the row they had
+  (`native_recent_searches`; a plain list from before gets its times once). Per search the latest time wins; a merge that
+  changes nothing sends nothing. Twelve are kept here, 50 on the phone, 10 in 1.6: that settles too. They come over from
+  1.6 with their removals (D120 left them there), or a phone that was away would bring back a list cleared before the move.
+**Why:** 1.6.0 announced it, and someone moving to 2.0 lost it.
+**Binds:** the field names are a contract with installed phones and 1.6 desktops: add a field, never change one. A new part
+of the look that a phone has too goes in `linked::wire` and `linked::taken` together. Something that shows the look's
+values and keeps a copy (a slider) follows `linked::Arrived`. The recent searches are read through `recent::model` and
+changed through `recent::change`, never by the row.
+
+### D159. Limusic's lyrics are rated and reported in the source picker; a lyric file is a source of its own (2026-12-26)
+**Decision:**
+- **Rating is a row of the source picker** (`lyrics/footer/rate.rs`), under Timing: a pill with a thumb up, a thumb
+  down and a flag, each count beside its thumb. It shows only when the lyrics on screen are the revision Limusic has
+  live: a vote on a newer one would land on words the listener has not seen. Unison's row still leads to its own site,
+  which takes the votes, and the other providers take none.
+- **Nobody signs in for it.** The engine makes an anonymous account with the first vote or report.
+- **A vote shows at once** and goes back when the service refuses it. A click while one is on its way is sent after it.
+  Votes belong to a revision: another song, source or revision on screen asks again and drops the late answer.
+- **The author sees the counts** with nothing to press: the service takes no vote or report on one's own lyric.
+- **A report asks for one of four reasons and an optional note**, in the picker, which hides its lower rows meanwhile so
+  the form fits a short window. After it the row says a reviewer will look at it and the flag is gone, for that
+  revision, until the app is restarted.
+- **In a short window the rows under the sources scroll with them** (`SHORT_PX`), or at the smallest one they left no
+  provider in sight. A new row of the picker goes in that group, never pinned.
+- **"From a file" is a row of the picker** (`lyrics/footer/file.rs`), under Automatic: an LRC, enhanced LRC or TTML from
+  this computer, also by dropping it on the lyrics. It is kept for the song like a source picked by hand (provider
+  `file`, pinned), named in the footer by the file's name, and Automatic takes it away. The file's `[offset:]` becomes the
+  Timing nudge. A file that is too large, not UTF-8 or has no timing says which, and the lyrics stay as they were.
+- **Only the listener's own lyrics are saved** as an LRC: their work on Limusic, or a file they loaded. This is the
+  maintainer's rule from the Tauri app (#772): the app hands out no provider's lyrics and no other contributor's. The button
+  is an icon in the footer that is there only then. The file has word times where the lyrics do, and the nudge is in
+  the times, since most players skip the `[offset:]` tag.
+
+**Why:** the Tauri app asked the service twice for the same thing (the picker and the save button), dropped a second
+click on a thumb, hid the counts from the author, offered to report again as soon as the picker was opened anew, saved a
+nudged lyric with its old times, and could load a file only into the editor.
+**Layouts:** the player view, the side panel and theater mode draw the same footer, so all three have both. The mini player
+has no footer: its column is for reading along, and it is too narrow for the picker.
+**Binds:** a view that takes dropped files of its own passes every other file to `files_dropped` (`ui/mod.rs`). Saving
+lyrics that are not the listener's own is the maintainer's call, not a missing feature.
+
+### D160. Search picks songs and videos together, with the playlist's select mode (2026-12-26)
+Builds on D137 and D155.
+**Decision:** the Search page has the select mode albums and playlists have, the same toggle, boxes, bar and keys.
+- **What can be ticked:** what plays as one song, which is the songs' rows and the videos' cards, on All and on their own
+  tabs. Not the top result (a card with its own Play, radio and ⋯; when it is a song, the Songs tab lists it), nor albums,
+  artists and playlists, which open. One selection holds songs and videos, and the bar's actions fit both: Play next, Add to
+  queue, Add to playlist, Play only these on repeat. No like in it, as in a playlist: YouTube takes likes one at a time
+  (D137).
+- **Select all is what is loaded**, and says how many. A search has no end, so it never asks for the next page. On All it is
+  the songs listed there, never videos further down the page.
+- **It ends with its results:** a new search, another tab, another page. More results at the end, and songs from AI
+  artists shown or folded away, move the ticks with their songs. A narrower window that draws fewer songs on All keeps
+  the others ticked, and the bar says how many are hidden.
+- **The toggle sits beside the category chips**, pinned with them, and is off, not gone, on a tab with nothing to pick.
+- **In playlists too:** Ctrl (⌘) or Shift on a song starts select mode with it, Escape leaves it before it does anything
+  else on the page, and Play next and Add to queue in a ticked row's menu take every ticked song (the queue's rows too), as Save did. Rating,
+  sharing, blocking and Remove in that menu stay the row's own.
+**Why:** the Tauri app kept two selections here, one bar over the other, because its Select all would have ticked videos
+nobody looked at; stopping Select all at the songs does the same with one. Its ticks also could not be started without
+the toggle, which is a trip away from the row on a long list.
+**Dropped:** ticks kept across tabs or searches: a selection nobody can see gets queued by surprise.
+**Binds:** a page with songs to pick is `select::Picking`, never a bar or an Escape of its own. A bulk action is added to
+the trait, so every such page gets it, and never one that sends a request a song.
+
+### D163. An import from another scrobbler means the same here, or stays behind with its reason (2026-12-26)
+**Decision:** Settings › Scrobbling imports Pano Scrobbler's export (today's and the older `edits` / `regex_edits` one) and
+Web Scrobbler's three (edited tracks, regex edits, blocked tags). `crates/core/src/scrobble_import.rs` reads them, from the
+two projects' source as the format; the window only shows what it says.
+- **Nothing is bent.** Patterns go through `translate`, from Java's or JavaScript's syntax to Rust's: what compiles in both but
+  means something else (`a++`, `\w` in JavaScript, a `[` in a class, `\<`) is rewritten or refused. What this app has no word
+  for (a rule on several fields, for other apps only, one that blocks or stops the rules after it, the album artist, emptying an
+  album) is left out and listed with its name under the reason.
+- **Asked first.** The dialog's counts come from the merge that will write (`Import::merge`), run on a copy. What came from the
+  file goes after the listener's own; where both have an edit for one song, theirs stays unless they turn the switch on.
+- **Limits:** 8 MB, 300 rules (Pano's own), 10,000 edits, 1,000 characters an entry, 1 MB a compiled pattern. The regex crate
+  matches in linear time, so no pattern can hang; the last limit is for the time one takes to build.
+- **Dropped on the window**, a `.json` is read before the Spotify import sees it: nothing but its contents tells the two apart.
+  Any drop right after a key press was lost (GPUI, keyboard modality); the vendored `gpui-fast` has a line for it, marked LIMUSIC.
+**Known difference:** an edit is final here, so rules do not run on an edited song, as Pano's do. An extraction that names no
+album keeps YouTube's, where Pano drops the player's.
+**Why:** a rule that quietly does something else writes wrong names into a public profile, which Last.fm has no way to undo. The
+Tauri app's import wrote at once and gave one count for all it had left out.
+**Binds:** a new kind of entry is imported when it does here what it did there, and otherwise gets a `Why` and its words. A new
+field in the scrobbling config is changed through `Settings::scrob_set`: the preview is worked out again only when it counts a
+change.
+
+### D164. One song whose audio server is silent is skipped, a second in a row stops the queue (2026-12-26, maintainer's call)
+**Decision:** a song that got stream URLs and no answer from any of the hosts behind them is skipped like an unavailable
+one. When the next song meets the same silence, the queue stays where it is and says that YouTube's audio servers did not
+answer. Pressing play then tries that song again and does not skip, until some stream host answers or half an hour has
+passed.
+**Why:** one song can sit on a dead server while the rest play, and holding the queue on it stops the music for nothing. A
+firewall or a VPN that blocks every server looks the same on the first song, and skipping on silence alone walked the
+whole queue and emptied it (#561).
+**Binds:** `Orchestrator::resolve` tells the two apart (`StreamSilent`, `StreamsUnreachable`), so a caller only asks
+`affects_every_track()`. Dropping a row ahead of time also needs an answer for the song after it
+(`streams_answer_after`). A local file, a cached URL or a playlist (its host is not the segments') is no answer.

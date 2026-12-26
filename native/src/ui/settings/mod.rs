@@ -14,6 +14,7 @@ mod general;
 mod hotkeys;
 mod playback;
 pub(super) mod rows;
+mod scrobble_import;
 mod scrobbling;
 mod search;
 mod sources;
@@ -28,6 +29,7 @@ pub(super) const KARAOKE: &str = "karaoke.settings.model";
 pub(super) fn badge(text: String, cx: &App) -> gpui::Div {
     rows::badge(text, cx)
 }
+pub(super) use scrobble_import::dropped as scrobble_dropped;
 pub(super) use scrobbling::{listenbrainz_problem, on_event as scrobbling_event};
 
 use std::rc::Rc;
@@ -138,12 +140,15 @@ pub(super) fn open(
     land: Option<SharedString>,
     window: &mut Window,
     cx: &mut App,
-) {
+) -> Entity<Settings> {
     let view = cx.new(|cx| {
         let mut s = Settings::new(state, Rc::new(redraw), tab, window, cx);
         s.land = land;
+        // Opened straight on a tab, it still has its fields to fill and its sizes to measure.
+        s.on_tab(window, cx);
         s
     });
+    let settings = view.clone();
     let focus = view.read(cx).focus.clone();
     window.open_dialog(cx, move |dialog, window, cx| {
         let w = view.read(cx).tab.width();
@@ -158,6 +163,7 @@ pub(super) fn open(
     // The kit focuses the dialog's own handle on open, above the view: give the keys back to
     // Settings so "/" reaches its search.
     focus.focus(window, cx);
+    settings
 }
 
 pub(super) struct Settings {
@@ -256,6 +262,11 @@ impl Settings {
             ),
             cx.observe(&karaoke, |_, _, cx| cx.notify()),
             cx.observe_global::<super::updates::Updates>(|_, cx| cx.notify()),
+            // A device linked or unlinked, Match switched, and a look that came with it.
+            cx.observe(&super::devices::model(cx), |_, _, cx| cx.notify()),
+            cx.observe_global_in::<super::linked::Arrived>(window, |this, window, cx| {
+                this.follow_look(window, cx)
+            }),
             // A hotkey's status, a press lighting its row, a recording.
             cx.observe(&super::hotkeys::entity(cx), |_, _, cx| cx.notify()),
             // A recording left running when the dialog goes keeps the keys let go: give them back.
@@ -777,6 +788,14 @@ impl Render for Settings {
                     cx.stop_propagation();
                 }
             }))
+            // The dialog's overlay hides the window's own drop.
+            .when(self.tab == Tab::Scrobbling, |d| {
+                d.on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                    if let Some(path) = paths.paths().first() {
+                        this.read_import(path.clone(), window, cx);
+                    }
+                }))
+            })
             .child(rail)
             .child(pane)
     }

@@ -604,6 +604,9 @@ pub fn palette(preset: &str, dark: bool, custom: &Custom) -> Palette {
     }
 }
 
+/// The system's face in the font lists, kept under this name ([`family`] reads it).
+pub const SYSTEM: &str = "System";
+
 /// GPUI's name for the system's interface face.
 const SYSTEM_FACE: &str = ".SystemUIFont";
 
@@ -758,7 +761,7 @@ pub fn custom() -> Custom {
 /// A family the user named: a bundled face by its name, else the system's by that name.
 fn family(name: &str) -> Option<SharedString> {
     let name = name.trim().trim_matches('\'');
-    (!name.is_empty() && name != "System").then(|| SharedString::from(name.to_owned()))
+    (!name.is_empty() && name != SYSTEM).then(|| SharedString::from(name.to_owned()))
 }
 
 /// Draw everything in `preset`, light or dark. An unknown preset is the default one.
