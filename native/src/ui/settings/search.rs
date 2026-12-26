@@ -364,6 +364,13 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
                 Some("settings.playback.lyrics_prefer_words_hint"),
                 None,
             ),
+            ("settings.playback.translate", Some("settings.playback.translate_hint"), None),
+            ("settings.playback.translate_to", None, Some("settings.playback.translate")),
+            (
+                "settings.playback.translate_with",
+                Some("settings.playback.translate_with_hint"),
+                Some("settings.playback.translate"),
+            ),
         ],
     ),
     (

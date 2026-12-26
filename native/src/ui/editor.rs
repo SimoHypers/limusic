@@ -1487,10 +1487,8 @@ impl Editor {
             cx.notify();
             return;
         }
-        let lyrics = cx.new(|_| crate::model::NowLyrics {
-            id: self.song.video_id.clone(),
-            loading: false,
-            lyrics: Some(Arc::new(self.preview_lyrics())),
+        let lyrics = cx.new(|_| {
+            crate::model::NowLyrics::of(self.song.video_id.clone(), Some(self.preview_lyrics()))
         });
         let models = Models {
             playback: self.models.playback.clone(),

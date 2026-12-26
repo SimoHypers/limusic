@@ -13,6 +13,7 @@ use gpui::{
 use gpui_component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::popover::Popover;
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{ActiveTheme as _, Disableable as _, Icon};
 use limusic_core::discord::RpcConfig;
 use limusic_core::state::AppState;
@@ -362,7 +363,13 @@ impl Settings {
                         h.track(el).into_any_element()
                     })
                 });
-                div().w(px(192.)).flex().flex_col().children(list)
+                // Languages run past the window; the short lists stay as tall as they are.
+                div()
+                    .id(motion::key(id, "scroll"))
+                    .w(px(192.))
+                    .max_h(px(320.))
+                    .overflow_y_scrollbar()
+                    .child(div().flex().flex_col().children(list))
             })
             .into_any_element()
     }

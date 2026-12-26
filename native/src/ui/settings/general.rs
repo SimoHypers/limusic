@@ -359,6 +359,8 @@ impl Settings {
         crate::taskbar::refresh();
         self.lang_open = false;
         self.relabel(window, cx);
+        // Lyrics are translated into the app's language unless told otherwise.
+        super::translate::again(cx);
         (self.redraw)(cx);
         cx.notify();
     }

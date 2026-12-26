@@ -213,8 +213,7 @@ impl ReviewPage {
         let reason = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t("review.reason")).default_value("")
         });
-        let player_lyrics =
-            cx.new(|_| NowLyrics { id: String::new(), loading: false, lyrics: None });
+        let player_lyrics = cx.new(|_| NowLyrics::default());
         let subs = vec![
             cx.subscribe_in(&reason, window, |this, _, ev: &InputEvent, window, cx| {
                 if matches!(ev, InputEvent::PressEnter { .. }) {

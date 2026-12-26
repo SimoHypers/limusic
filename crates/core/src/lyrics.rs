@@ -34,6 +34,8 @@
 //! (#722).
 //! Everything is best-effort: a lyrics failure is never a user error.
 
+pub mod translate;
+
 use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -246,6 +248,10 @@ pub async fn get_lyrics(
     }
     Ok(lyrics.map(|mut l| {
         crate::romanize::fill(&mut l);
+        // Not on a preview: the source picker says which sources bring a translation themselves.
+        if own {
+            translate::fill(&state.db, &mut l);
+        }
         l
     }))
 }
@@ -273,6 +279,7 @@ pub async fn choose_source(
         }
     };
     crate::romanize::fill(&mut lyrics);
+    translate::fill(&state.db, &mut lyrics);
     Some(lyrics)
 }
 

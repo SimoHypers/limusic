@@ -453,6 +453,8 @@ Theater mode opens from the titlebar, as in the Tauri app.
 - [x] Lyric styling, past the Tauri app's Enhanced Lyrics card (D114, D115): the footer's display
       popover with text size, Highlight (Sweep, Word, Line), accent colour and guessed word timing
       for line-synced lyrics (db3b8302)
+- [x] Translated into the listener's language, past the Tauri app (D185, #849, #1031): by Google or the
+      listener's own AI, off until switched on, in the side panel, the now playing view and theater
 - [x] Word animations, glow, intensity, colours and a Crisp highlight, with a sample line, in the
       footer's popover and in Settings › Playback; the Tauri app's own picks come over (D151)
 - [ ] Changing the Highlight cross-fades the line being sung (it changes at once)

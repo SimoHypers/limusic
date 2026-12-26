@@ -3551,3 +3551,30 @@ below the clicked song, so the same two clicks in another order gave another res
 every song before the playing one counts as unplayed. A radio is left alone, nothing in it was skipped by accident.
 **Binds:** `QueueState::seek_to` is the one place the pointer moves within a queue, and notes the row it leaves; a new way to
 move it goes through there.
+
+### D185. Lyrics are translated by Google or by the listener's own AI, off until switched on (2026-12-27, maintainer's pick, #849, #1031)
+**Decision:** when the source brings no translation in the listener's language, the engine gets one
+(`limusic_core::lyrics::translate`).
+- **Two translators, one switch.** Google's free endpoint, which needs no account, or any service that speaks OpenAI's chat
+  API with the listener's own address, model and key: OpenAI, Gemini, OpenRouter, a model on their own computer.
+- **Off until switched on**, because the lines leave the computer. The Translation pill in the footer then opens a card that says
+  what goes to whom, with the button that turns it on. Once on, the pill only shows and hides translations; hidden, nothing
+  is sent.
+- **One request a song, for a song whose lyrics are on screen**: a view asks (`NowLyrics::untranslated`), after 800 ms, so a song
+  skipped past is never sent. Plain English is not sent for a reader of English. After Google says "too many", songs wait 15
+  minutes; Try again does not.
+- **Kept by its words, not by its song**: the key is a hash of the lines, the language and the translator, so another source or
+  another upload with the same lyrics costs nothing, and corrected lyrics are translated again.
+- **A source's own translation wins when it is in the language** (Netease, simplified Chinese only), else ours replaces it.
+- **The lyrics never wait for it.** They show at once, the translation fades in under them, and a failure is one line over their
+  foot that moves nothing.
+- **The key and everything about where it goes stay on this computer** (`NATIVE_INTERNAL_KEYS`): a backup that could change the
+  address would have the key sent somewhere else. Picking another service clears the key for the same reason.
+
+**Why:** #849 asked for the listener's own AI key, which few people have; Google answers for everyone, and the key is there for
+better words and for the day Google closes that door, which it may without notice: the endpoint is not a public API. A model
+shipped with the app (Firefox's) was turned down: 15 to 85 MB for each language and an engine to build on three systems.
+**Layouts:** the side panel, the now playing view and theater mode draw the same view and footer, so all three have it. The mini
+player shows no translations yet.
+**Binds:** a new view of the lyrics draws `LyricLine::translation` and never asks for one itself. A new setting that says where
+lyrics are sent goes in `NATIVE_INTERNAL_KEYS`.

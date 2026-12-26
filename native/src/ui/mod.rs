@@ -160,6 +160,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
         playback: playback.clone(),
         queue: queue.clone(),
         library: library.clone(),
+        lyrics: lyrics.clone(),
         nav,
         panels,
         hover,

@@ -284,9 +284,112 @@ pub struct NowLyrics {
     pub loading: bool,
     /// `None`: none found (or the fetch failed).
     pub lyrics: Option<Arc<Lyrics>>,
+    /// Where a translation of them is.
+    pub translating: Translating,
+    /// The one on its way. Dropped with its song, so a song skipped past is never sent.
+    job: Option<gpui::Task<()>>,
+}
+
+/// A translation of the lyrics on screen ([`limusic_core::lyrics::translate`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Translating {
+    /// Not looked at yet: these lyrics just came.
+    #[default]
+    Unknown,
+    /// Nothing left to ask for: on the lines, or none needed.
+    Done,
+    /// The song could have one, and translating is switched off.
+    Off,
+    /// The same with it on, but translations are hidden.
+    Hidden,
+    Working,
+    Failed(limusic_core::lyrics::translate::Error),
 }
 
 impl NowLyrics {
+    /// The playing song's lyrics, as they are.
+    pub fn of(id: String, lyrics: Option<Lyrics>) -> Self {
+        NowLyrics { id, lyrics: lyrics.map(Arc::new), ..Default::default() }
+    }
+
+    /// Whether [`Self::translate`] has anything to do, for a view that shows the lyrics.
+    pub fn untranslated(&self, show: bool) -> bool {
+        self.lyrics.is_some()
+            && match self.translating {
+                Translating::Unknown => true,
+                Translating::Hidden => show,
+                _ => false,
+            }
+    }
+
+    /// Get the lyrics on screen translated, when they need it and the listener has it on. `show`:
+    /// translations are not hidden. `again`: Try again was pressed.
+    pub fn translate(
+        &mut self,
+        state: &Arc<limusic_core::state::AppState>,
+        show: bool,
+        again: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        use limusic_core::lyrics::translate;
+        let Some(ly) = self.lyrics.clone() else { return };
+        self.job = None;
+        self.translating = if !translate::wanted(&state.db, &ly) {
+            // Kept from before: on lyrics that came past the cache (a file) it is not on yet.
+            self.fill_translation(state);
+            Translating::Done
+        } else if !translate::on(&state.db) {
+            Translating::Off
+        } else if !show {
+            Translating::Hidden
+        } else {
+            Translating::Working
+        };
+        cx.notify();
+        if self.translating != Translating::Working {
+            return;
+        }
+        let st = state.clone();
+        self.job = Some(cx.spawn(async move |this, cx| {
+            if !again {
+                cx.background_executor().timer(std::time::Duration::from_millis(800)).await;
+            }
+            let engine = st.clone();
+            let job =
+                limusic_core::rt::spawn(
+                    async move { translate::run(&engine.db, &ly, again).await },
+                );
+            let got = job.await.unwrap_or(Err(translate::Error::Refused));
+            let _ = this.update(cx, |this, cx| {
+                this.translating = match got {
+                    Ok(()) => {
+                        this.fill_translation(&st);
+                        Translating::Done
+                    }
+                    Err(e) => Translating::Failed(e),
+                };
+                cx.notify();
+            });
+        }));
+    }
+
+    fn fill_translation(&mut self, state: &limusic_core::state::AppState) {
+        let Some(ly) = &self.lyrics else { return };
+        let mut new = (**ly).clone();
+        limusic_core::lyrics::translate::fill(&state.db, &mut new);
+        if new.lines != ly.lines {
+            self.lyrics = Some(Arc::new(new));
+        }
+    }
+
+    /// Other lyrics on screen, or none: what was known of the last ones' translation goes.
+    fn replace(&mut self, lyrics: Option<Lyrics>) {
+        self.loading = false;
+        self.lyrics = lyrics.map(Arc::new);
+        self.translating = Translating::Unknown;
+        self.job = None;
+    }
+
     /// Lyrics for `song`, unless they are here or on their way.
     pub fn want(
         &mut self,
@@ -298,8 +401,8 @@ impl NowLyrics {
             return;
         }
         self.id = song.video_id.clone();
+        self.replace(None);
         self.loading = true;
-        self.lyrics = None;
         cx.notify();
         self.fetch(state, song, cx);
     }
@@ -325,8 +428,7 @@ impl NowLyrics {
         if self.id != id {
             return;
         }
-        self.loading = false;
-        self.lyrics = lyrics.map(Arc::new);
+        self.replace(lyrics);
         cx.notify();
     }
 
@@ -362,8 +464,7 @@ impl NowLyrics {
                 if this.id != id {
                     return;
                 }
-                this.loading = false;
-                this.lyrics = got.map(Arc::new);
+                this.replace(got);
                 cx.notify();
             });
         })

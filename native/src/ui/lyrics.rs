@@ -23,8 +23,10 @@ use gpui::{
     Window,
 };
 use gpui_base::{Easing, Interpolate, Transition};
+use gpui_component::button::ButtonVariants as _;
 use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::ActiveTheme as _;
+use limusic_core::lyrics::translate::Error;
 use limusic_core::lyrics::{LyricLine, LyricWord, Lyrics};
 use limusic_core::state::AppState;
 
@@ -32,7 +34,7 @@ use super::motion::{self, LINE_HOVER};
 use super::widgets::{icon, selectable};
 use super::{engine, Models, Panels};
 use crate::i18n::t;
-use crate::model::{NowLyrics, Playback};
+use crate::model::{NowLyrics, Playback, Translating};
 use crate::theme;
 pub(super) use look::Look;
 pub use moves::Anim;
@@ -569,6 +571,70 @@ impl LyricsView {
         });
     }
 
+    /// Why the song has no translation, over the foot of the lyrics: it moves no line.
+    fn translation_failed(
+        &self,
+        e: Error,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let why = super::settings::translate::why(e);
+        // Asking again changes nothing before the key or the model does.
+        let settings = matches!(e, Error::Key | Error::Setup);
+        let ease = motion::enter(cx);
+        let shown =
+            motion::arrive("lyrics-translate-failed", true, motion::normal(cx), &ease, window, cx);
+        let theme = cx.theme();
+        let act = super::widgets::button("lyrics-translate-again")
+            .ghost()
+            .h(px(24.))
+            .px_2()
+            .flex_none()
+            // A label takes the button's own size, over the line beside it.
+            .child(div().text_xs().child(t(if settings {
+                "lyrics.translate_settings"
+            } else {
+                "common.retry"
+            })))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if settings {
+                    footer::open_translation_settings(window, cx);
+                } else {
+                    let state = this.state.clone();
+                    this.lyrics.update(cx, |l, cx| l.translate(&state, true, true, cx));
+                }
+            }));
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(px(43.))
+            .px_4()
+            .flex()
+            .justify_center()
+            .opacity(shown)
+            .child(
+                div()
+                    .id("lyrics-translate-failed")
+                    .occlude()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .pl_3()
+                    .pr_1()
+                    .py_1()
+                    .rounded(theme::radius_xl())
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(Hsla { a: 1., ..theme.popover })
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(div().min_w_0().child(t(why)))
+                    .child(act),
+            )
+    }
+
     /// Without the footer: the lyric editor's preview.
     pub(super) fn bare(mut self) -> Self {
         self.bare = true;
@@ -722,7 +788,29 @@ impl Render for LyricsView {
         let prefs = *cx.global::<Prefs>();
         let show_rom = prefs.romanized
             && lyrics.as_ref().is_some_and(|ly| ly.lines.iter().any(|l| l.romanized.is_some()));
-        let show_tr = prefs.translated;
+        let (translating, ask) = (l.translating, l.untranslated(prefs.translated));
+        if !self.bare && ask {
+            // Only once a view shows them: a song nobody reads along to is never sent.
+            let (lyrics, state) = (self.lyrics.clone(), self.state.clone());
+            cx.defer(move |cx| {
+                lyrics.update(cx, |l, cx| l.translate(&state, prefs.translated, false, cx))
+            });
+        }
+        let failed = match translating {
+            Translating::Failed(e) if prefs.translated && !self.bare => Some(e),
+            _ => None,
+        };
+        let show_tr = prefs.translated
+            && lyrics.as_ref().is_some_and(|ly| ly.lines.iter().any(|l| l.translation.is_some()));
+        // One that lands while its song is on screen fades in under the lines.
+        let tr_in = motion::arrive(
+            "lyrics-translation",
+            show_tr,
+            motion::normal(cx),
+            &motion::enter(cx),
+            window,
+            cx,
+        );
         let fill = prefs.fill;
         // A guess only matters where words light one by one.
         let guessing = prefs.guess && fill != Fill::Line;
@@ -1020,7 +1108,7 @@ impl Render for LyricsView {
                                 .mt_1()
                                 .font_weight(FontWeight::NORMAL)
                                 .italic()
-                                .opacity(0.8)
+                                .opacity(0.8 * tr_in)
                                 .child(tr.to_owned()),
                         );
                     }
@@ -1121,6 +1209,7 @@ impl Render for LyricsView {
                                 .text_size(px(12. * prefs.size))
                                 .italic()
                                 .text_color(muted)
+                                .opacity(tr_in)
                                 .child(words("translation", tr))
                         }))
                 }))
@@ -1129,10 +1218,17 @@ impl Render for LyricsView {
 
         // Its own view: the lyrics redraw every frame of a sweep, the footer only when it changes.
         let footer = (has_song && !loading && !self.bare).then(|| {
-            div().flex_none().mt_3().h(px(35.)).child(
-                AnyView::from(self.footer.clone())
-                    .cached(gpui::StyleRefinement::default().size_full()),
-            )
+            let failed = failed.map(|e| self.translation_failed(e, window, cx));
+            div()
+                .relative()
+                .flex_none()
+                .mt_3()
+                .h(px(35.))
+                .child(
+                    AnyView::from(self.footer.clone())
+                        .cached(gpui::StyleRefinement::default().size_full()),
+                )
+                .children(failed)
         });
         let drop_wash = cx.theme().primary.opacity(0.06);
         div()

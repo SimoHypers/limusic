@@ -30,10 +30,11 @@ pub(super) use file::lyric_file;
 
 use super::{Look, Prefs};
 use crate::i18n::{t, tf};
-use crate::model::{NowLyrics, Playback, Queue};
+use crate::model::{NowLyrics, Playback, Queue, Translating};
 use crate::theme;
+use crate::ui::settings::{translate, Tab};
 use crate::ui::widgets::{button, icon, icon_button};
-use crate::ui::{engine, karaoke, motion, toast};
+use crate::ui::{engine, karaoke, motion, nav, toast};
 
 /// One step of the timing nudge. A quarter second is under what anyone hears as early.
 const STEP_MS: i64 = 250;
@@ -99,6 +100,8 @@ pub struct Footer {
     /// The source picker and the display popover.
     open: bool,
     size_open: bool,
+    /// The offer to translate, on the Translation pill while that is switched off.
+    offer_open: bool,
     /// The display popover's content, made as it opens so its sample line plays from the start.
     look: Option<Entity<Look>>,
     providers: Vec<ProviderInfo>,
@@ -163,6 +166,7 @@ impl Footer {
                     this.shown_for = id;
                     this.open = false;
                     this.size_open = false;
+                    this.offer_open = false;
                     this.query = None;
                     this.search_open = false;
                     this.answers_for.clear();
@@ -187,6 +191,7 @@ impl Footer {
             lyrics,
             open: false,
             size_open: false,
+            offer_open: false,
             look: None,
             providers: Vec::new(),
             answers: HashMap::new(),
@@ -417,6 +422,111 @@ impl Footer {
         change(&mut p);
         p.save(&self.state.db);
         cx.set_global(p);
+    }
+}
+
+/// Settings on the translation's rows.
+pub(super) fn open_translation_settings(window: &mut Window, cx: &mut App) {
+    // Out of this view's update: the dialog's rows read the lyrics.
+    window.defer(cx, |window, cx| {
+        let row = Some("settings.playback.translate".into());
+        super::super::open_settings_on(Tab::Playback, row, window, cx);
+    });
+}
+
+impl Footer {
+    /// The Translation pill before anything was ever sent: it opens a card that says what would go
+    /// where, and the button on it switches translating on.
+    fn offer(&self, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let open = self.offer_open;
+        let weak = cx.entity().downgrade();
+        let card = weak.clone();
+        let trigger =
+            pill("lyrics-translate", false, open, cx).tooltip(t("lyrics.translate")).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(icon("TranslateIcon").size(px(14.)).text_color(muted))
+                    .when(!narrow, |d| d.child(t("lyrics.translation"))),
+            );
+        Popover::new("lyrics-translate-offer")
+            .anchor(Anchor::BottomRight)
+            .offset(px(8.))
+            .open(open)
+            .on_open_change(move |open, _, cx| {
+                let open = *open;
+                let _ = weak.update(cx, |f, cx| {
+                    f.offer_open = open;
+                    cx.notify();
+                });
+            })
+            .trigger(trigger)
+            .p_0()
+            .rounded(theme::radius_xl())
+            .content(move |_, _, cx| {
+                let db = &nav::state(cx).db;
+                let to = translate::name(&core_lyrics::translate::target(db));
+                let service = translate::service(db);
+                let (on, settings) = (card.clone(), card.clone());
+                let muted = cx.theme().muted_foreground;
+                div()
+                    .w(px(288.))
+                    .p_4()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(tf("lyrics.translate_into", &[("language", &to)])),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(tf("lyrics.translate_offer", &[("service", &service)])),
+                    )
+                    .child(
+                        div()
+                            .mt_1()
+                            .flex()
+                            .flex_wrap()
+                            .justify_end()
+                            .gap_2()
+                            .child(
+                                button("lyrics-translate-settings")
+                                    .ghost()
+                                    .flex_none()
+                                    .px_3()
+                                    .label(t("lyrics.translate_settings"))
+                                    .on_click(move |_, window, cx| {
+                                        let _ = settings.update(cx, |f, cx| {
+                                            f.offer_open = false;
+                                            cx.notify();
+                                        });
+                                        open_translation_settings(window, cx);
+                                    }),
+                            )
+                            .child(
+                                button("lyrics-translate-on")
+                                    .primary()
+                                    .flex_none()
+                                    .px_3()
+                                    .label(t("lyrics.translate_on"))
+                                    .on_click(move |_, _, cx| {
+                                        let _ = on.update(cx, |f, cx| {
+                                            f.offer_open = false;
+                                            f.set_prefs(|p| p.translated = true, cx);
+                                        });
+                                        translate::switch(true, cx);
+                                    }),
+                            ),
+                    )
+            })
+            .into_any_element()
     }
 }
 
@@ -1269,6 +1379,11 @@ impl Render for Footer {
             lyrics.as_ref().is_some_and(|l| l.lines.iter().any(f))
         };
         let narrow = self.narrow.get();
+        let translating = self.lyrics.read(cx).translating;
+        let translated = can(|l| l.translation.is_some());
+        // Not switched on, and nothing to show: the pill asks first, since the lines go out.
+        let offer = (translating == Translating::Off && !translated && lyrics.is_some())
+            .then(|| self.offer(narrow, cx));
         let toggle = |id: &'static str, name: &'static str, label: &str, hint: &str, on: bool| {
             let hint = hint.to_owned();
             pill(id, on, false, cx).tooltip(t(&hint)).child(
@@ -1280,18 +1395,30 @@ impl Render for Footer {
                     .when(!narrow, |d| d.child(t(label))),
             )
         };
-        let translate = can(|l| l.translation.is_some()).then(|| {
-            toggle(
-                "lyrics-translate",
-                "TranslateIcon",
-                "lyrics.translation",
-                "lyrics.translation_hint",
-                prefs.translated,
-            )
-            .on_click(
-                cx.listener(|this, _, _, cx| this.set_prefs(|p| p.translated = !p.translated, cx)),
-            )
-        });
+        let translate = match translating {
+            _ if lyrics.is_none() => None,
+            _ if offer.is_some() => offer,
+            Translating::Unknown | Translating::Done if !translated => None,
+            _ => {
+                let working = translating == Translating::Working;
+                let hint = match working {
+                    true => "lyrics.translating",
+                    false => "lyrics.translation_hint",
+                };
+                let el = toggle(
+                    "lyrics-translate",
+                    "TranslateIcon",
+                    "lyrics.translation",
+                    hint,
+                    prefs.translated,
+                )
+                .when(working, |b| b.opacity(0.6))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.set_prefs(|p| p.translated = !p.translated, cx)
+                }));
+                Some(el.into_any_element())
+            }
+        };
         let romanize = can(|l| l.romanized.is_some()).then(|| {
             toggle(
                 "lyrics-romanize",

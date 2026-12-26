@@ -190,6 +190,12 @@ impl Db {
                 lyrics     TEXT,
                 fetched_at INTEGER NOT NULL
             );
+            -- Translated lyrics by a hash of their words, the language and the translator
+            -- (`lyrics::translate`): a JSON list with one string for each different line.
+            CREATE TABLE IF NOT EXISTS lyrics_translations (
+                key   TEXT PRIMARY KEY,
+                lines TEXT NOT NULL
+            );
             -- Listening history (#396): one row per play, kept for good. Like `local_playlists`
             -- this is the user's own data, not a cache. `secs` is how long the song was actually
             -- heard (pauses and seeks don't count), and it keeps growing while the song plays on
@@ -908,6 +914,7 @@ impl Db {
         let conn = self.0.lock().unwrap();
         let _ = conn.execute("DELETE FROM stream_url_cache", []);
         let _ = conn.execute(CLEAR_LYRICS, []);
+        let _ = conn.execute("DELETE FROM lyrics_translations", []);
         // Not `import_matches`: which upload a Spotify track became is what an update tells the
         // two playlists apart by, and asking again is a search a track, hours for a long list.
     }
@@ -995,6 +1002,20 @@ impl Db {
             return None; // stale negative result → refetch
         }
         Some((lyrics, fetched_at))
+    }
+
+    pub fn get_translation(&self, key: &str) -> Option<String> {
+        let conn = self.0.lock().unwrap();
+        conn.query_row("SELECT lines FROM lyrics_translations WHERE key = ?1", [key], |r| r.get(0))
+            .ok()
+    }
+
+    pub fn put_translation(&self, key: &str, lines: &str) {
+        let conn = self.0.lock().unwrap();
+        let _ = conn.execute(
+            "INSERT OR REPLACE INTO lyrics_translations(key, lines) VALUES(?1, ?2)",
+            [key, lines],
+        );
     }
 
     /// Restamp a cached lyric without rewriting it. A "no lyrics" verdict keeps its own clock.

@@ -41,9 +41,8 @@ impl Settings {
                     .below(self.blocked_list(cx))],
             ),
             self.lyrics_look(window, cx),
-            Section::new(
-                "settings.sections.lyrics",
-                vec![
+            Section::new("settings.sections.lyrics", {
+                let mut rows = vec![
                     self.sources_row(window, cx),
                     Row::new("settings.playback.lyrics_prefer_words")
                         .hint("settings.playback.lyrics_prefer_words_hint")
@@ -52,8 +51,10 @@ impl Settings {
                             // Cached lyrics outlive the order that produced them.
                             st.db.clear_lyrics_cache()
                         })),
-                ],
-            ),
+                ];
+                rows.extend(self.translate_rows(window, cx));
+                rows
+            }),
             self.karaoke(window, cx),
             Section::new(
                 "settings.sections.advanced",
