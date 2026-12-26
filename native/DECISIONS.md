@@ -3448,6 +3448,38 @@ of the look that a phone has too goes in `linked::wire` and `linked::taken` toge
 values and keeps a copy (a slider) follows `linked::Arrived`. The recent searches are read through `recent::model` and
 changed through `recent::change`, never by the row.
 
+### D159. Limusic's lyrics are rated and reported in the source picker; a lyric file is a source of its own (2026-12-26)
+**Decision:**
+- **Rating is a row of the source picker** (`lyrics/footer/rate.rs`), under Timing: a pill with a thumb up, a thumb
+  down and a flag, each count beside its thumb. It shows only when the lyrics on screen are the revision Limusic has
+  live: a vote on a newer one would land on words the listener has not seen. Unison's row still leads to its own site,
+  which takes the votes, and the other providers take none.
+- **Nobody signs in for it.** The engine makes an anonymous account with the first vote or report.
+- **A vote shows at once** and goes back when the service refuses it. A click while one is on its way is sent after it.
+  Votes belong to a revision: another song, source or revision on screen asks again and drops the late answer.
+- **The author sees the counts** with nothing to press: the service takes no vote or report on one's own lyric.
+- **A report asks for one of four reasons and an optional note**, in the picker, which hides its lower rows meanwhile so
+  the form fits a short window. After it the row says a reviewer will look at it and the flag is gone, for that
+  revision, until the app is restarted.
+- **In a short window the rows under the sources scroll with them** (`SHORT_PX`), or at the smallest one they left no
+  provider in sight. A new row of the picker goes in that group, never pinned.
+- **"From a file" is a row of the picker** (`lyrics/footer/file.rs`), under Automatic: an LRC, enhanced LRC or TTML from
+  this computer, also by dropping it on the lyrics. It is kept for the song like a source picked by hand (provider
+  `file`, pinned), named in the footer by the file's name, and Automatic takes it away. The file's `[offset:]` becomes the
+  Timing nudge. A file that is too large, not UTF-8 or has no timing says which, and the lyrics stay as they were.
+- **Only the listener's own lyrics are saved** as an LRC: their work on Limusic, or a file they loaded. This is the
+  maintainer's rule from the Tauri app (#772): the app hands out no provider's lyrics and no other contributor's. The button
+  is an icon in the footer that is there only then. The file has word times where the lyrics do, and the nudge is in
+  the times, since most players skip the `[offset:]` tag.
+
+**Why:** the Tauri app asked the service twice for the same thing (the picker and the save button), dropped a second
+click on a thumb, hid the counts from the author, offered to report again as soon as the picker was opened anew, saved a
+nudged lyric with its old times, and could load a file only into the editor.
+**Layouts:** the player view, the side panel and theater mode draw the same footer, so all three have both. The mini player
+has no footer: its column is for reading along, and it is too narrow for the picker.
+**Binds:** a view that takes dropped files of its own passes every other file to `files_dropped` (`ui/mod.rs`). Saving
+lyrics that are not the listener's own is the maintainer's call, not a missing feature.
+
 ### D164. One song whose audio server is silent is skipped, a second in a row stops the queue (2026-12-26, maintainer's call)
 **Decision:** a song that got stream URLs and no answer from any of the hosts behind them is skipped like an unavailable
 one. When the next song meets the same silence, the queue stays where it is and says that YouTube's audio servers did not

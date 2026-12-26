@@ -35,6 +35,8 @@
 //! Everything is best-effort: a lyrics failure is never a user error.
 
 use std::collections::BTreeMap;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use futures_util::stream::{FuturesOrdered, StreamExt};
@@ -415,8 +417,109 @@ pub fn lrc_file_name(title: &str, artists: &str) -> String {
         }
         out.push(c);
     }
-    let out = out.trim_end();
-    format!("{}.lrc", if out.is_empty() { "lyrics" } else { out })
+    // A leading dot hides the file on Linux and macOS.
+    let out = out.trim_start_matches(['.', ' ']).trim_end();
+    match out {
+        "" => "lyrics.lrc".into(),
+        _ if windows_device(out) => format!("_{out}.lrc"),
+        _ => format!("{out}.lrc"),
+    }
+}
+
+/// Windows keeps device names for itself, whatever follows the first dot.
+pub fn windows_device(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.as_bytes()[3].is_ascii_digit())
+}
+
+/// `Lyrics::provider` of the listener's own file. Not one of `PROVIDERS`: nothing asks for it.
+pub const FILE: &str = "file";
+/// Past what any song has. The lyrics view lays out every line, so a file of a hundred thousand
+/// short ones would hang it.
+const FILE_MAX_LINES: usize = 2000;
+const FILE_MAX_LINE_BYTES: usize = 2000;
+const FILE_MAX_LINE_WORDS: usize = 500;
+const DAY_MS: u64 = 24 * 3600 * 1000;
+
+/// A lyric file as the lyrics of a song, named after the file. `Err` is a code: `too_large`,
+/// `untimed` (nothing in it to follow the song by) or `unreadable`.
+fn from_file(name: &str, text: &str) -> Result<Lyrics, &'static str> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text); // or `[offset:]` on row one is missed
+    let mut lines = parse_file(text).map_err(|_| "too_large")?;
+    let long = |l: &LyricLine| {
+        l.text.len() > FILE_MAX_LINE_BYTES
+            || l.words.as_ref().is_some_and(|w| w.len() > FILE_MAX_LINE_WORDS)
+    };
+    if lines.len() > FILE_MAX_LINES || lines.iter().any(long) {
+        return Err("too_large");
+    }
+    for l in &mut lines {
+        for w in l.words.iter_mut().flatten() {
+            w.end_ms = w.end_ms.max(w.start_ms);
+            if w.end_ms > DAY_MS {
+                return Err("unreadable");
+            }
+        }
+        if l.time_ms.max(l.end_time_ms).is_some_and(|t| t > DAY_MS) {
+            return Err("unreadable");
+        }
+    }
+    let l = unsync_flat(from_parsed(name, lines).ok_or("untimed")?);
+    if !l.synced {
+        return Err("untimed");
+    }
+    // `[offset:+250]`, the head's nudge: positive shows the lyrics sooner, the reverse of ours.
+    let offset = text.lines().find_map(|l| {
+        l.trim().strip_prefix("[offset:")?.strip_suffix(']')?.trim().parse::<i64>().ok()
+    });
+    let offset_ms = -offset.unwrap_or(0).clamp(-15_000, 15_000);
+    Ok(Lyrics { provider: FILE.into(), pinned: true, offset_ms, ..l })
+}
+
+fn read_file(path: &Path) -> Result<Lyrics, &'static str> {
+    // Never a pipe or a device, which may not end.
+    if !std::fs::metadata(path).is_ok_and(|m| m.is_file()) {
+        return Err("unreadable");
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(FILE_MAX_BYTES as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|_| "unreadable")?;
+    if bytes.len() > FILE_MAX_BYTES {
+        return Err("too_large");
+    }
+    let text = String::from_utf8(bytes).map_err(|_| "not_utf8")?;
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    from_file(&name, &text)
+}
+
+/// The listener's own lyric file (LRC, enhanced LRC, TTML) as a song's lyrics, kept like a source
+/// picked by hand until another is chosen. A file that can't be used changes nothing, and `Err` is
+/// its code: `too_large`, `not_utf8`, `untimed` or `unreadable`.
+pub async fn load_file(state: &AppState, video_id: &str, path: PathBuf) -> Result<Lyrics, String> {
+    let mut l =
+        crate::rt::spawn_blocking(move || read_file(&path)).await.map_err(|_| "unreadable")??;
+    let json = serde_json::to_string(&l).map_err(|e| e.to_string())?;
+    state.db.put_lyrics(video_id, Some(&json), now_secs());
+    crate::romanize::fill(&mut l);
+    Ok(l)
+}
+
+/// Write synced lyrics as an LRC file, timed as they show: a nudge is in the times, since most
+/// players skip the `[offset:]` tag.
+pub fn save_file(lyrics: &Lyrics, path: &Path) -> std::io::Result<()> {
+    let at = |ms: u64| ms.saturating_add_signed(lyrics.offset_ms);
+    let mut lines = lyrics.lines.clone();
+    for l in &mut lines {
+        l.time_ms = l.time_ms.map(at);
+        for w in l.words.iter_mut().flatten() {
+            (w.start_ms, w.end_ms) = (at(w.start_ms), at(w.end_ms));
+        }
+    }
+    std::fs::write(path, to_elrc(&lines))
 }
 
 /// A lyric file's lines for the editor, by the same parsers the providers go through. Empty for
@@ -425,7 +528,8 @@ pub fn parse_file(text: &str) -> Result<Vec<LyricLine>, String> {
     if text.len() > FILE_MAX_BYTES {
         return Err("too_large".into());
     }
-    Ok(parse_lrc_or_ttml(text))
+    // Windows editors put a mark ahead of UTF-8, which would hide the first line's cue.
+    Ok(parse_lrc_or_ttml(text.strip_prefix('\u{feff}').unwrap_or(text)))
 }
 
 /// Nudge a song's timing. Pins what it applies to, so the nudge isn't lost to a reorder that would
@@ -473,6 +577,12 @@ async fn cached_or_fetched(state: &AppState, req: LyricsRequest) -> Option<Lyric
         Some((song, segments)) => on_video(state, &req, song, &segments).await,
         None => fetch(state, req).await,
     };
+    // Picked by hand or loaded from a file while the sources were asked: that stands.
+    let picked = state.db.get_lyrics(&video_id, now, MISS_TTL_SECS).flatten();
+    let picked = picked.and_then(|json| serde_json::from_str::<Lyrics>(&json).ok());
+    if let Some(l) = picked.filter(|l| l.pinned) {
+        return Some(l);
+    }
     if cacheable {
         let json = lyrics.as_ref().and_then(|l| serde_json::to_string(l).ok());
         state.db.put_lyrics(&video_id, json.as_deref(), now);
@@ -1218,7 +1328,9 @@ fn parse_lrc(lrc: &str) -> Vec<LyricLine> {
     for raw in lrc.lines() {
         let mut rest = raw.trim();
         let mut times = Vec::new();
-        while let Some(after) = rest.strip_prefix('[') {
+        // No chorus comes back a hundred times: a row of cues longer than that is a broken file,
+        // and each cue is a copy of the line.
+        while let Some(after) = rest.strip_prefix('[').filter(|_| times.len() < 100) {
             let Some(end) = after.find(']') else { break };
             match parse_lrc_time(&after[..end]) {
                 Some(ms) => {
@@ -1259,7 +1371,8 @@ fn parse_lrc_time(tag: &str) -> Option<u64> {
         }
         None => 0,
     };
-    Some((m * 60 + s) * 1000 + ms)
+    // Past a day it is no cue, and a longer number would overflow the sum.
+    (m <= 24 * 60 && s <= 24 * 3600).then(|| (m * 60 + s) * 1000 + ms)
 }
 
 /// `"3:21"` / `"1:02:03"` → seconds.
@@ -2120,7 +2233,8 @@ fn ttml_transliterations(xml: &str) -> Vec<(String, String, Option<Vec<LyricWord
         pos = tag_end + close;
         if let Some(key) = parse_xml_attr(&block[tag_start..=tag_end], "for") {
             let (text, words) = parse_ttml_spans(inner, None, None);
-            if !text.is_empty() {
+            // Every line with this key gets a copy, so one endless reading would fill the memory.
+            if !text.is_empty() && text.len() <= FILE_MAX_LINE_BYTES {
                 out.push((key, text, words));
             }
         }
@@ -2751,8 +2865,72 @@ mod tests {
         assert_eq!(lrc_file_name("T.N.T.", "AC/DC"), "AC DC - T.N.T..lrc");
         assert_eq!(lrc_file_name("a\nb?", ""), "a b.lrc");
         assert_eq!(lrc_file_name(" ", ""), "lyrics.lrc");
+        assert_eq!(lrc_file_name("...Again", ""), "Again.lrc", "not a hidden file");
+        assert_eq!(lrc_file_name("con", ""), "_con.lrc", "a device on Windows");
+        assert_eq!(lrc_file_name("Con. Air", ""), "_Con. Air.lrc", "whatever follows its dot");
+        assert_eq!(lrc_file_name("Con", "The Band"), "The Band - Con.lrc");
         let long = lrc_file_name(&"😀".repeat(100), "");
         assert!(long.len() <= 255 && long.trim_end_matches(".lrc").chars().all(|c| c == '😀'));
+    }
+
+    #[test]
+    fn a_file_becomes_the_songs_lyrics_and_saves_as_it_shows() {
+        let text = "\u{feff}[ti:Paper Boats]\r\n[offset:-500]\r\n\
+            [00:01.00]<00:01.00>paper <00:01.50>boats<00:02.00>\r\n[00:03.00]down the gutter\r\n";
+        let l = from_file("boats.lrc", text).unwrap();
+        assert_eq!((l.provider.as_str(), l.source.as_str(), l.pinned), (FILE, "boats.lrc", true));
+        assert_eq!(l.lines[0].text, "paper boats", "the mark ahead of the first row is no text");
+        assert_eq!(l.lines[0].words.as_ref().unwrap().len(), 2);
+        assert_eq!(l.offset_ms, 500, "a minus in the file is later, a plus here");
+        let first = "\u{feff}[offset:-500]\n[00:01.00]paper boats\n[00:03.00]down the gutter";
+        let first = from_file("boats.lrc", first).unwrap();
+        assert_eq!(first.offset_ms, 500, "with the mark right ahead of it");
+
+        let dir = std::env::temp_dir().join(format!("limusic-lrc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("out.lrc");
+        save_file(&l, &path).unwrap();
+        let back = read_file(&path).unwrap();
+        assert_eq!(
+            back.lines.iter().map(|l| l.time_ms).collect::<Vec<_>>(),
+            [Some(1500), Some(3500)]
+        );
+        assert_eq!(back.lines[0].words.as_ref().unwrap()[1].start_ms, 2000);
+        assert_eq!(back.offset_ms, 0, "the nudge is in the times");
+        // Earlier than the song's start stops at it.
+        save_file(&Lyrics { offset_ms: -9000, ..l }, &path).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap().lines().last(),
+            Some("[00:00.00]down the gutter")
+        );
+
+        std::fs::write(&path, b"[00:01.00]caf\xe9 lights\n").unwrap();
+        assert_eq!(read_file(&path).unwrap_err(), "not_utf8");
+        std::fs::write(&path, vec![b'a'; FILE_MAX_BYTES + 1]).unwrap();
+        assert_eq!(read_file(&path).unwrap_err(), "too_large");
+        assert_eq!(read_file(&dir).unwrap_err(), "unreadable");
+        assert_eq!(read_file(&dir.join("gone.lrc")).unwrap_err(), "unreadable");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_broken_file_is_refused_with_its_reason() {
+        let no = |text: &str| from_file("x.lrc", text).unwrap_err();
+        for text in ["", "just words\nand more", "[ar:nobody]", "[00:00.00]all\n[00:00.00]at once"]
+        {
+            assert_eq!(no(text), "untimed", "{text}");
+        }
+        // Numbers that would overflow are no cues.
+        assert_eq!(no("[18446744073709551615:00.00]far"), "untimed");
+        assert_eq!(no("[00:18446744073709551615]far"), "untimed");
+        let rows: String = (0..=FILE_MAX_LINES).map(|i| format!("[00:{i}]la\n")).collect();
+        assert_eq!(no(&rows), "too_large");
+        // Cues without end on one row: one line each, and never past the cap.
+        let cues = format!("{}la", "[00:01]".repeat(100_000));
+        assert_eq!(no(&cues), "too_large");
+        assert_eq!(no(&format!("[00:01]a\n[00:02]{}", "la ".repeat(1000))), "too_large");
+        let far = r#"[{"time": 1000, "text": "a"}, {"time": 9000000000, "text": "b"}]"#;
+        assert_eq!(no(far), "unreadable");
     }
 
     #[test]
