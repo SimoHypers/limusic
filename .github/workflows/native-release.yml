@@ -327,7 +327,10 @@ jobs:
           node-version: 20
 
       # The npm CLI ships a prebuilt binary; `cargo install tauri-cli` would compile it. The same
-      # pin as the Tauri release workflows.
+      # pin as the Tauri release workflows. A step of its own: installing runs without the key.
+      - name: Install the signer
+        run: npm install -g "@tauri-apps/cli@2.11.5"
+
       - name: Sign
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -337,7 +340,6 @@ jobs:
           if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
             echo "::error::TAURI_SIGNING_PRIVATE_KEY is not set: no signature, no update"; exit 1
           fi
-          npm install -g "@tauri-apps/cli@2.11.5"
           # The three the updater takes; the .dmg is only downloaded.
           for f in "$APPIMAGE" "$SETUP" "$APPTAR"; do
             tauri signer sign "$f"
