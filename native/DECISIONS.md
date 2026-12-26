@@ -3421,3 +3421,25 @@ of switches would not show an order that runs sideways; a copy of the bar is how
 later shows by itself. A new icon is an `Item`, drawn in `Shell::bar_item`; one that reports something shows only while it
 is on (`Item::is_service`) unless the listener wants it always. The top bar comes as D77 left it: a new `Item` that is not
 part of that starts under Add to the bar.
+
+### D163. An import from another scrobbler means the same here, or stays behind with its reason (2026-12-26)
+**Decision:** Settings › Scrobbling imports Pano Scrobbler's export (today's and the older `edits` / `regex_edits` one) and
+Web Scrobbler's three (edited tracks, regex edits, blocked tags). `crates/core/src/scrobble_import.rs` reads them, from the
+two projects' source as the format; the window only shows what it says.
+- **Nothing is bent.** Patterns go through `translate`, from Java's or JavaScript's syntax to Rust's: what compiles in both but
+  means something else (`a++`, `\w` in JavaScript, a `[` in a class, `\<`) is rewritten or refused. What this app has no word
+  for (a rule on several fields, for other apps only, one that blocks or stops the rules after it, the album artist, emptying an
+  album) is left out and listed with its name under the reason.
+- **Asked first.** The dialog's counts come from the merge that will write (`Import::merge`), run on a copy. What came from the
+  file goes after the listener's own; where both have an edit for one song, theirs stays unless they turn the switch on.
+- **Limits:** 8 MB, 300 rules (Pano's own), 10,000 edits, 1,000 characters an entry, 1 MB a compiled pattern. The regex crate
+  matches in linear time, so no pattern can hang; the last limit is for the time one takes to build.
+- **Dropped on the window**, a `.json` is read before the Spotify import sees it: nothing but its contents tells the two apart.
+  Any drop right after a key press was lost (GPUI, keyboard modality); the vendored `gpui-fast` has a line for it, marked LIMUSIC.
+**Known difference:** an edit is final here, so rules do not run on an edited song, as Pano's do. An extraction that names no
+album keeps YouTube's, where Pano drops the player's.
+**Why:** a rule that quietly does something else writes wrong names into a public profile, which Last.fm has no way to undo. The
+Tauri app's import wrote at once and gave one count for all it had left out.
+**Binds:** a new kind of entry is imported when it does here what it did there, and otherwise gets a `Why` and its words. A new
+field in the scrobbling config is changed through `Settings::scrob_set`: the preview is worked out again only when it counts a
+change.

@@ -622,7 +622,10 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Discord settings tab with every option and a live card preview (b9cfa090)
 - [x] Scrobbling tab: Last.fm and ListenBrainz sign-in, options, rules, edits, live preview
       (319ac7e0)
-- [ ] Scrobbling: import rules and edits from Pano Scrobbler and Web Scrobbler files
+- [x] Scrobbling: import rules, edits and blocks from Pano Scrobbler and Web Scrobbler files, picked
+      or dropped, shown and asked about before anything is written (D163). Past the Tauri app: Pano's
+      older exports, Web Scrobbler's blocked tags, what cannot come over named with its reason, and
+      several rules it read wrong (order, first match only, `$1st`, JavaScript's `\w`)
 - [ ] Scrobbling: counts grouped by the language ("1,234 scrobbles"), as Stats lacks too
 - [x] Sidebar Discord entry (653883bb)
 

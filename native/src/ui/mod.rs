@@ -626,7 +626,7 @@ pub(super) fn open_backup_settings(cx: &mut App) {
         if let Some(w) = cx.active_window() {
             let _ = w.update(cx, |_, window, cx| {
                 let land = Some("settings.data.auto_backup".into());
-                open_settings_on(settings::Tab::Data, land, window, cx)
+                open_settings_on(settings::Tab::Data, land, window, cx);
             });
         }
     });
@@ -634,12 +634,12 @@ pub(super) fn open_backup_settings(cx: &mut App) {
 
 /// Settings on one of its tabs (the titlebar's Discord and Last.fm menus).
 fn open_settings_at(tab: settings::Tab, window: &mut Window, cx: &mut App) {
-    open_settings_on(tab, None, window, cx)
+    open_settings_on(tab, None, window, cx);
 }
 
 /// Settings on Playback, scrolled to karaoke and lit (`openKaraokeSettings`).
 pub(super) fn open_karaoke_settings(window: &mut Window, cx: &mut App) {
-    open_settings_on(settings::Tab::Playback, Some(settings::KARAOKE.into()), window, cx)
+    open_settings_on(settings::Tab::Playback, Some(settings::KARAOKE.into()), window, cx);
 }
 
 /// Settings on `tab`, scrolled to the row whose title key is `land`, as a search hit lands.
@@ -648,11 +648,9 @@ fn open_settings_on(
     land: Option<SharedString>,
     window: &mut Window,
     cx: &mut App,
-) {
-    let shell = cx.try_global::<Main>().and_then(|m| m._shell.as_ref()).map(|(s, _)| s.clone());
-    if let Some(shell) = shell {
-        shell.update(cx, |s, cx| s.open_settings(tab, land, window, cx));
-    }
+) -> Option<Entity<settings::Settings>> {
+    let shell = cx.try_global::<Main>().and_then(|m| m._shell.as_ref()).map(|(s, _)| s.clone())?;
+    Some(shell.update(cx, |s, cx| s.open_settings(tab, land, window, cx)))
 }
 
 /// The engine's state as the window sees it, kept current by the event pump in [`open`].
@@ -1331,7 +1329,7 @@ impl Shell {
         land: Option<SharedString>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Entity<settings::Settings> {
         let (shell, win) = (cx.entity().downgrade(), window.window_handle());
         let redraw = move |cx: &mut App| {
             let shell = shell.clone();
@@ -1342,7 +1340,7 @@ impl Shell {
                 });
             });
         };
-        settings::open(self.state.clone(), redraw, tab, land, window, cx);
+        settings::open(self.state.clone(), redraw, tab, land, window, cx)
     }
 
     /// Make every view again, for a new language: strings stored when a view was made (input
@@ -1429,11 +1427,12 @@ impl Shell {
             .bg(bg)
             .text_color(fg)
             .track_focus(&self.focus)
-            // A Limusic backup dropped anywhere opens its restore; the Spotify export, one of its
-            // files or a CSV opens the import (`handleImportDrop`).
+            // A Limusic backup dropped anywhere opens its restore, another scrobbler's export
+            // Settings on it; the Spotify export, one of its files or a CSV opens the import
+            // (`handleImportDrop`).
             .on_drop(|paths: &gpui::ExternalPaths, window, cx| {
                 if !backup::dropped(paths, window, cx) {
-                    import::dropped(paths, window, cx)
+                    settings::scrobble_dropped(paths, window, cx, import::dropped)
                 }
             })
             // The editor's F/J, armed by the interceptor: tapped here, where `is_held` is known.

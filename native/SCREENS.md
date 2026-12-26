@@ -97,6 +97,7 @@ the pinned crate.
 | `TrackColumns` and a row's `columns` | `RowOpts.columns: Some(tracks::Cells)`: the row lays out as the header does (`tracks::share` for the title's 4 parts and the album's 3, fixed cells by `Col::width`, `tracks::END_W` for the length and ⋯, both always shown). The choice is `columns::chosen(cx)`, one `Set` for every list; a page shows `columns::fit(available.and(chosen), list width)` (`DetailPage::columns_header`). Such a row is the table: bold title, the saved and liked marks after it, artist and album links (D67) |
 | `SavedInPlaylists` (the saved mark) | `rating::saved_in(song, cx)` from the index `Ratings` loads; a write to a playlist calls `rating::reindex` (D67) |
 | A card the engine names in English (On Repeat, a playlist on this machine: "12 songs") | `model::relabel` as it enters `Library` (`apply_playlists`, `set_local`), the way the web's `api.ts` rewords it; never at draw time (D108) |
+| Another scrobbler's export (`importScrobbleFile`) | Core's `scrobble_import` (`read_file`, `Import::merge`); `settings::scrobble_dropped` for a drop on the window, which hands on what is not one (D163) |
 | A playlist file (`.m3u`, `.m3u8`) | `playlists::pick_file` / `import_file` (offline, the engine's `m3u`), `is_playlist_file` for a drop; export from the page's ⋮ (`playlists::owner_items`) (D108) |
 | A list's sort (`$lib/sort`) | `ui/sort.rs`: `sort::order` for what is ordered here, `persisted`/`stored_exactly` for what YouTube keeps; rows are `Row::Track(place in the list)` built in `order()`, so ticks and removes keep working under a sort |
 | Track selection (`trackSelection`, `TrackSelectButton`, `TrackSelectionBar`) | `select::Selection` (by the song's place in the page's list), `select::toggle_button`, `select::bar`; rows draw their box from `RowOpts.select`, and `on_play` gets the `ClickEvent` for Shift (album and playlist pages). In a narrow column (the queue, `QueueList::select_tools`) the actions take the place of the column's own row of buttons, never `select::bar`: at 320 px that one wraps into three rows over the list. A list that changes under its ticks moves them with `Selection::remap`, fades included. A row takes `Selection::tick(row, above, below, shown)`, which joins ticked neighbours into one shape. Remove is `select::remove_button` (the icon grows into its question), a row of buttons that comes and goes is `select::unfold` |
@@ -976,3 +977,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A zoom inside a frame takes its bounds from `widgets::zoomed`.** `paint_image` rounds the visible part's
   start and its width to whole texels apart from each other, so a picture grown about its middle by hand
   sways back and forth by half a texel; `zoomed` cuts the same whole number off both sides (2026-12-25).
+- **What counts as "did it change" is a counter, not the data.** Settings' scrobbling preview wrote the whole config to JSON on
+  each draw to hash it; with an import's thousands of edits that is megabytes a frame. `scrob_set` counts instead, and the edits
+  list borrows them (2026-12-26).
+- **After a key press nothing is hovered, a drop target included.** GPUI's `is_hovered` is false in keyboard modality, and
+  `on_drop` asks it: a file dropped right after Enter did nothing, with no error. The vendored `window.rs` counts a dragged file
+  as the pointer now; code of your own that must work after a key asks the bounds, not `is_hovered` (D163, 2026-12-26).
