@@ -2543,11 +2543,14 @@ faint wash; one among outline buttons is the kit's outline danger. An icon alone
 (`widgets::danger_icon`), such as the bin on every row of a list, stays muted at rest and turns red
 under the pointer, so a column of them is not a column of red. The step that commits (a dialog's
 OK, an armed second click) is the kit's filled `danger()`, and the dialog's icon is red. Red: Delete
-playlist, folder, comment, preset, voice model, lyric line; Remove from playlist, queue, library
-(where the library lists it), folder; Clear the queue, a line's timing, listening stats; Remove
+playlist, folder, comment, preset, voice model, lyric line; Remove from playlist, library
+(where the library lists it), folder; Remove several from the queue; Clear the queue, a line's timing, listening stats; Remove
 cover; kick a listener. Not red: the off half of a toggle that sits in the same place (Remove from
 library on a card or page, unlike, Remove from shortcuts, unpin, unblock), sign out, leave, and
 clearing what is only a field, the selection, the cache, notifications or recent searches.
+Remove from queue in a song's menu is not red either, and sits with Play next and Add to queue
+(2026-12-26, maintainer): nothing kept is lost, and with Remove from this playlist under it (#1049)
+two red entries said the same thing about two very different actions.
 Removing an account from the switcher keeps its muted dialog: red there reads as "delete your
 Google account".
 **Why:** the maintainer noticed Delete and Remove looked like every other entry and asked for

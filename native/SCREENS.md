@@ -280,7 +280,8 @@ the pinned crate.
     labelled button is `.custom(widgets::danger(cx))` (among outline buttons, `.danger().outline()`);
     a bin or cross on every row is `.custom(widgets::danger_icon(muted, cx))`, red only under the
     pointer. The step that commits stays the filled `.danger()`. The off half of a toggle (unlike,
-    Remove from shortcuts) and clearing a field or the selection stay as they are.
+    Remove from shortcuts), Remove from queue in a song's menu and clearing a field or the selection
+    stay as they are. A song's menu has one red entry at most: the one that loses something kept.
 
 ## 5. Recipe: porting a page
 

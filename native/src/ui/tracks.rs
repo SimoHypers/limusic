@@ -109,6 +109,16 @@ pub fn track_menu(
         menu = menu.item(strip(song, songs.clone(), cx)).separator();
     }
     menu = playlist_rows(menu, songs.clone(), window, cx).separator();
+    // Not red: it only changes what plays next, and red is for what leaves your playlist (D125).
+    let unqueue = |ix: usize| {
+        item(
+            &t("player.remove_from_queue"),
+            "Delete02Icon",
+            Rc::new(move |cx| {
+                nav::run(cx, move |st| Box::pin(async move { st.remove_from_queue(ix).await }))
+            }),
+        )
+    };
     if !matches!(from, From::Bar) {
         let (s, s2) = (songs.clone(), songs);
         menu = menu
@@ -122,6 +132,9 @@ pub fn track_menu(
                 "ArrowDownWideNarrowIcon",
                 Rc::new(move |cx| nav::enqueue(cx, s2.clone(), false, None, None)),
             ));
+        if let From::Queue(ix, None) = &from {
+            menu = menu.item(unqueue(*ix));
+        }
     }
     if !local {
         let s = song.clone();
@@ -231,18 +244,9 @@ pub fn track_menu(
                 }),
         );
     }
-    if let From::Queue(ix, _) = &from {
-        let ix = *ix;
-        menu = menu.item(
-            item(
-                &t("player.remove_from_queue"),
-                "Delete02Icon",
-                Rc::new(move |cx| {
-                    nav::run(cx, move |st| Box::pin(async move { st.remove_from_queue(ix).await }))
-                }),
-            )
-            .danger(true),
-        );
+    // Among several ticked, Play next and Add to queue take them all and this only its row: apart.
+    if let From::Queue(ix, Some(_)) = &from {
+        menu = menu.item(unqueue(*ix));
     }
     // Playing from your playlist: out of that too (#1049). Not among several ticked, where it would
     // read as all of them.
