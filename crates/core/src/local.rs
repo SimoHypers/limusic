@@ -158,10 +158,15 @@ pub fn scan(db: &Db, covers_dir: &Path) -> LocalLibrary {
             let path = file.to_string_lossy().to_string();
             let mtime = mtime_of(file);
             found.insert(path.clone());
-            if !reparse && known.get(&path) == Some(&mtime) && !broken.contains(path.as_str()) {
-                return; // unchanged since the last scan
+            let unchanged = !reparse && known.get(&path) == Some(&mtime);
+            if unchanged && !broken.contains(path.as_str()) {
+                return;
             }
-            fresh.push(read_track(file, &path, mtime, covers_dir));
+            let tagged = lofty::probe::Probe::open(file).ok().and_then(|p| p.read().ok());
+            if unchanged && tagged.is_none() {
+                return; // read once, not right now: keep what it said, the next scan tries again
+            }
+            fresh.push(read_track(file, tagged, &path, mtime, covers_dir));
         });
     }
     // One transaction for the whole scan: a per-file INSERT is a per-file fsync, which turns a
@@ -238,8 +243,13 @@ fn mtime_of(path: &Path) -> i64 {
 /// lofty can't parse at all is still listed from its filename — mpv plays far more formats than
 /// any tag reader understands, and a track that silently never appears is worse than one with a
 /// thin label.
-fn read_track(file: &Path, path: &str, mtime: i64, covers_dir: &Path) -> LocalTrack {
-    let tagged = lofty::probe::Probe::open(file).ok().and_then(|p| p.read().ok());
+fn read_track(
+    file: &Path,
+    tagged: Option<lofty::file::TaggedFile>,
+    path: &str,
+    mtime: i64,
+    covers_dir: &Path,
+) -> LocalTrack {
     let duration_secs =
         tagged.as_ref().map(|t| t.properties().duration().as_secs() as i64).unwrap_or(0);
     let tag = tagged.as_ref().and_then(|t| t.primary_tag().or_else(|| t.first_tag()));
@@ -976,6 +986,19 @@ mod tests {
         std::fs::write(rows[0].cover.as_ref().unwrap(), b"").unwrap();
         rows[1].title = "Not read again".into();
         db.put_local_tracks(&rows);
+
+        // A song that can't be read just now keeps what its tags said.
+        let song = Path::new(&good[0].path);
+        let (bytes, at) =
+            (std::fs::read(song).unwrap(), song.metadata().unwrap().modified().unwrap());
+        let write = |data: &[u8]| {
+            std::fs::write(song, data).unwrap();
+            std::fs::File::options().write(true).open(song).unwrap().set_modified(at).unwrap();
+        };
+        write(b"");
+        scan(&db, &covers);
+        assert_eq!(db.local_tracks(None)[0].album, "Broken", "not the folder's name");
+        write(&bytes);
 
         let lib = scan(&db, &covers);
         assert_eq!(lib.songs[0].thumbnail, Some(cover));
