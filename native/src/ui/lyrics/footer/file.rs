@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use gpui::{App, Context, ExternalPaths, PathPromptOptions, Window};
+use gpui::{Context, ExternalPaths, PathPromptOptions, Window};
 use innertube::SongItem;
 use limusic_core::{limusic, lyrics as core_lyrics};
 
