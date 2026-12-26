@@ -38,6 +38,7 @@ mod import;
 mod karaoke;
 mod keys;
 mod library;
+mod linked;
 mod lyrics;
 mod mini;
 pub mod motion;
@@ -167,6 +168,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     let account = account::init(cx);
     together::init(cx);
     devices::init(cx);
+    linked::init(cx);
     sleep::init(cx);
     output::init(&state, cx);
     episode::init(&state, cx);
@@ -300,6 +302,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                     settings::scrobbling_event(&name, &v, cx);
                     together::on_event(&name, &v, cx);
                     devices::on_event(&name, &v, cx);
+                    linked::on_event(&name, &v, cx);
                     sleep::on_event(&name, &v, cx);
                     output::on_event(&name, cx);
                     karaoke::on_event(&name, &v, cx);

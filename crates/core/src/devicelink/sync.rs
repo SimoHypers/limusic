@@ -89,7 +89,9 @@ impl LinkSession {
         self.db.get_setting(MATCH_THEME).as_deref() == Some("true")
     }
 
-    fn theme_at(&self) -> i64 {
+    /// When the look here was last changed, here or on the device it came from. One that arrives
+    /// late (`link-sync-theme`) is known by it.
+    pub fn theme_at(&self) -> i64 {
         self.db.get_setting(THEME_AT).and_then(|s| s.parse().ok()).unwrap_or(0)
     }
 
@@ -229,8 +231,18 @@ impl LinkSession {
             }
             "sync_theme" if self.match_theme() => {
                 let at = a.get("at_ms").and_then(Value::as_i64).unwrap_or(0);
-                if at > self.theme_at() {
-                    self.db.set_setting(THEME_AT, &at.to_string());
+                let newer = {
+                    let mut s = self.sync();
+                    let newer = at > self.theme_at();
+                    if newer {
+                        self.db.set_setting(THEME_AT, &at.to_string());
+                        // Ours is the old look until the window has put this one on. A device that
+                        // says hello in between would keep the old one under the new stamp.
+                        s.look = None;
+                    }
+                    newer
+                };
+                if newer {
                     let _ = self.app.emit("link-sync-theme", a);
                 }
             }
@@ -349,7 +361,9 @@ impl LinkSession {
         let first = {
             let mut s = self.sync();
             if user {
-                self.db.set_setting(THEME_AT, &now_ms().to_string());
+                // Past the look it replaces: a device whose clock runs ahead would turn this one down.
+                let at = now_ms().max(self.theme_at().saturating_add(1));
+                self.db.set_setting(THEME_AT, &at.to_string());
             }
             s.look.replace(look).is_none()
         };
@@ -520,6 +534,97 @@ mod tests {
             play_to_wire(1, 1, plain).unwrap()["song"]["artists"],
             json!([{ "name": "Me & You", "id": "UCme" }])
         );
+    }
+
+    /// A link in a room with `others`, all of them online and matching the look, what it emits and
+    /// what it sends.
+    #[allow(clippy::type_complexity)]
+    fn matching(
+        others: &[&str],
+    ) -> (
+        std::sync::Arc<LinkSession>,
+        std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        tokio::sync::mpsc::UnboundedReceiver<ClientMessage>,
+    ) {
+        struct Window(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+        impl crate::host::Frontend for Window {
+            fn emit_json(&self, event: &str, _: String) {
+                self.0.lock().unwrap().push(event.into());
+            }
+        }
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let db =
+            std::sync::Arc::new(crate::db::Db::open(std::path::Path::new(":memory:")).unwrap());
+        db.set_setting(MATCH_THEME, "true");
+        let (link, _) = LinkSession::new(crate::host::App::new(Window(seen.clone())), db);
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        {
+            let mut inner = link.lock();
+            inner.joined = true;
+            inner.outbound = Some(tx);
+            let user = |id: &&str| {
+                serde_json::from_value(json!({
+                    "user_id": id, "username": id, "is_host": false, "is_connected": true,
+                }))
+                .unwrap()
+            };
+            inner.room.users = others.iter().map(user).collect();
+        }
+        for id in others {
+            let heard = Heard { history: false, searches: false, theme: true };
+            link.sync().heard.insert(id.to_string(), heard);
+        }
+        (link, seen, rx)
+    }
+
+    fn sent(
+        rx: &mut tokio::sync::mpsc::UnboundedReceiver<ClientMessage>,
+    ) -> Vec<(String, String, i64)> {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|m| match m {
+                ClientMessage::Remote { action, to } if action["kind"] == "sync_theme" => Some((
+                    to.unwrap(),
+                    action["theme"].as_str().unwrap().into(),
+                    action["at_ms"].as_i64().unwrap(),
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_newest_look_wins_and_goes_on_under_its_own_time() {
+        let (link, seen, mut rx) = matching(&["phone", "pc"]);
+        link.sync_look_changed(json!({ "theme": "default" }), false);
+        sent(&mut rx);
+        let look =
+            |theme: &str, at: i64| json!({ "kind": "sync_theme", "theme": theme, "at_ms": at });
+
+        link.on_sync("phone", &look("neon", 50));
+        link.on_sync("pc", &look("breeze", 40));
+        link.on_sync("phone", &look("neon", 50));
+        let themes = seen.lock().unwrap().iter().filter(|e| *e == "link-sync-theme").count();
+        assert_eq!((themes, link.theme_at()), (1, 50), "an older look and a repeat change nothing");
+
+        // Before the window has it on, a device that asks gets nothing rather than the old look.
+        link.on_sync("pc", &json!({ "kind": "sync_hello", "theme": true }));
+        assert!(sent(&mut rx).is_empty());
+        link.sync_look_changed(json!({ "theme": "neon" }), false);
+        let out = sent(&mut rx);
+        assert_eq!(out.len(), 2);
+        assert!(out.iter().all(|(_, theme, at)| theme == "neon" && *at == 50), "{out:?}");
+        // The same look again, not by hand: kept, not sent.
+        link.sync_look_changed(json!({ "theme": "neon" }), false);
+        assert!(sent(&mut rx).is_empty());
+    }
+
+    #[test]
+    fn a_change_here_beats_a_clock_that_runs_ahead() {
+        let (link, _, mut rx) = matching(&["phone"]);
+        let ahead = now_ms() + 3_600_000;
+        link.on_sync("phone", &json!({ "kind": "sync_theme", "theme": "neon", "at_ms": ahead }));
+        link.sync_look_changed(json!({ "theme": "breeze" }), true);
+        assert_eq!(sent(&mut rx), [("phone".into(), "breeze".into(), ahead + 1)]);
     }
 
     #[test]

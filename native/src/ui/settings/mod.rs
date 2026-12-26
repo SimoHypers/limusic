@@ -256,6 +256,11 @@ impl Settings {
             ),
             cx.observe(&karaoke, |_, _, cx| cx.notify()),
             cx.observe_global::<super::updates::Updates>(|_, cx| cx.notify()),
+            // A device linked or unlinked, Match switched, and a look that came with it.
+            cx.observe(&super::devices::model(cx), |_, _, cx| cx.notify()),
+            cx.observe_global_in::<super::linked::Arrived>(window, |this, window, cx| {
+                this.follow_look(window, cx)
+            }),
             // A hotkey's status, a press lighting its row, a recording.
             cx.observe(&super::hotkeys::entity(cx), |_, _, cx| cx.notify()),
             // A recording left running when the dialog goes keeps the keys let go: give them back.

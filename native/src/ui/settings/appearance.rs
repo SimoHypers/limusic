@@ -28,13 +28,13 @@ use super::super::now::{
     TABBED_KEY,
 };
 use super::super::tracks::Hi;
-use super::super::{customize, motion, nav::Ui, room, toast, widgets, Panels};
+use super::super::{customize, devices, motion, nav::Ui, room, toast, widgets, Panels};
 use super::rows::{self, Row, Section};
 use super::{redraw, Settings};
 use crate::appicon;
 use crate::i18n::{t, tf};
 use crate::model::{HIDE_LIKED_KEY, HIDE_REPEAT_KEY};
-use crate::theme::{self, hsv_rgb, rgb_hsv, Custom};
+use crate::theme::{self, hsv_rgb, rgb_hsv, Custom, SYSTEM};
 
 const MODES: [(&str, &str, &str); 3] = [
     ("light", "settings.themes.mode_light", "Sun01Icon"),
@@ -66,9 +66,6 @@ pub(super) const APP_ICON_HINT: &str = if cfg!(target_os = "macos") {
 } else {
     "settings.themes.app_icon_hint_native"
 };
-
-/// The system's face in the font lists, kept under this name (`theme::family` reads it).
-const SYSTEM: &str = "System";
 
 /// The picker's square, in pixels: fixed, so the marker needs no measuring.
 const SQUARE: (f32, f32) = (224., 128.);
@@ -285,13 +282,26 @@ impl Settings {
             set_theme(&st, theme::MODE_KEY, id, cx);
             redraw(&view, cx);
         });
-        let theme_rows = vec![
+        let mut theme_rows = vec![
             Row::new("settings.sections.theme").untitled().below(self.presets(cx)),
             Row::new("settings.themes.mode")
                 .hint("settings.themes.mode_hint")
                 .wide_desc()
                 .below(div().flex().child(mode)),
         ];
+        let link = devices::model(cx);
+        let link = link.read(cx);
+        if link.linked() {
+            let (st, on) = (self.state.clone(), link.matches_look());
+            theme_rows.push(
+                Row::new("settings.themes.match")
+                    .hint("settings.themes.match_hint_any")
+                    .wide_desc()
+                    .control(rows::switch("match-look", on, move |on, _, _| {
+                        st.link.sync_set_match_theme(on)
+                    })),
+            );
+        }
 
         let saved = theme::custom();
         // While a song's cover colours the app, the swatches do not show: say so (the web's note).
@@ -470,6 +480,20 @@ impl Settings {
         self.look.draft = Draft::default();
         self.look.tint.update(cx, |s, cx| s.set_value(p.hue, window, cx));
         self.look.radius.update(cx, |s, cx| s.set_value(p.radius / 16., window, cx));
+    }
+
+    /// Another device's look was put on: the sliders and the font fields show it.
+    pub(super) fn follow_look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let custom = theme::custom();
+        for (f, mine) in self.look.fonts.iter_mut().zip([custom.sans, custom.heading]) {
+            f.custom = mine.as_ref().is_some_and(|m| !choices().contains(m));
+            f.typed += 1;
+            let name = mine.filter(|_| f.custom).unwrap_or_default();
+            f.input.update(cx, |s, cx| s.set_value(name, window, cx));
+        }
+        self.look.close_popups();
+        self.reseat(window, cx);
+        cx.notify();
     }
 
     /// The icon the app wears (#173): Limusic's, or a picture of the user's.

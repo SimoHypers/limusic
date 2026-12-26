@@ -34,6 +34,7 @@ use crate::theme;
 
 mod board;
 mod browse;
+pub(super) mod recent;
 mod top;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -260,7 +261,7 @@ pub struct SearchPage {
     width: f32,
     head_h: f32,
     field_w: Rc<Cell<f32>>,
-    recents: browse::Recents,
+    recents: recent::Recents,
     /// Moods & Genres: none until asked for, which waits for the page to show without a search.
     moods: Option<Vec<MoodSection>>,
     moods_asked: bool,
@@ -303,9 +304,11 @@ impl SearchPage {
                     cx.notify();
                 }
             }),
+            // Searches from a linked device show here at once, as the ones made here do.
+            cx.observe(&recent::model(cx), |this, _, cx| this.follow_recents(cx)),
         ];
         let now = playback.read(cx).now.as_ref().map(|s| s.video_id.clone());
-        let recents = browse::Recents::load(&state.db);
+        let recents = recent::model(cx).read(cx).clone();
         let art = browse::kept_art(&state.db);
         let mut me = SearchPage {
             state,
@@ -415,7 +418,7 @@ impl SearchPage {
 
     fn land(&mut self, query: String, found: SearchResults, cx: &mut Context<Self>) {
         let first = found.top.first().or(found.songs.first()).cloned();
-        self.note_recent(&query, first.as_ref());
+        recent::change(cx, |r| r.note(&query, first.as_ref(), recent::now()));
         self.found = Some(found);
         self.show_ai = false;
         self.fold();
@@ -991,7 +994,7 @@ impl Host for SearchPage {
     /// same, kept under the name it found.
     fn take_item(&mut self, item: &BrowseItem, cx: &mut Context<Self>) {
         self.typeahead.close();
-        self.note_recent(&item.title, Some(item));
+        recent::change(cx, |r| r.note(&item.title, Some(item), recent::now()));
         cx.notify();
         cards::open_item(item, cx);
     }
