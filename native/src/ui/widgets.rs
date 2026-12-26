@@ -535,7 +535,7 @@ pub(super) fn error_state(
     let (title, body) = if offline {
         (t("errors.offline_title"), t("errors.offline_body"))
     } else {
-        (t("errors.generic_title"), msg.to_owned())
+        (t("errors.generic_title"), super::toast::words(msg))
     };
     div()
         .py_6()

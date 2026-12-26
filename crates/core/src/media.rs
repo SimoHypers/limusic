@@ -10,9 +10,10 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use crate::host::App;
+use crate::state::RepeatMode;
 use souvlaki::{
-    MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig,
-    SeekDirection,
+    MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, MediaRepeat,
+    PlatformConfig, SeekDirection,
 };
 
 /// Update messages: app → media-controls owner thread.
@@ -22,6 +23,7 @@ enum MediaUpdate {
     Duration(f64),
     Playback { playing: bool, pos: f64 },
     Volume(i64), // slider percent, 0-100
+    Modes { shuffle: bool, repeat: RepeatMode },
 }
 
 /// App-side handle to the media-controls thread. Cheap to clone-send into. `None` when the OS
@@ -63,6 +65,11 @@ impl MediaHandle {
 
     pub fn set_volume(&self, volume: i64) {
         let _ = self.tx.send(MediaUpdate::Volume(volume));
+    }
+
+    /// What the system's shuffle and repeat buttons show (Linux and Windows, #871).
+    pub fn set_modes(&self, shuffle: bool, repeat: RepeatMode) {
+        let _ = self.tx.send(MediaUpdate::Modes { shuffle, repeat });
     }
 }
 
@@ -128,6 +135,8 @@ fn run(app: App, hwnd: Option<usize>, rx: std::sync::mpsc::Receiver<MediaUpdate>
     let mut duration: Option<f64> = None;
     #[cfg(target_os = "linux")]
     let mut volume: Option<i64> = None;
+    #[cfg(any(target_os = "linux", windows))]
+    let mut modes: Option<(bool, RepeatMode)> = None;
 
     // `recv` blocks until the sender drops (app shutdown), keeping `controls` alive.
     while let Ok(update) = rx.recv() {
@@ -168,6 +177,21 @@ fn run(app: App, hwnd: Option<usize>, rx: std::sync::mpsc::Receiver<MediaUpdate>
             }
             #[cfg(not(target_os = "linux"))]
             MediaUpdate::Volume(_) => {}
+            // Every queue change comes through here, nearly all with the same two values.
+            #[cfg(any(target_os = "linux", windows))]
+            MediaUpdate::Modes { shuffle, repeat } => {
+                if modes != Some((shuffle, repeat)) {
+                    modes = Some((shuffle, repeat));
+                    let repeat = match repeat {
+                        RepeatMode::Off => MediaRepeat::None,
+                        RepeatMode::All => MediaRepeat::Playlist,
+                        RepeatMode::One => MediaRepeat::Track,
+                    };
+                    let _ = controls.set_modes(shuffle, repeat);
+                }
+            }
+            #[cfg(not(any(target_os = "linux", windows)))]
+            MediaUpdate::Modes { .. } => {}
         }
     }
 }
@@ -243,6 +267,15 @@ pub fn handle_event(app: &App, event: MediaControlEvent) {
             // An MPRIS widget or KDE Connect (#220). Same path as a volume hotkey, which also
             // pushes the new level back: without that the widget snaps to the old one.
             MediaControlEvent::SetVolume(v) => state.change_volume(|_| (v * 100.0).round() as i64),
+            MediaControlEvent::SetShuffle(on) => state.system_shuffle(on).await,
+            MediaControlEvent::SetRepeat(repeat) => {
+                let mode = match repeat {
+                    MediaRepeat::None => RepeatMode::Off,
+                    MediaRepeat::Playlist => RepeatMode::All,
+                    MediaRepeat::Track => RepeatMode::One,
+                };
+                state.set_repeat(mode).await
+            }
             _ => {}
         }
     });

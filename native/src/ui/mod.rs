@@ -275,7 +275,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                     // machine says so too.
                     match (name.as_str(), v["message"].as_str()) {
                         ("playback-error" | "cover-error", Some(m)) => toast::error(cx, m),
-                        ("playback-notice", Some(m)) => toast::info(cx, m.to_owned()),
+                        ("playback-notice", Some(m)) => toast::notice(cx, m),
                         _ => {}
                     }
                     // Someone signed in, out or switched: the library, the likes and every page are

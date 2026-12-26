@@ -8,7 +8,9 @@ use gpui::{
 use gpui_component::notification::Notification;
 use gpui_component::{ActiveTheme as _, Theme, WindowExt as _};
 
-use crate::i18n::t;
+use limusic_core::orchestrator::NOT_OFFERED;
+
+use crate::i18n::{t, tf};
 
 /// The air between the toast and the player bar's card, or the window's foot when nothing plays.
 const AIR: f32 = 12.;
@@ -26,11 +28,26 @@ pub fn error(cx: &mut App, msg: impl AsRef<str>) {
 
 /// `raw` in the listener's language where we know it: a dead connection, or audio servers that stay
 /// silent while the rest of YouTube answers (the engine's `ResolveError::StreamsUnreachable`).
-fn words(raw: &str) -> String {
+pub(super) fn words(raw: &str) -> String {
     if raw.contains("audio servers did not answer") {
         return t("errors.streams_unreachable");
     }
+    if raw.contains(NOT_OFFERED) {
+        return t("errors.not_offered");
+    }
     friendly(raw, &t("errors.unreachable"))
+}
+
+/// What the engine says happened by itself: a song it skipped, a hint about a room.
+pub fn notice(cx: &mut App, msg: &str) {
+    info(cx, notice_words(msg));
+}
+
+fn notice_words(msg: &str) -> String {
+    match msg.strip_prefix(&format!("Skipped ({NOT_OFFERED}): ")) {
+        Some(title) => tf("errors.not_offered_skip", &[("title", title)]),
+        None => msg.to_owned(),
+    }
 }
 
 pub fn success(cx: &mut App, msg: impl Into<SharedString>) {
@@ -191,8 +208,8 @@ fn net_at(raw: &str) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{friendly, words};
-    use crate::i18n::t;
+    use super::{friendly, is_unreachable, notice_words, words, NOT_OFFERED};
+    use crate::i18n::{t, tf};
     use limusic_core::orchestrator::ResolveError;
 
     const OFF: &str = "Offline.";
@@ -224,5 +241,17 @@ mod tests {
             assert_eq!(says(e), t("errors.streams_unreachable"));
         }
         assert_ne!(t("errors.streams_unreachable"), "errors.streams_unreachable");
+    }
+
+    #[test]
+    fn a_country_without_youtube_music_is_said_in_our_words() {
+        let e = ResolveError::NotOffered("abc".into()).to_string();
+        assert_eq!(words(&e), t("errors.not_offered"));
+        assert!(!is_unreachable(&e));
+        // As `emit_skip` writes it.
+        let skipped = notice_words(&format!("Skipped ({NOT_OFFERED}): Song"));
+        assert_eq!(skipped, tf("errors.not_offered_skip", &[("title", "Song")]));
+        assert!(skipped.contains("Song"));
+        assert_eq!(notice_words("Skipped (unavailable): Song"), "Skipped (unavailable): Song");
     }
 }
