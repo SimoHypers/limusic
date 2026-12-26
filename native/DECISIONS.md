@@ -2412,6 +2412,7 @@ first thing `main` reads. Anything that starts the classic app from here goes th
 to take the classic install over, which this beta does not do.
 
 ### D120. The Tauri app's look, pins and saved library come over once; the saved library is a row of the engine (2026-12-19, packet S1)
+Recent searches come over too since D158 (2026-12-26).
 **Decision:** the first start that finds the Tauri app's copy of its webview preferences
 (`auto_backup_web_prefs`, written at every start since 1.6) writes each value this app
 understands into its own `native_` row, never over one already set here, logs what it leaves out
@@ -3421,6 +3422,31 @@ of switches would not show an order that runs sideways; a copy of the bar is how
 later shows by itself. A new icon is an `Item`, drawn in `Shell::bar_item`; one that reports something shows only while it
 is on (`Item::is_service`) unless the listener wants it always. The top bar comes as D77 left it: a new `Item` that is not
 part of that starts under Add to the bar.
+
+### D158. Linked devices share the look and the recent searches, as Limusic 1.6 does (2026-12-26)
+Adds to D99, refines D120.
+**Decision:** Settings › Appearance has "Match my other devices" while a link exists, and recent searches go both ways
+with a device both sides share with (the switch D99 has on each device). The messages are 1.6's and the phone's, unchanged:
+`sync_theme` and `sync_searches` (`limusic_core::devicelink`), read and written in `ui/linked.rs` and `search/recent.rs`.
+- **What the look is:** the preset, the accent, the tint, the roundness and the two bundled faces; null is the preset's
+  own, so matching a device that set none of them clears the ones here. **Light or dark is not on the wire**, nor are a
+  song's colours: each device keeps its own. A face only this computer has goes out as null, and a look that names no
+  face leaves that one where it is; 1.6 dropped it.
+- **No echo:** what is drawn is held against the wire's look as last sent or taken (`linked::Sent`), after every
+  `theme::apply`. Only a difference counts as a change by the listener. So a look put on, light or dark, a cover's colours
+  and the same theme picked again send nothing, and a new way to change the look is covered without calling anything.
+- **Several devices:** the newest look wins on its own time and is passed on under it. From when the engine takes a look
+  until the window has it on, a device that asks gets nothing: it used to get the old look under the new time, and kept it.
+  A change made here is always stamped past the look it replaces, so a device with a fast clock cannot turn it down.
+- **Searches** keep when each was made, the last 50 removals and the last clear, in the row they had
+  (`native_recent_searches`; a plain list from before gets its times once). Per search the latest time wins; a merge that
+  changes nothing sends nothing. Twelve are kept here, 50 on the phone, 10 in 1.6: that settles too. They come over from
+  1.6 with their removals (D120 left them there), or a phone that was away would bring back a list cleared before the move.
+**Why:** 1.6.0 announced it, and someone moving to 2.0 lost it.
+**Binds:** the field names are a contract with installed phones and 1.6 desktops: add a field, never change one. A new part
+of the look that a phone has too goes in `linked::wire` and `linked::taken` together. Something that shows the look's
+values and keeps a copy (a slider) follows `linked::Arrived`. The recent searches are read through `recent::model` and
+changed through `recent::change`, never by the row.
 
 ### D164. One song whose audio server is silent is skipped, a second in a row stops the queue (2026-12-26, maintainer's call)
 **Decision:** a song that got stream URLs and no answer from any of the hosts behind them is skipped like an unavailable

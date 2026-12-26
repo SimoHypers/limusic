@@ -19,16 +19,10 @@ use super::super::hover::{self, Draw, Look};
 use super::super::nav::{self, fetch, Page};
 use super::super::widgets::{cover, icon};
 use super::super::{cards, covers, motion};
-use super::{Host as _, SearchPage};
+use super::{recent, Host as _, SearchPage};
 use crate::i18n::{t, tf};
 use crate::theme;
 
-/// Where a search started from the field is kept, newest first (`personal.searches` in the web
-/// UI, which keeps it in the webview's storage, out of reach here).
-const RECENT_KEY: &str = "native_recent_searches";
-/// What each of them found first, by the search in lower case.
-const FACES_KEY: &str = "native_recent_faces";
-const MAX_RECENT: usize = 12;
 /// What each category's poster shows and when it was fetched ([`Art`]), by its `params`.
 const ART_KEY: &str = "native_mood_art";
 /// A category's first playlists change over weeks: they are fetched again after one.
@@ -107,80 +101,10 @@ fn tile_grid(min: f32, width: f32, n: usize) -> (usize, f32) {
     (cols, w(cols))
 }
 
-/// The searches made here, newest first, and what each found first.
-pub(super) struct Recents {
-    list: Vec<String>,
-    faces: HashMap<String, BrowseItem>,
-}
-
-impl Recents {
-    pub(super) fn load(db: &limusic_core::db::Db) -> Recents {
-        let list = db.get_setting(RECENT_KEY).and_then(|v| serde_json::from_str(&v).ok());
-        let mut list: Vec<String> = list.unwrap_or_default();
-        list.retain(|q| !is_link(q));
-        let faces = db.get_setting(FACES_KEY).and_then(|v| serde_json::from_str(&v).ok());
-        Recents { list, faces: faces.unwrap_or_default() }
-    }
-
-    /// `query` to the front, its runs of spaces collapsed, an earlier copy in any case dropped, at
-    /// most [`MAX_RECENT`], and with `face` what it found. False for a blank one, and for a link: it
-    /// was opened, not searched for.
-    fn note(&mut self, query: &str, face: Option<&BrowseItem>) -> bool {
-        let q = query.split_whitespace().collect::<Vec<_>>().join(" ");
-        if q.is_empty() || is_link(&q) {
-            return false;
-        }
-        let key = q.to_lowercase();
-        self.list.retain(|s| s.to_lowercase() != key);
-        self.list.insert(0, q);
-        self.list.truncate(MAX_RECENT);
-        if let Some(face) = face {
-            self.faces.insert(key, face.clone());
-        }
-        self.prune();
-        true
-    }
-
-    /// Only the searches still listed keep a picture.
-    fn prune(&mut self) {
-        let list: Vec<String> = self.list.iter().map(|q| q.to_lowercase()).collect();
-        self.faces.retain(|q, _| list.contains(q));
-    }
-
-    fn save(&self, db: &limusic_core::db::Db) {
-        db.set_setting(RECENT_KEY, &serde_json::to_string(&self.list).unwrap_or_default());
-        db.set_setting(FACES_KEY, &serde_json::to_string(&self.faces).unwrap_or_default());
-    }
-
-    pub(super) fn is_empty(&self) -> bool {
-        self.list.is_empty()
-    }
-}
-
-fn is_link(query: &str) -> bool {
-    query.starts_with("https://") || query.starts_with("http://")
-}
-
 impl SearchPage {
-    /// A search made, or something opened from its suggestions, with what it found when known.
-    pub(super) fn note_recent(&mut self, query: &str, face: Option<&BrowseItem>) {
-        if self.recents.note(query, face) {
-            self.recents.save(&self.state.db);
-        }
-    }
-
-    fn forget(&mut self, query: &str, cx: &mut Context<Self>) {
-        self.recents.list.retain(|q| q != query);
-        self.recents.prune();
-        self.recents.save(&self.state.db);
-        self.layout();
-        cx.notify();
-    }
-
-    fn clear_recent(&mut self, cx: &mut Context<Self>) {
-        self.recents.list.clear();
-        self.recents.prune();
-        self.recents.save(&self.state.db);
+    /// The recent searches as they are now: changed here, or by a linked device.
+    pub(super) fn follow_recents(&mut self, cx: &mut Context<Self>) {
+        self.recents = recent::model(cx).read(cx).clone();
         self.layout();
         cx.notify();
     }
@@ -196,19 +120,18 @@ impl SearchPage {
             .font_weight(FontWeight::MEDIUM)
             .text_color(muted)
             .hover(move |s| s.text_color(fg))
-            .on_click(cx.listener(|this, _, _, cx| this.clear_recent(cx)))
+            .on_click(|_, _, cx| recent::change(cx, |r| r.clear(recent::now())))
             .child(t("search.clear_recent"));
         let head = cards::heading(t("search.recent"), Some("Clock01Icon"), None, cx)
             .child(div().flex_1().min_w_6())
             .child(clear);
-        let pills = self.recents.list.iter().enumerate().map(|(i, q)| {
-            let face = self.recents.faces.get(&q.to_lowercase());
+        let pills = self.recents.list().enumerate().map(|(i, (q, face))| {
             let id: ElementId = ("recent", i).into();
-            let (copy, copied) = (q.clone(), face.cloned());
+            let (copy, copied) = (q.to_owned(), face.cloned());
             let draw: Draw = Rc::new(move |look, _, cx| {
                 recent_pill(&copy, copied.as_ref(), look.t, true, cx).into_any_element()
             });
-            let (again, gone) = (q.clone(), q.clone());
+            let (again, gone) = (q.to_owned(), q.to_owned());
             let forget = tf("search.forget", &[("query", q)]);
             let el = recent_pill(q, face, 0., false, cx)
                 .id(id.clone())
@@ -229,10 +152,10 @@ impl SearchPage {
                             gpui_component::tooltip::Tooltip::new(forget.clone()).build(window, cx)
                         })
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(move |_, _, cx| {
                             cx.stop_propagation();
-                            this.forget(&gone, cx)
-                        })),
+                            recent::change(cx, |r| r.forget(&gone, recent::now()))
+                        }),
                 );
             hover::report(el, id, draw)
         });
@@ -554,27 +477,6 @@ fn hex(s: &str) -> Option<Rgba> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::detail::header_item;
-
-    #[test]
-    fn a_recent_search_moves_to_the_front_once_and_the_list_stays_short() {
-        let mut recent = Recents { list: Vec::new(), faces: HashMap::new() };
-        assert!(!recent.note("   ", None), "a blank query is not a search");
-        assert!(!recent.note("https://youtu.be/x", None), "nor is a link");
-        let face = BrowseItem { title: "Radiohead".into(), ..header_item() };
-        recent.note("radiohead", Some(&face));
-        recent.note("daft punk", None);
-        recent.note("  RadioHead ", None);
-        assert_eq!(recent.list, ["RadioHead", "daft punk"]);
-        assert_eq!(recent.faces["radiohead"].title, "Radiohead", "its picture stays with it");
-        recent.note("lo   fi  beats", None);
-        assert_eq!(recent.list[0], "lo fi beats");
-        for i in 0..30 {
-            recent.note(&format!("q{i}"), None);
-        }
-        assert_eq!((recent.list.len(), recent.list[0].as_str()), (MAX_RECENT, "q29"));
-        assert!(recent.faces.is_empty(), "a search that fell off the list takes its picture along");
-    }
 
     #[test]
     fn mood_sections_are_told_apart_from_the_end_and_fill_the_width() {

@@ -15,6 +15,7 @@ use limusic_core::db::Db;
 use limusic_core::{backup, home_layout, saved, shortcuts};
 use serde_json::{json, Map, Value};
 
+use super::search::recent;
 use super::{
     columns, detail, effects, lyrics, now, playlists, sidebar, sort, theater, together, zoom,
 };
@@ -368,8 +369,9 @@ impl Plan {
         }
     }
 
-    /// `limusic:personal`: the saved library, the pins, the Shortcuts and Edit Home. Recents and
-    /// recent searches are where that app got to, and stay there.
+    /// `limusic:personal`: the saved library, the pins, the Shortcuts, Edit Home and the recent
+    /// searches. The searches come with their removals: a linked device that was away when the list
+    /// was cleared there would bring it all back here (D158). Recents stay there.
     fn personal(&mut self, raw: &str) {
         let Some(p) = object(raw) else { return self.skip("limusic:personal: not an object") };
         let cards = |name: &str, keep: &dyn Fn(&Value, &BrowseItem) -> bool| -> Vec<BrowseItem> {
@@ -411,6 +413,10 @@ impl Plan {
         if !picks.is_empty() {
             let picks = &picks[..picks.len().min(shortcuts::MOST)];
             self.put(shortcuts::KEY, json!(picks).to_string());
+        }
+        let searches = recent::Marks::classic(&p, recent::now());
+        if !searches.is_empty() {
+            self.put(recent::KEY, searches.wire().to_string());
         }
         if let Some(home) = p.get("home").and_then(Value::as_object) {
             self.home(home);
@@ -553,6 +559,26 @@ mod tests {
             db.set_setting(k, v);
         }
         db
+    }
+
+    #[test]
+    fn recent_searches_come_with_their_removals() {
+        let read = |personal: Value| {
+            let mut p = Plan::default();
+            p.personal(&personal.to_string());
+            row(&p, recent::KEY).map(|v| serde_json::from_str::<Value>(&v).unwrap())
+        };
+        let (kept, gone) = (json!([{ "q": "a", "at_ms": 7 }]), json!([{ "q": "b", "at_ms": 8 }]));
+        let got =
+            read(json!({ "searches": kept, "searchesRemoved": gone, "searchesClearedAt": 5 }));
+        assert_eq!(got, Some(json!({ "items": kept, "removed": gone, "cleared_at_ms": 5 })));
+        // Before linked devices a search was its words alone.
+        let old = read(json!({ "searches": ["new", "older"] })).unwrap();
+        assert_eq!(
+            (&old["items"][0]["q"], &old["items"][1]["q"]),
+            (&json!("new"), &json!("older"))
+        );
+        assert_eq!(read(json!({ "searches": [] })), None);
     }
 
     #[test]
