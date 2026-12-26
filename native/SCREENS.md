@@ -521,6 +521,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   painted over it, though the text itself drew it from a fallback: the line read "лы" alone under
   it. `theme::outline_face` takes the letter and falls back to a face that draws it, and
   `paint_over` paints the glyph itself when no outline is found (`lyrics/sweep.rs`, 2026-12-05).
+  A font the listener loaded, or a system one, has no bundled outline at all: `outline_face` says None
+  and the text's own glyph is moved instead. Cut from a bundled face, every held note changed font
+  while it was sung (2026-12-26).
 - **To leave a span of a `StyledText` blank, highlight it with `fade_out: Some(1.)`, never a
   transparent colour.** `TextStyle::highlight` blends the highlight's colour over the text's, and a
   fully transparent one blends to no change: the span drew in the text's colour under whatever
