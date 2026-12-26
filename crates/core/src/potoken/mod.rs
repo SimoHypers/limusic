@@ -333,10 +333,12 @@ impl PoTokenGenerator {
         self.warm(visitor_data).await;
     }
 
-    /// Build a minter, unless there is a good one or somebody is building one right now.
+    /// Build a minter, unless there is a good one or somebody is building one right now. One left
+    /// from before a bootstrap hung is not good: nothing else would end `stuck`.
     async fn warm(&self, visitor_data: &str) {
         let Ok(mut guard) = self.minter.try_lock() else { return };
-        if guard.as_ref().is_some_and(|m| m.valid_for(visitor_data)) {
+        let stuck = self.stuck.load(Ordering::SeqCst);
+        if !stuck && guard.as_ref().is_some_and(|m| m.valid_for(visitor_data)) {
             return;
         }
         match timeout(MINT_BUDGET, self.create_minter(visitor_data)).await {
