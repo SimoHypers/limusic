@@ -918,8 +918,6 @@
 			"hide_liked_hint": "Mantém as Músicas com gosto fora da barra lateral, da Biblioteca e de Início. Dar gosto a uma música continua a guardá-la aí.",
 			"hide_on_repeat": "Ocultar Em repetição",
 			"hide_on_repeat_hint": "Mantém Em repetição fora da barra lateral, da Biblioteca e de Início.",
-			"sidebar": "Barra lateral",
-			"sidebar_hint": "Personaliza as ligações, os botões e as secções da biblioteca que mostra, e em que ordem.",
 			"sidebar_customize": "Personalizar",
 			"app_icon_hint_native": "A tua própria imagem em vez do ícone do Limusic: na aplicação, na área de notificação, na barra de tarefas e onde quer que abras o Limusic.",
 			"app_icon_hint_mac": "A tua própria imagem em vez do ícone do Limusic: na aplicação, na barra de menus e, enquanto o Limusic estiver aberto, no Dock."
@@ -2634,7 +2632,6 @@
 		"hidden_cards_hint": "Para ocultar uma lista de reprodução, um álbum ou um artista, clica com o botão direito na barra lateral. Aparece aqui até o voltares a mostrar.",
 		"show": "Mostrar",
 		"show_named": "Mostrar {name} na barra lateral",
-		"reset_hint": "Repor as ligações, as secções e os botões tal como vêm",
 		"hide_named": "Ocultar {name}",
 		"hide_card": "Ocultar da barra lateral",
 		"show_card": "Mostrar na barra lateral",

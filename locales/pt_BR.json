@@ -2402,7 +2402,6 @@
 		"hidden_cards_hint": "Para esconder uma playlist, álbum ou artista específico, clique com o botão direito do mouse sobre o item na barra lateral. Ele permanecerá escondido até você trazê-lo de volta.",
 		"show": "Mostrar",
 		"show_named": "Mostrar {name} na barra lateral",
-		"reset_hint": "Recoloque os links, seções e botões na posição original",
 		"hide_named": "Esconder {name}",
 		"hide_card": "Esconder da barra lateral",
 		"show_card": "Exibir na barra lateral",
