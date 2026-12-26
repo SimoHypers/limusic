@@ -73,6 +73,61 @@ fn block(song: &SongItem) -> Block<'_> {
     }
 }
 
+/// The playlist a queue row can leave and its own id there (`set_video_id`, so a song listed twice
+/// loses the right copy): the queue plays from that playlist, it is yours, and the row came with it.
+fn own_row(
+    row: &SongItem,
+    source: Option<&str>,
+    yours: impl FnOnce(&str) -> bool,
+) -> Option<(String, String)> {
+    let added = row.queued || row.queued_end || row.autoplay || row.suggested;
+    let playlist = source.filter(|id| !added && yours(id))?;
+    Some((playlist.to_owned(), row.set_video_id.clone()?))
+}
+
+/// [`own_row`] of `song` at `ix` in the queue, or playing now without one.
+pub fn playlist_row(song: &SongItem, ix: Option<usize>, cx: &App) -> Option<(String, String)> {
+    let q = cx.global::<nav::Ui>().queue.read(cx);
+    let row = q.items.get(ix.unwrap_or(q.current)).filter(|r| r.video_id == song.video_id)?;
+    own_row(row, q.source_id.as_deref(), |id| super::rating::saved_to(&song.video_id, id, cx))
+}
+
+/// Take a song out of the playlist the queue plays from, the page showing it and the queue. The
+/// queue's row waits for the write: a song that stayed in the playlist stays in the queue.
+pub fn remove_from_playlist(video: String, (playlist, row): (String, String), cx: &mut App) {
+    let (v, r) = (video.clone(), row.clone());
+    let gone = move |cx: &mut App| {
+        let q = cx.global::<nav::Ui>().queue.read(cx);
+        let Some(at) = q.items.iter().position(|s| s.set_video_id.as_ref() == Some(&r)) else {
+            return;
+        };
+        let playing = at == q.current;
+        nav::run(cx, move |st| {
+            Box::pin(async move {
+                // The playing row can't leave the queue, so on to the next one first.
+                if playing {
+                    st.next_in_queue().await;
+                }
+                st.remove_many_from_queue(vec![(at, v)]).await
+            })
+        });
+    };
+    let shell = cx.global::<nav::Ui>().shell.as_ref().and_then(|s| s.upgrade());
+    let page = shell.and_then(|s| s.read(cx).detail.clone());
+    let gone = match page {
+        Some(page) => page.update(cx, |p, cx| p.remove_listed(&playlist, &row, gone, cx)),
+        None => Some(gone),
+    };
+    if let Some(gone) = gone {
+        let done = move |ok: bool, cx: &mut App| {
+            if ok {
+                gone(cx)
+            }
+        };
+        super::detail::remove_song(playlist, video, row, done, cx);
+    }
+}
+
 /// The list's rows, and where each queue row sits in them: the queue in order, a heading where
 /// the upcoming rows change block (none in front of the playing block's own rows, and none while
 /// shuffled, when the blocks are mixed into one list), autoplay's
@@ -856,7 +911,7 @@ impl QueueList {
         // The playing row can't be taken out, and only upcoming rows move.
         let from = match (current, many) {
             (true, Some(many)) => From::Picked(many, None),
-            (true, None) => From::List,
+            (true, None) => From::Playing,
             (false, many) => From::Queue(ix, many),
         };
         let movable = ix > q.current;
@@ -1500,6 +1555,26 @@ mod tests {
                 ..Default::default()
             })
             .collect()
+    }
+
+    #[test]
+    fn only_a_row_of_the_playlist_playing_can_leave_it() {
+        let row = SongItem { set_video_id: Some("S".into()), ..Default::default() };
+        let from = Some("VLPL1");
+        let mine = |id: &str| id == "VLPL1";
+        assert_eq!(own_row(&row, from, mine), Some(("VLPL1".into(), "S".into())));
+        assert_eq!(own_row(&row, None, mine), None, "a radio or a single song");
+        assert_eq!(own_row(&row, Some("VLPL9"), mine), None, "not yours, or not in it");
+        assert_eq!(own_row(&SongItem::default(), from, mine), None, "which copy is unknown");
+        // Added by hand or by autoplay: its id is a row of the playlist it came from.
+        for added in [
+            SongItem { queued: true, ..row.clone() },
+            SongItem { queued_end: true, ..row.clone() },
+            SongItem { autoplay: true, ..row.clone() },
+            SongItem { suggested: true, ..row.clone() },
+        ] {
+            assert_eq!(own_row(&added, from, mine), None);
+        }
     }
 
     #[test]

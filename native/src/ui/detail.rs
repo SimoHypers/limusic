@@ -775,8 +775,14 @@ impl DetailPage {
     }
 
     /// Take a row out of your playlist (the web's `removeTrack`): gone at once, put back where it
-    /// was if the write fails. Found by its `set_video_id`, so a duplicate keeps its twin.
-    fn remove_track(&mut self, row: String, cx: &mut Context<Self>) {
+    /// was if the write fails. Found by its `set_video_id`, so a duplicate keeps its twin. `gone`
+    /// runs once the playlist let go of it.
+    fn remove_track(
+        &mut self,
+        row: String,
+        gone: impl FnOnce(&mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         // A sort fetching the list again would bring the song back (`set_sort`).
         // A move that failed would put the rows back in an order that still has it.
         if self.removing || self.resorting || self.moves.sending {
@@ -792,38 +798,38 @@ impl DetailPage {
         let Some(song) = self.take(at) else { return };
         self.singles += 1;
         cx.notify();
-        let (st, video) = (self.state.clone(), song.video_id.clone());
-        let job_id = id.clone();
-        let job = limusic_core::rt::spawn(async move {
-            writes::remove_from_playlist(&st, &job_id, &video, &row).await
-        });
-        cx.spawn(async move |this, cx| {
-            let got = job.await.unwrap_or_else(|e| Err(e.to_string()));
-            cx.update(|cx| {
-                let _ = this.update(cx, |this, cx| {
-                    this.singles -= 1;
-                    cx.notify();
-                });
-                match got {
-                    Ok(()) => {
-                        super::rating::reindex(cx);
-                        let (st, library) =
-                            (nav::state(cx), cx.global::<nav::Ui>().library.clone());
-                        library.update(cx, |l, cx| {
-                            if l.bump_track_count(&st, &id, -1) {
-                                cx.notify();
-                            }
-                        });
-                        super::toast::success(cx, t("toasts.removed_from_playlist"));
-                    }
-                    Err(e) => {
-                        let _ = this.update(cx, |this, cx| this.put_back(at, song, cx));
-                        super::toast::error(cx, e);
-                    }
+        let (this, video) = (cx.entity().downgrade(), song.video_id.clone());
+        let done = move |ok: bool, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                this.singles -= 1;
+                if !ok {
+                    this.put_back(at, song, cx);
                 }
-            })
-        })
-        .detach();
+                cx.notify();
+            });
+            if ok {
+                gone(cx);
+            }
+        };
+        remove_song(id, video, row, done, cx);
+    }
+
+    /// Take `row` out of `playlist` through this page when it lists it, so it goes from the screen
+    /// at once. `gone` comes back when it doesn't.
+    pub(super) fn remove_listed<F: FnOnce(&mut App) + 'static>(
+        &mut self,
+        playlist: &str,
+        row: &str,
+        gone: F,
+        cx: &mut Context<Self>,
+    ) -> Option<F> {
+        let here = matches!(&self.page, Page::Playlist(id) if id == playlist)
+            && self.songs().iter().any(|s| s.set_video_id.as_deref() == Some(row));
+        if !here {
+            return Some(gone);
+        }
+        self.remove_track(row.to_owned(), gone, cx);
+        None
     }
 
     /// The playlist's song at `at` out of the list, and its row off the page.
@@ -2597,7 +2603,7 @@ impl DetailPage {
                     let run = move |act: tracks::Act, cx: &mut App| {
                         let row = row.clone();
                         let _ = this.update(cx, |this, cx| match act {
-                            tracks::Act::Remove => this.remove_track(row, cx),
+                            tracks::Act::Remove => this.remove_track(row, |_| {}, cx),
                             tracks::Act::Top => this.move_to(row, false, cx),
                             tracks::Act::Bottom => this.move_to(row, true, cx),
                         });
@@ -3464,6 +3470,39 @@ fn backdrop_img(src: gpui::ImageSource) -> Div {
 fn is_collage(url: &str) -> bool {
     (url.contains("yt3.ggpht.com/") || url.contains("yt3.googleusercontent.com/"))
         && url.split("=s").skip(1).any(|r| r.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// Take a song out of one of your playlists, by its row there (`set_video_id`), and say how it
+/// went. `done` runs with whether it did.
+pub(super) fn remove_song(
+    playlist: String,
+    video: String,
+    row: String,
+    done: impl FnOnce(bool, &mut App) + 'static,
+    cx: &mut App,
+) {
+    let (st, id) = (nav::state(cx), playlist.clone());
+    let job = limusic_core::rt::spawn(async move {
+        writes::remove_from_playlist(&st, &id, &video, &row).await
+    });
+    cx.spawn(async move |cx| {
+        let got = job.await.unwrap_or_else(|e| Err(e.to_string()));
+        let _ = cx.update(|cx| {
+            done(got.is_ok(), cx);
+            if let Err(e) = got {
+                return super::toast::error(cx, e);
+            }
+            super::rating::reindex(cx);
+            let (st, library) = (nav::state(cx), cx.global::<nav::Ui>().library.clone());
+            library.update(cx, |l, cx| {
+                if l.bump_track_count(&st, &playlist, -1) {
+                    cx.notify();
+                }
+            });
+            super::toast::success(cx, t("toasts.removed_from_playlist"));
+        });
+    })
+    .detach();
 }
 
 /// The header's page as a card, for its ⋮ menu.

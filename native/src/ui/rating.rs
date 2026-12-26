@@ -76,6 +76,12 @@ pub fn saved_in(song: &SongItem, cx: &App) -> Vec<BrowseItem> {
     library.playlists.iter().filter(named).cloned().collect()
 }
 
+/// `playlist` is one of yours and holds `video`: the index covers no others.
+pub fn saved_to(video: &str, playlist: &str, cx: &App) -> bool {
+    let lists = cx.global::<Ratings>().saved.get(video);
+    lists.is_some_and(|l| l.iter().any(|id| id == playlist))
+}
+
 /// The playing song's own rating when it is known, then one set here, then the row's, then the
 /// index. A search row states none (`search` has no `likeStatus`), so the index is what lights it.
 pub fn rating_of(song: &SongItem, cx: &App) -> Rating {

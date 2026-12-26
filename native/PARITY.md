@@ -534,8 +534,9 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Share (track, card and page menus, one dialog)
 - [x] Add shortcut (every card, page and track menu, D100, a98ffa48)
 - [x] Remove from playlist or queue (573fa035; the queue's was already there)
-- [ ] Remove from this playlist on a queue, bar or theater row playing from your playlist (the
-      web's `removable`, which also drops it from the queue)
+- [x] Remove from this playlist on a queue row and in the menus of the player bar, the now playing
+      view and theater, while your playlist plays (#1049). It leaves the open page and the queue too;
+      a song added by hand is not offered it
 
 ### Save to playlist
 
