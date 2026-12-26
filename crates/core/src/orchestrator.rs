@@ -92,6 +92,15 @@ pub enum ResolveError {
     /// about this particular track, so the queue must not skip past it or drop it.
     #[error("could not reach YouTube. Check your connection and try again ({0})")]
     Unreachable(String),
+    /// YouTube answered and handed out stream URLs, and the hosts behind them never said a word to
+    /// any of them: a firewall, a VPN or a network that lets the API through but not googlevideo
+    /// (#561). An outage like `Unreachable`, with its own words because the rest of the app works.
+    #[error("YouTube's audio servers did not answer. Check your connection, VPN or firewall, then press play ({0})")]
+    StreamsUnreachable(String),
+    /// The same silence, and the first song it happened to: as likely the one server that holds
+    /// this song as all of them, so the queue moves on. A second song in a row is the outage.
+    #[error("YouTube's audio servers did not answer. Check your connection, VPN or firewall, then press play ({0})")]
+    StreamSilent(String),
 }
 
 impl ResolveError {
@@ -99,7 +108,12 @@ impl ResolveError {
     /// forward, or to delete a row, has to know: skipping is right for a track YouTube refused and
     /// wrong for an outage, where it walks the whole queue and deletes what it passes.
     pub fn affects_every_track(&self) -> bool {
-        matches!(self, ResolveError::Unreachable(_) | ResolveError::SignInRequired(_))
+        matches!(
+            self,
+            ResolveError::Unreachable(_)
+                | ResolveError::StreamsUnreachable(_)
+                | ResolveError::SignInRequired(_)
+        )
     }
 }
 
@@ -146,6 +160,10 @@ pub struct Orchestrator {
     /// videoId → when its picture failed to load after it was handed out. Same TTL as
     /// `web_remix_failed`; see [`mark_video_failed`](Self::mark_video_failed).
     video_failed: std::sync::Mutex<HashMap<String, Instant>>,
+    /// videoId → when every host behind its stream URLs stayed silent. Emptied by the first host
+    /// that answers for any song, so two entries mean it is not about one song's server. Same TTL
+    /// as `web_remix_failed`: songs since then played from the URL cache without a probe.
+    silent: std::sync::Mutex<HashMap<String, Instant>>,
 }
 
 const WEB_REMIX_BLACKLIST_TTL: Duration = Duration::from_secs(30 * 60);
@@ -198,7 +216,27 @@ impl Orchestrator {
             web_remix_failed: Arc::new(Mutex::new(HashMap::new())),
             video_replies: Default::default(),
             video_failed: Default::default(),
+            silent: Default::default(),
         }
+    }
+
+    /// `video_id`'s stream hosts said nothing. `true` when it is the only such song since one
+    /// answered.
+    fn first_silent(&self, video_id: &str) -> bool {
+        let Ok(mut silent) = self.silent.lock() else { return false };
+        blacklist_insert(&mut silent, video_id, Instant::now());
+        silent.len() == 1
+    }
+
+    fn streams_answered(&self) {
+        if let Ok(mut silent) = self.silent.lock() {
+            silent.clear();
+        }
+    }
+
+    /// Has no stream host answered, for any song, since `video_id`'s stayed silent?
+    pub fn still_silent(&self, video_id: &str) -> bool {
+        self.silent.lock().is_ok_and(|m| m.contains_key(video_id))
     }
 
     /// The picture for `video_id` failed after it was handed out: the `<video>` element errored, or
@@ -230,7 +268,12 @@ impl Orchestrator {
         quality: AudioQuality,
         disabled: &HashSet<String>,
     ) -> Result<PlaybackData, ResolveError> {
-        self.resolve_as(video_id, is_upload, quality, disabled, true).await
+        match self.resolve_as(video_id, is_upload, quality, disabled, true).await {
+            Err(ResolveError::StreamsUnreachable(id)) if self.first_silent(video_id) => {
+                Err(ResolveError::StreamSilent(id))
+            }
+            resolved => resolved,
+        }
     }
 
     /// [`resolve`](Self::resolve), following a watch redirect at most once (`follow`).
@@ -341,6 +384,9 @@ impl Orchestrator {
         // Did YouTube answer anything at all? A refusal is information about the track; silence is
         // information about the network, and the two want opposite handling upstream.
         let mut reached = main_resp.is_some();
+        // What the stream hosts said to each URL. They are not the API's hosts, so a network can
+        // answer every `/player` and still play nothing (#561).
+        let mut probes: Vec<Probe> = Vec::new();
         // A login client's upload URL that failed HEAD. Used only if nothing validates.
         let mut upload_fallback: Option<Candidate> = None;
         // The HLS master of the first direct client whose file was cut off (#802), `url` holding
@@ -448,9 +494,13 @@ impl Orchestrator {
                         self.it.cookie(),
                         is_upload,
                     );
-                    let Some(master) = self.fetch_manifest(&url, &headers).await else {
-                        tracing::warn!(video_id, client = %key, "HLS playlist refused");
-                        continue;
+                    let master = match self.fetch_manifest(&url, &headers).await {
+                        Ok(master) => master,
+                        Err(probe) => {
+                            tracing::warn!(video_id, client = %key, ?probe, "no HLS playlist");
+                            probes.push(probe);
+                            continue;
+                        }
                     };
                     if let Some(variant) = pick_hls_variant(&master, quality) {
                         url = variant.to_owned();
@@ -546,7 +596,9 @@ impl Orchestrator {
             // is not a prediction of anything. Issue #71.
             let headers =
                 stream_headers(client.map(|c| c.user_agent.clone()), self.it.cookie(), is_upload);
-            if self.validate_stream(&url, &headers, content_length(format)).await {
+            let probe = self.validate_stream(&url, &headers, content_length(format)).await;
+            probes.push(probe);
+            if probe == Probe::Passed {
                 let ping = main_ping.clone().or_else(|| playback_ping(&resp, &key));
                 return Ok(self.build(
                     video_id,
@@ -584,7 +636,9 @@ impl Orchestrator {
                 continue;
             }
 
-            if needs_n {
+            // Only a refusal says the cipher or the PoToken may be stale. Healing on silence threw
+            // away a good session PoToken for as long as the stream hosts stayed dark (#561).
+            if needs_n && probe == Probe::Refused {
                 self.self_heal();
             }
         }
@@ -594,8 +648,13 @@ impl Orchestrator {
         // (#802) went to mpv here and the HLS fallback below never ran.
         if let Some(c) = best {
             let headers = self.headers_for(&c.client, is_upload);
-            if is_upload || self.validate_stream(&c.url, &headers, content_length(&c.format)).await
-            {
+            let probe = if is_upload {
+                Probe::Passed
+            } else {
+                self.validate_stream(&c.url, &headers, content_length(&c.format)).await
+            };
+            probes.push(probe);
+            if probe == Probe::Passed {
                 return Ok(self.build(
                     video_id,
                     Picked::File(&c.format),
@@ -613,7 +672,11 @@ impl Orchestrator {
         }
 
         // 6b. An upload nothing validated: hand back the first URL a login client produced
-        // rather than skip the track. See the demotion note in the loop.
+        // rather than skip the track. See the demotion note in the loop. Not when the hosts never
+        // answered: mpv would ask the same ones, fail, and move on to the next upload.
+        if is_upload && silent(&probes) {
+            return Err(ResolveError::StreamsUnreachable(video_id.to_owned()));
+        }
         if let Some(c) = upload_fallback {
             tracing::warn!(video_id, client = %c.client, "no upload stream passed validation, using the first anyway");
             // Every login client's URL was refused, which is the one upload failure that does say
@@ -674,16 +737,25 @@ impl Orchestrator {
                     data.video_id = video_id.to_owned();
                     return Ok(data);
                 }
+                // The twin is fine, its host is silent: no reason to skip this row.
+                Err(ResolveError::StreamsUnreachable(_)) => {
+                    return Err(ResolveError::StreamsUnreachable(video_id.to_owned()))
+                }
                 Err(e) => tracing::warn!(video_id, twin, error = %e, "redirect twin failed too"),
             }
         }
         tracing::info!(video_id, "all InnerTube clients exhausted → rustypipe fallback");
-        match rustypipe_fallback::resolve(video_id, prefer_high).await {
-            Ok(c) if !self.validate_stream(&c.url, &HashMap::new(), Some(c.size)).await => {
-                tracing::warn!(video_id, "rustypipe URL serves only its first MiB, not playable");
-                // rustypipe answered, so the network is up and this failure is about the URL.
-                Err(nothing_played(video_id, logged_in, login_wanted, true))
+        let found = rustypipe_fallback::resolve(video_id, prefer_high).await;
+        if let Ok(c) = &found {
+            let probe = self.validate_stream(&c.url, &HashMap::new(), Some(c.size)).await;
+            probes.push(probe);
+            if probe != Probe::Passed {
+                tracing::warn!(video_id, ?probe, "rustypipe URL not playable");
+                // rustypipe answered, so the API is up and this failure is about the URL.
+                return Err(nothing_played(video_id, logged_in, login_wanted, true, &probes));
             }
+        }
+        match found {
             Ok(c) => Ok(PlaybackData {
                 video_id: video_id.to_owned(),
                 stream_url: c.url,
@@ -709,7 +781,7 @@ impl Orchestrator {
                 // MAIN/VISIONOS pair, or TVHTML5_SIMPLY passed over for want of a PoToken). Without
                 // this, a genuinely dead video reads as an outage and the queue sits on it.
                 let reached = reached || e.answered();
-                Err(nothing_played(video_id, logged_in, login_wanted, reached))
+                Err(nothing_played(video_id, logged_in, login_wanted, reached, &probes))
             }
         }
     }
@@ -829,8 +901,9 @@ impl Orchestrator {
         let format = find_video_format(&sd, max_height)?;
         let url = self.find_url(format, video_id).await?;
         let url = self.sign(url, Some(client), video_id, visitor.as_deref()).await;
-        if !self.validate_stream(&url, &HashMap::new(), content_length(format)).await {
-            tracing::debug!(video_id, itag = format.itag, "video: WEB_REMIX URL refused");
+        let probe = self.validate_stream(&url, &HashMap::new(), content_length(format)).await;
+        if probe != Probe::Passed {
+            tracing::debug!(video_id, itag = format.itag, ?probe, "video: WEB_REMIX URL refused");
             return None;
         }
         Some(url)
@@ -940,13 +1013,13 @@ impl Orchestrator {
     /// `headers` is what `build` will hand mpv, so the probe carries exactly what the real fetch
     /// will (issue #71). Falls back to a HEAD when there is no length to aim at: an RSS-feed
     /// podcast's enclosure is not on googlevideo, reports `contentLength: "0"`, and may not honour
-    /// ranges at all (#294). Success = 2xx, false on any error.
+    /// ranges at all (#294).
     async fn validate_stream(
         &self,
         url: &str,
         headers: &HashMap<String, String>,
         content_length: Option<u64>,
-    ) -> bool {
+    ) -> Probe {
         let req = match content_length.filter(|n| *n > 0).filter(|_| is_youtube_stream(url)) {
             Some(len) => crate::http::client()
                 .get(url)
@@ -963,17 +1036,16 @@ impl Orchestrator {
         // fallback can be walked through on a network that doesn't cut anything off.
         #[cfg(debug_assertions)]
         if content_length.is_some() && std::env::var_os("LIMUSIC_CUT_FILE_STREAMS").is_some() {
-            return false;
+            return Probe::Refused;
         }
-        match req.send().await {
-            Ok(r) if r.status().is_success() => true,
-            Ok(r) => {
-                tracing::debug!(status = %r.status(), "stream probe refused");
-                false
-            }
-            Err(e) => {
-                tracing::debug!(error = %e, "stream probe failed");
-                false
+        match Probe::of(&req.send().await) {
+            // A podcast's own host (#294), which says nothing about any other track.
+            Probe::NoAnswer if !is_youtube_stream(url) => Probe::Refused,
+            probe => {
+                if probe != Probe::NoAnswer && is_youtube_stream(url) {
+                    self.streams_answered();
+                }
+                probe
             }
         }
     }
@@ -990,7 +1062,7 @@ impl Orchestrator {
         main_resp: &Option<PlayerResponse>,
     ) -> Option<PlaybackData> {
         let headers = self.headers_for(&c.client, false);
-        let Some(master) = self.fetch_manifest(&c.url, &headers).await else {
+        let Ok(master) = self.fetch_manifest(&c.url, &headers).await else {
             tracing::warn!(video_id, client = %c.client, "HLS master refused");
             return None;
         };
@@ -998,13 +1070,13 @@ impl Orchestrator {
             tracing::warn!(video_id, client = %c.client, "HLS master has no audio rendition");
             return None;
         };
-        let last = self.fetch_manifest(url, &headers).await.and_then(|media| {
+        let last = self.fetch_manifest(url, &headers).await.ok().and_then(|media| {
             let last =
                 media.lines().rev().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#'));
             last.map(str::to_owned)
         });
         let ok = match last {
-            Some(segment) => self.validate_stream(&segment, &headers, None).await,
+            Some(segment) => self.validate_stream(&segment, &headers, None).await == Probe::Passed,
             None => false,
         };
         if !ok {
@@ -1027,14 +1099,23 @@ impl Orchestrator {
 
     /// A live playlist is text with no length, so the ranged probe above has nothing to ask for:
     /// a plain GET within the same budget says whether the manifest host honours this client, and
-    /// its body is what the rendition is picked from. `None` on any error.
-    async fn fetch_manifest(&self, url: &str, headers: &HashMap<String, String>) -> Option<String> {
+    /// its body is what the rendition is picked from. `Err` is never `Passed`. Its answer does not
+    /// count as [`streams_answered`](Self::streams_answered): the segments sit on other hosts, and a
+    /// network that blocks only those would have the queue skip song after song.
+    async fn fetch_manifest(
+        &self,
+        url: &str,
+        headers: &HashMap<String, String>,
+    ) -> Result<String, Probe> {
         let mut req = crate::http::client().get(url).timeout(Duration::from_secs(10));
         for (k, v) in headers {
             req = req.header(k, v);
         }
-        let r = req.send().await.ok().filter(|r| r.status().is_success())?;
-        r.text().await.ok()
+        let sent = req.send().await;
+        match (Probe::of(&sent), sent) {
+            (Probe::Passed, Ok(r)) => r.text().await.map_err(|_| Probe::NoAnswer),
+            (probe, _) => Err(probe),
+        }
     }
 
     /// A cipher client's stream was refused, so its config may be stale. Heal off the hot path so
@@ -1174,15 +1255,56 @@ fn stream_headers(
     headers
 }
 
+/// What a stream host said to a URL.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Probe {
+    /// 2xx.
+    Passed,
+    /// Any other status: a verdict on this URL.
+    Refused,
+    /// No status at all (a timeout, a refused or reset connection). Says nothing about the URL.
+    NoAnswer,
+}
+
+impl Probe {
+    fn of(sent: &Result<reqwest::Response, reqwest::Error>) -> Probe {
+        match sent {
+            Ok(r) if r.status().is_success() => Probe::Passed,
+            Ok(r) => {
+                tracing::debug!(status = %r.status(), "stream probe refused");
+                Probe::Refused
+            }
+            Err(e) => {
+                // Not `%e`, which prints the URL, and this one is signed.
+                let (timeout, connect) = (e.is_timeout(), e.is_connect());
+                tracing::warn!(timeout, connect, "stream host did not answer");
+                Probe::NoAnswer
+            }
+        }
+    }
+}
+
+/// Did every stream host stay silent? A single status is a verdict, and no probe at all (every
+/// client refused at `/player`) says nothing about the hosts.
+fn silent(probes: &[Probe]) -> bool {
+    !probes.is_empty() && probes.iter().all(|p| *p == Probe::NoAnswer)
+}
+
 /// The error for a track nothing could stream. Signing in is a real fix when YouTube asked for an
 /// account and there is no session, and useless noise otherwise (issue #292).
 /// When no response came back at all (`reached` false), we never learned anything about this video.
+/// Nor when stream URLs came back and their hosts were all [`silent`]: whoever else refused it, the
+/// client that handed out a URL would have played it.
 fn nothing_played(
     video_id: &str,
     logged_in: bool,
     login_wanted: bool,
     reached: bool,
+    probes: &[Probe],
 ) -> ResolveError {
+    if silent(probes) {
+        return ResolveError::StreamsUnreachable(video_id.to_owned());
+    }
     if !reached {
         return ResolveError::Unreachable(video_id.to_owned());
     }
@@ -1266,10 +1388,11 @@ fn is_bot_check(reason: &str) -> bool {
 mod tests {
     use super::{
         blacklist_blocks, blacklist_insert, claim_heal, content_length, is_bot_check,
-        is_youtube_stream, nothing_played, stream_headers, with_pot, ResolveError,
-        WEB_REMIX_BLACKLIST_TTL,
+        is_youtube_stream, nothing_played, stream_headers, with_pot, Orchestrator, Probe,
+        ResolveError, WEB_REMIX_BLACKLIST_TTL,
     };
     use std::collections::HashMap;
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     // An RSS-feed podcast streams from the feed's own host (#294), which gets no PoToken. One of
@@ -1350,7 +1473,7 @@ mod tests {
         {
             assert!(
                 matches!(
-                    nothing_played("v", logged_in, login_wanted, false),
+                    nothing_played("v", logged_in, login_wanted, false, &[]),
                     ResolveError::Unreachable(_)
                 ),
                 "an outage must never read as a verdict on the track"
@@ -1361,12 +1484,103 @@ mod tests {
     /// The regression guard for issue #292's fix, once YouTube did answer.
     #[test]
     fn nothing_played_keeps_its_old_answers_when_youtube_answered() {
-        assert!(matches!(nothing_played("v", false, true, true), ResolveError::SignInRequired(_)));
+        assert!(matches!(
+            nothing_played("v", false, true, true, &[]),
+            ResolveError::SignInRequired(_)
+        ));
         for (logged_in, login_wanted) in [(false, false), (true, true), (true, false)] {
             assert!(matches!(
-                nothing_played("v", logged_in, login_wanted, true),
+                nothing_played("v", logged_in, login_wanted, true, &[]),
                 ResolveError::AllClientsFailed(_)
             ));
+        }
+    }
+
+    /// #561: every `/player` answered, no stream host did, and the queue was walked and pruned as
+    /// if each track were unavailable.
+    #[test]
+    fn stream_hosts_that_never_answer_are_an_outage() {
+        use Probe::*;
+        let got = |probes: &[Probe]| nothing_played("v", false, true, true, probes);
+        let outage = got(&[NoAnswer, NoAnswer, NoAnswer]);
+        assert!(matches!(outage, ResolveError::StreamsUnreachable(_)), "{outage:?}");
+        assert!(outage.affects_every_track(), "or the queue skips to its end");
+        // One status is a verdict, whichever URL it came for.
+        assert!(matches!(got(&[NoAnswer, Refused, NoAnswer]), ResolveError::SignInRequired(_)));
+        let refused = nothing_played("v", true, false, true, &[Refused, NoAnswer]);
+        assert!(!refused.affects_every_track(), "a refused track is still skipped");
+    }
+
+    fn orchestrator() -> Orchestrator {
+        let dir = std::env::temp_dir();
+        let db = crate::db::Db::open(std::path::Path::new(":memory:")).unwrap();
+        let cipher = crate::cipher::CipherDeobfuscator::new(
+            Arc::new(crate::cipher::V8Js),
+            &dir,
+            Arc::new(crate::cipher::PlayerConfigStore::new(&dir)),
+        );
+        Orchestrator::new(
+            innertube::InnerTube::new(Default::default(), None).unwrap(),
+            innertube::Clients::bundled(),
+            Arc::new(cipher),
+            Arc::new(crate::potoken::PoTokenGenerator::new(Arc::new(db))),
+        )
+    }
+
+    /// One silent song is that song's server, two in a row are the network.
+    #[tokio::test]
+    async fn the_second_silent_song_in_a_row_is_an_outage() {
+        let o = orchestrator();
+        assert!(o.first_silent("a"));
+        assert!(o.first_silent("a"), "asked again, it is still one song");
+        assert!(!o.first_silent("b"));
+        assert!(!o.first_silent("a"), "pressing play in an outage must not start skipping again");
+        o.streams_answered();
+        assert!(!o.still_silent("a"));
+        assert!(o.first_silent("b"));
+        // A host that is not YouTube's says nothing about YouTube's.
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", l.local_addr().unwrap());
+        drop(l);
+        assert_eq!(o.validate_stream(&url, &HashMap::new(), None).await, Probe::Refused);
+        assert!(o.still_silent("b"));
+    }
+
+    /// The probe itself, against hosts that serve, refuse and are not there.
+    #[tokio::test]
+    async fn a_probe_tells_a_refusal_from_silence() {
+        use std::io::{Read, Write};
+        let host = |status: &'static str| {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/", l.local_addr().unwrap());
+            std::thread::spawn(move || {
+                for conn in l.incoming() {
+                    let mut conn = conn.unwrap();
+                    let _ = conn.read(&mut [0; 2048]);
+                    let _ = write!(
+                        conn,
+                        "HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                    );
+                }
+            });
+            url
+        };
+        let dead = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            format!("http://{}/", l.local_addr().unwrap())
+        };
+        let o = orchestrator();
+        let none = HashMap::new();
+        for (url, file, manifest) in [
+            (host("200 OK"), Probe::Passed, Probe::Passed),
+            (host("403 Forbidden"), Probe::Refused, Probe::Refused),
+            // Not a YouTube host, so as a file this is a podcast whose own server is gone: that
+            // episode is skipped, the queue does not wait for it.
+            (dead, Probe::Refused, Probe::NoAnswer),
+        ] {
+            assert_eq!(o.validate_stream(&url, &none, None).await, file);
+            let got = o.fetch_manifest(&url, &none).await;
+            assert_eq!(got.err().unwrap_or(Probe::Passed), manifest);
         }
     }
 
@@ -1384,6 +1598,10 @@ mod tests {
         assert!(
             !ResolveError::AllClientsFailed(v()).affects_every_track(),
             "an unavailable video must still be skipped, or the queue stalls on it"
+        );
+        assert!(
+            !ResolveError::StreamSilent(v()).affects_every_track(),
+            "one song's dead server must not stop the queue"
         );
         assert!(
             !ResolveError::UploadUnavailable(v()).affects_every_track(),
