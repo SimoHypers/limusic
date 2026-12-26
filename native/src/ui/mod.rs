@@ -1230,6 +1230,24 @@ impl Shell {
         }
     }
 
+    /// Escape on a page in select mode leaves it. Whether it did.
+    fn stop_selecting(&mut self, cx: &mut Context<Self>) -> bool {
+        fn leave<P: select::Picking>(page: &Entity<P>, cx: &mut App) -> bool {
+            page.update(cx, |p, cx| {
+                let up = p.bar_up();
+                if up {
+                    p.set_selecting(false, cx);
+                }
+                up
+            })
+        }
+        match (&self.nav.read(cx).page, &self.detail) {
+            (Page::Search, _) => leave(&self.search, cx),
+            (Page::Album(_) | Page::Playlist(_), Some(d)) => leave(d, cx),
+            _ => false,
+        }
+    }
+
     /// The page `nav` points at: an album, artist or playlist page is made for it (and fetched).
     fn show_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let layer = cx.global::<Ui>().hover.clone();
@@ -1480,7 +1498,7 @@ impl Shell {
                         }
                         stepped
                     });
-                    if stepped {
+                    if stepped || this.stop_selecting(cx) {
                         cx.stop_propagation();
                     }
                 } else if (key == "left" && alt && nav::back(cx))
@@ -1634,12 +1652,15 @@ impl Render for Shell {
         let np_view = (np > 0.)
             .then(|| now::view(&self.now, &self.np_column, &self.room, &self.panels, window, cx));
         self.video(np, false, window, cx);
-        // An album's or playlist's selection bar and its way back to the playing row, above the hover
-        // layer like Home's way up.
+        // The selection bar of an album, a playlist or the search, and a list's way back to its
+        // playing row, above the hover layer like Home's way up.
         let (select_bar, now_pill) = match (&page, &self.detail) {
             (Page::Album(_) | Page::Playlist(_), Some(d)) => {
                 let d = d.read(cx);
-                (Some(d.select_bar.clone()), Some(d.now_pill.clone()))
+                (Some(AnyView::from(d.select_bar.clone())), Some(d.now_pill.clone()))
+            }
+            (Page::Search, _) => {
+                (Some(AnyView::from(self.search.read(cx).select_bar.clone())), None)
             }
             _ => (None, None),
         };
@@ -1835,7 +1856,7 @@ impl Render for Shell {
             .when(np < 1. && self.editor.is_some() && matches!(page, Page::Editor(_)), |d| {
                 d.child(div().absolute().size_0().child(AnyView::from(self.playhead.clone())))
             })
-            .when_some(select_bar.filter(|_| np < 1.), |d, bar| d.child(AnyView::from(bar)))
+            .when_some(select_bar.filter(|_| np < 1.), |d, bar| d.child(bar))
             .when_some(now_pill.filter(|_| np < 1.), |d, pill| d.child(AnyView::from(pill)))
             .when_some(dock.filter(|_| np < 1.), |d, dock| d.child(AnyView::from(dock)))
             .when(np > 0., |d| {

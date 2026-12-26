@@ -3,7 +3,7 @@
 //! photo card beside ten songs, the videos as a mosaic, then a row of each other kind, under a line
 //! of related searches. A category on its own is a list or a grid that keeps loading as it scrolls
 //! (`Feed`). As you type, YouTube's own suggestions; under an empty field, the recent searches and
-//! Moods & Genres (`browse.rs`).
+//! Moods & Genres (`browse.rs`). Songs and videos can be picked together (`pick.rs`).
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -25,8 +25,9 @@ use limusic_core::state::AppState;
 use super::cards::{self, as_song, More};
 use super::grid::arriving;
 use super::nav::{self, fetch};
+use super::select::{self, Selection};
 use super::suggest::{self, Host, Typeahead};
-use super::tracks::{track_row, From, RowOpts};
+use super::tracks::{track_row, RowOpts};
 use super::widgets::{cover, error_state, explicit_mark, icon, icon_button};
 use super::{hover, motion, skeleton};
 use crate::i18n::{t, tf};
@@ -34,6 +35,7 @@ use crate::theme;
 
 mod board;
 mod browse;
+mod pick;
 pub(super) mod recent;
 mod top;
 
@@ -268,6 +270,11 @@ pub struct SearchPage {
     /// What each category's poster shows, by its `params`.
     art: HashMap<String, browse::Art>,
     typeahead: Typeahead,
+    /// Select mode, what is ticked in it (`pick.rs`), and how far the boxes have come in, 0..1.
+    selecting: bool,
+    picked: Selection,
+    boxes: f32,
+    pub(super) select_bar: Entity<select::SelectBar<SearchPage>>,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -342,6 +349,13 @@ impl SearchPage {
             moods_asked: false,
             art,
             typeahead: Typeahead::default(),
+            selecting: false,
+            picked: Selection::default(),
+            boxes: 0.,
+            select_bar: {
+                let page = cx.entity();
+                cx.new(|cx| select::SelectBar::new(&page, cx))
+            },
             _subs: subs,
         };
         me.layout();
@@ -372,6 +386,7 @@ impl SearchPage {
         let related = self.typeahead.completions(&query);
         self.typeahead.close();
         self.latest = query.clone();
+        self.let_go();
         self.searching = true;
         self.error = None;
         self.feeds = Default::default();
@@ -486,6 +501,7 @@ impl SearchPage {
     /// The empty page, without touching the way back: a history entry that holds no search lands
     /// here. A search still in flight lands nowhere.
     fn wipe(&mut self, cx: &mut Context<Self>) {
+        self.let_go();
         self.latest.clear();
         self.searched.clear();
         self.found = None;
@@ -531,6 +547,8 @@ impl SearchPage {
         // `latest` is what the web compares a landing URL's query with: the same query only moves
         // the tab, a different one runs again.
         if self.latest == route.query {
+            // Back from another page or another tab.
+            self.let_go();
             // The tab may have moved; a search still in flight loads its own when it lands.
             self.open_tab(cx);
             self.layout();
@@ -542,6 +560,7 @@ impl SearchPage {
     }
 
     fn pick(&mut self, cat: Cat, cx: &mut Context<Self>) {
+        self.let_go();
         self.cat = cat;
         // A chip or a See all is a search of its own on the way back (`pickCat`'s goto), on the
         // query last submitted: the chips show while one is still in flight.
@@ -575,8 +594,9 @@ impl SearchPage {
             play_count: s.album.clone(),
             ..super::home::song_card(s)
         };
-        self.videos = videos.into_iter().map(video).collect();
-        (self.song_rows, self.ai_hidden) = (songs, (a, b));
+        let videos: Vec<BrowseItem> = videos.into_iter().map(video).collect();
+        pick::follow(&mut self.picked, (&self.song_rows, &self.videos), (&songs, &videos));
+        (self.song_rows, self.videos, self.ai_hidden) = (songs, videos, (a, b));
     }
 
     /// How many the tab on screen folded away.
@@ -721,18 +741,15 @@ impl SearchPage {
         );
         let one_line = self.width >= ONE_LINE;
         let row = (chips > 0.).then(|| {
-            div()
+            let line = div()
                 .id("search-chips")
                 .flex()
                 .gap_2()
-                .opacity(chips)
+                .min_w_0()
                 .overflow_x_scroll()
                 .restrict_scroll_to_axis()
                 .track_scroll(&self.chip_scroll)
-                .map(|d| match one_line {
-                    true => d.min_w_0().ml_4().max_w(px(0.6 * self.width * chips)),
-                    false => d.mt_3(),
-                })
+                .when(one_line, |d| d.max_w(px(0.6 * self.width * chips)))
                 // No Videos chip with music videos off: there is no such thing as a video search.
                 .children(
                     CATS.iter().filter(|(c, _)| *c != Cat::Videos || !self.videos.is_empty()).map(
@@ -741,7 +758,20 @@ impl SearchPage {
                                 .on_click(cx.listener(move |this, _, _, cx| this.pick(c, cx)))
                         },
                     ),
-                )
+                );
+            // Beside the chips, not in them: it stays in reach however far they scroll, and in
+            // its place on a tab with nothing to pick, where it is off.
+            let (page, off) = (cx.entity().downgrade(), self.nothing_to_pick());
+            let toggle = select::toggle_button("search-select", self.selecting, off, page, cx);
+            div()
+                .flex()
+                .items_center()
+                .min_w_0()
+                .gap_2()
+                .opacity(chips)
+                .map(|d| if one_line { d.ml_4() } else { d.mt_3() })
+                .child(line)
+                .child(div().flex_none().child(toggle))
         });
         let measured = self.field_w.clone();
         let panel_w = match self.field_w.get() {
@@ -901,17 +931,28 @@ impl SearchPage {
         })
     }
 
-    /// A song row, lit while it plays.
-    fn song(&self, key: &str, ix: usize, song: &SongItem, wide: bool, cx: &App) -> AnyElement {
-        let play = song.clone();
+    /// The song at `ix` as a row, lit while it plays, between the rows of the songs `near` it.
+    fn song(
+        &self,
+        key: &str,
+        ix: usize,
+        near: (Option<usize>, Option<usize>),
+        wide: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let Some(song) = self.song_rows.get(ix) else { return div().into_any_element() };
         let active = self.now.as_deref() == Some(song.video_id.as_str());
+        let page = cx.entity().downgrade();
+        let select = self.tick(ix, near.0, near.1);
         track_row(
             SharedString::from(format!("{key}-{ix}")),
             song,
-            RowOpts { active, plays: true, wide, ..RowOpts::default() },
-            From::List,
+            RowOpts { active, plays: true, wide, select, ..RowOpts::default() },
+            self.from(ix, cx),
             cx,
-            move |_, cx| cards::play_song(play.clone(), cx),
+            move |ev, cx| {
+                let _ = page.update(cx, |page, cx| page.click(ix, ev, cx));
+            },
         )
     }
 
@@ -947,9 +988,10 @@ impl SearchPage {
                 rise(2, pad(row), window, cx)
             }
             Row::Song(i) => {
-                let Some(song) = self.song_rows.get(i) else { return div().into_any_element() };
+                let next = Some(i + 1).filter(|&n| n < self.song_rows.len());
+                let song = self.song("result", i, (i.checked_sub(1), next), self.wide, cx);
                 // The rows' covers line up with the field: a row pads its own by 8 px.
-                let el = div().w_full().px_4().child(self.song("result", i, song, self.wide, cx));
+                let el = div().w_full().px_4().child(song);
                 rise(i, el.into_any_element(), window, cx)
             }
             Row::Grid(r) => {
@@ -1060,6 +1102,11 @@ impl Render for SearchPage {
             self.layout();
         }
         self.wide = window.viewport_size().width >= px(1024.);
+        let (dur, ease) = (motion::normal(cx), motion::enter(cx));
+        self.boxes = motion::follow("search-boxes", self.selecting, dur, ease, true, window, cx);
+        if self.picked.fading() {
+            window.request_animation_frame();
+        }
         let width = Self::content_w(window, cx);
         // Every grid is cut to the width, so its rows are too.
         if width != self.width {
@@ -1107,13 +1154,13 @@ impl Render for SearchPage {
             .relative()
             .child(
                 // Room under the last row for the player bar's card, which floats over the page
-                // (D72).
+                // (D72), and for the selection bar over that.
                 list(
                     self.list.clone(),
                     cx.processor(|this, ix, window, cx| this.row(ix, window, cx)),
                 )
                 .size_full()
-                .pb(px(super::BAR_H)),
+                .pb(px(super::BAR_H + select::BAR_ROOM * self.boxes)),
             )
             .child(
                 div()

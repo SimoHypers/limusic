@@ -449,7 +449,7 @@ pub(super) fn touch_layer(page: WeakEntity<DetailPage>) -> impl IntoElement {
                             true => {
                                 p.end_drag(cx);
                                 if let Some(i) = p.grip_at(ev.start_position, cx) {
-                                    p.click_row(i, false, cx);
+                                    p.click_row(i, p.selecting.then_some(false), cx);
                                 }
                             }
                             false => p.put_down(cx),

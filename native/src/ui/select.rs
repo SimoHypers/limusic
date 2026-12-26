@@ -1,21 +1,22 @@
-//! Picking songs on an album or playlist page, or in the queue, to act on them together
-//! (`selection.ts`, `TrackSelectButton.svelte`, `TrackSelectionBar.svelte`): the header's toggle,
-//! the rows' boxes, and the bar floating over the list.
+//! Picking songs on an album or playlist page, among search results or in the queue, to act on them
+//! together (`selection.ts`, `TrackSelectButton.svelte`, `TrackSelectionBar.svelte`): the header's
+//! toggle, the rows' boxes, and the bar floating over the list of a page that is [`Picking`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Div, Entity, FontWeight, Hsla, Subscription,
-    WeakEntity, Window,
+    div, prelude::*, px, AnyElement, App, ClickEvent, Context, Div, Entity, FontWeight, Hsla,
+    Subscription, WeakEntity, Window,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, Disableable as _, Icon};
+use innertube::SongItem;
+use limusic_core::state::RepeatMode;
 
-use super::detail::DetailPage;
-use super::motion;
 use super::tracks::Hi;
 use super::widgets::*;
+use super::{motion, nav};
 use crate::i18n::{t, tf};
 use crate::theme;
 
@@ -38,6 +39,10 @@ pub struct Tick {
     pub above: f32,
     pub below: f32,
 }
+
+/// What a list adds under its last row for the bar, one row of buttons high, so that row can be
+/// ticked too.
+pub(super) const BAR_ROOM: f32 = 56.;
 
 /// A row's box, and the row's `gap_3` after it.
 const BOX: f32 = 16.;
@@ -140,13 +145,70 @@ impl Selection {
     }
 }
 
+/// A page whose songs can be picked: what its toggle, its bar and Escape work on.
+pub(super) trait Picking: Sized + 'static {
+    /// The bar shows, and Escape leaves select mode (`Shell::stop_selecting`).
+    fn bar_up(&self) -> bool;
+    fn bar_state(&self, cx: &App) -> Bar;
+    /// The ticked songs, in the page's order.
+    fn picked_songs(&self) -> Vec<SongItem>;
+    /// Into or out of select mode. Leaving drops what was ticked.
+    fn set_selecting(&mut self, on: bool, cx: &mut Context<Self>);
+    fn select_all(&mut self, cx: &mut Context<Self>);
+    fn clear_selection(&mut self, cx: &mut Context<Self>);
+    /// What the songs play from, for "Playing from", its picture remembered.
+    fn source(&self, _: &mut Context<Self>) -> Option<String> {
+        None
+    }
+    /// Remove's first click and its second, where the page offers it ([`Bar::remove`]).
+    fn confirm_remove(&mut self, _: &mut Context<Self>) {}
+    fn remove_selected(&mut self, _: &mut Context<Self>) {}
+
+    /// Play next or Add to queue, the ticked songs only: never the rest of the list after them.
+    fn queue_selected(&mut self, next: bool, cx: &mut Context<Self>) {
+        let from = self.source(cx);
+        nav::enqueue(cx, self.picked_songs(), next, from, None);
+    }
+
+    fn add_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        super::picker::open_many(self.picked_songs(), false, window, cx);
+    }
+
+    /// Only the ticked songs, on repeat (#369): repeat goes on first, or autoplay would append a
+    /// radio to the short queue before they play; the hand-queued songs go too, or `play_tracks`
+    /// carries them into the loop. Done with the rows then: the player is what matters.
+    fn loop_selected(&mut self, cx: &mut Context<Self>) {
+        let songs = self.picked_songs();
+        if songs.is_empty() {
+            return;
+        }
+        let from = self.source(cx);
+        nav::open_player(cx);
+        nav::run(cx, move |st| {
+            Box::pin(async move {
+                st.set_repeat(RepeatMode::All).await;
+                st.clear_queued().await;
+                st.play_tracks(songs, Some(0), None, from, false, None, None).await;
+            })
+        });
+        self.set_selecting(false, cx);
+    }
+}
+
+/// What a click on a song does: nothing here (it plays), or a tick, `true` for the range from the
+/// last one. Ctrl (⌘ on a Mac) or Shift starts select mode, so it need not be on first.
+pub(super) fn ticks(ev: &ClickEvent, selecting: bool, cx: &App) -> Option<bool> {
+    let m = ev.modifiers();
+    (selecting || m.shift || m.secondary(cx)).then_some(m.shift)
+}
+
 /// The header's toggle (`TrackSelectButton`): lit while the page is in select mode, off on a page
 /// with no songs.
-pub(super) fn toggle_button(
+pub(super) fn toggle_button<P: Picking>(
     id: &'static str,
     on: bool,
     off: bool,
-    page: WeakEntity<DetailPage>,
+    page: WeakEntity<P>,
     cx: &App,
 ) -> Button {
     let theme = cx.theme();
@@ -271,7 +333,7 @@ pub(super) fn remove_button(
 
 /// The bar floating over the list (`TrackSelectionBar`): the count, the actions on the ticked
 /// songs, Select all, Clear and leave. Each opens and folds in place as the ticks call for it.
-fn bar(bar: Bar, flow: Flow, page: WeakEntity<DetailPage>, window: &Window, cx: &App) -> Div {
+fn bar<P: Picking>(bar: Bar, flow: Flow, page: WeakEntity<P>, window: &Window, cx: &App) -> Div {
     let theme = cx.theme();
     let (fg, muted, border) = (theme.foreground, theme.muted_foreground, theme.border);
     // Solid, whatever the theme: rows scroll under it (D47).
@@ -283,7 +345,7 @@ fn bar(bar: Bar, flow: Flow, page: WeakEntity<DetailPage>, window: &Window, cx: 
     let act = |id: &'static str,
                name: &'static str,
                label: &str,
-               f: fn(&mut DetailPage, &mut Window, &mut gpui::Context<DetailPage>)| {
+               f: fn(&mut P, &mut Window, &mut Context<P>)| {
         let page = page.clone();
         icon_button(id, name, 16., label.to_owned(), fg, cx, move |_, window, cx| {
             let _ = page.update(cx, |page, cx| f(page, window, cx));
@@ -478,8 +540,8 @@ pub(super) fn check(on: f32, cx: &App) -> AnyElement {
 
 /// The page's bar as its own view, drawn by the shell above the hover layer: in the page, the lit
 /// copy of a row under it covered it. It follows the page, which it reads in `render`.
-pub struct SelectBar {
-    page: WeakEntity<DetailPage>,
+pub(super) struct SelectBar<P> {
+    page: WeakEntity<P>,
     /// What it last said while it was up, and the last count and offer worth reading: what folds
     /// away keeps its words until it is gone.
     last: Option<Bar>,
@@ -488,14 +550,14 @@ pub struct SelectBar {
     _sub: Subscription,
 }
 
-impl SelectBar {
-    pub(super) fn new(page: &Entity<DetailPage>, cx: &mut Context<Self>) -> Self {
+impl<P: Picking> SelectBar<P> {
+    pub fn new(page: &Entity<P>, cx: &mut Context<Self>) -> Self {
         let _sub = cx.observe(page, |_, _, cx| cx.notify());
         SelectBar { page: page.downgrade(), last: None, count: 0, offer: 0, _sub }
     }
 }
 
-impl Render for SelectBar {
+impl<P: Picking> Render for SelectBar<P> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(page) = self.page.upgrade() else { return div() };
         let up = page.read(cx).bar_up();
