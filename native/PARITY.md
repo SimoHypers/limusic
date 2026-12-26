@@ -438,6 +438,8 @@ Theater mode opens from the titlebar, as in the Tauri app.
       (d2118ecd; merged 21aa7d7e)
 - [x] Footer: source picker, timing offset, search by title, translation, romanized and size
       switches, Find lyrics on a song with none (2463eace, ca886e48; merged 75777ac7)
+- [x] Timing for every song at once, for headphones and speakers that lag, in the display panel and
+      Settings; a step is a tenth of a second, and both timings can be typed (#974, D187)
 - [x] Footer: the karaoke switch, its preparing ring and the panel under its chevron (86ec94f2)
 - [x] Footer: the picker's lyric editor row, knowing about a draft (5ca4c572)
 - [ ] Footer: decimal mark, percent and the credited names' "and" in the app's language (a point,

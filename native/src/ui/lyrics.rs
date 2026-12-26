@@ -9,6 +9,7 @@ mod footer;
 mod look;
 mod moves;
 mod sweep;
+mod timing;
 mod voices;
 
 use std::cell::Cell;
@@ -67,6 +68,8 @@ pub(super) const LOOK_KEYS: [&str; 6] =
 /// Settings: the line under the cover reads in its romanization (`appearance.coverLyricRomanized`),
 /// apart from the footer's switch, which adds a reading under each line of the lyrics.
 pub(super) const COVER_ROMAN_KEY: &str = "native_cover_lyric_romanized";
+/// This device's own: another one has other speakers, so a backup leaves it out.
+const DELAY_KEY: &str = "native_lyrics_delay";
 pub const SIZES: [f32; 5] = [0.85, 1., 1.15, 1.3, 1.5];
 /// The two sliders' ends, in percent, as the Tauri app had them.
 const STRENGTH: (f32, f32) = (25., 200.);
@@ -182,6 +185,8 @@ pub struct Prefs {
     /// How strongly every word glows, in percent. At 0 only held notes do, on dark themes.
     pub glow: f32,
     pub cover_romanized: bool,
+    /// How much later every song's lyrics show, in ms: for speakers that lag behind (#974).
+    pub delay: i64,
 }
 
 impl Default for Prefs {
@@ -198,6 +203,7 @@ impl Default for Prefs {
             strength: 100.,
             glow: 0.,
             cover_romanized: false,
+            delay: 0,
         }
     }
 }
@@ -223,6 +229,7 @@ impl Prefs {
             strength: within(STRENGTH_KEY, STRENGTH).unwrap_or(rest.strength),
             glow: within(GLOW_KEY, GLOW).unwrap_or(rest.glow),
             cover_romanized: db.get_setting(COVER_ROMAN_KEY).as_deref() == Some("1"),
+            delay: num(DELAY_KEY).map_or(0, |v| timing::clamp(v as i64)),
         }
     }
 
@@ -244,6 +251,7 @@ impl Prefs {
         db.set_setting(STRENGTH_KEY, &self.strength.to_string());
         db.set_setting(GLOW_KEY, &self.glow.to_string());
         db.set_setting(COVER_ROMAN_KEY, flag(self.cover_romanized));
+        db.set_setting(DELAY_KEY, &self.delay.to_string());
     }
 
     /// These with the display panel's settings back at their defaults.
@@ -253,6 +261,7 @@ impl Prefs {
             translated: self.translated,
             translated_words: self.translated_words,
             cover_romanized: self.cover_romanized,
+            delay: self.delay,
             ..Prefs::default()
         }
     }
@@ -260,6 +269,13 @@ impl Prefs {
 
 /// One set for the app: every lyrics view follows the footer's switches.
 impl Global for Prefs {}
+
+/// How much later than their own times lyrics show, in ms of the song: the nudge saved with them,
+/// and the one for every song, which is about the speakers and so lasts longer in a faster song.
+fn late(ly: &Lyrics, pb: &Playback, cx: &App) -> i64 {
+    let every = cx.try_global::<Prefs>().map_or(0, |p| p.delay);
+    ly.offset_ms + (every as f64 * pb.speed) as i64
+}
 
 /// The lyrics on screen are the playing song's and synced, with something to show.
 pub(super) fn synced<'a>(l: &'a NowLyrics, pb: &Playback) -> Option<&'a Lyrics> {
@@ -747,7 +763,7 @@ impl LyricsView {
         let l = self.lyrics.read(cx);
         // Nothing timed on screen: the lyrics' own changes re-render it.
         let Some(ly) = synced(l, pb) else { return false };
-        let ms = pb.song_secs() * 1000. - ly.offset_ms as f64;
+        let ms = pb.song_secs() * 1000. - late(ly, pb, cx) as f64;
         (line_at(&ly.lines, ms), line_at(&ly.lines, ms + 500.), pb.playing) != self.drawn
     }
 
@@ -898,6 +914,7 @@ impl Render for LyricsView {
         let song_secs = pb.song_secs();
         let has_song = pb.now.is_some();
         let l = self.lyrics.read(cx);
+        let offset_ms = l.lyrics.as_ref().map_or(0, |ly| late(ly, pb, cx));
         let (loading, id) = (l.loading, l.id.clone());
         let lyrics = l.lyrics.clone().filter(|_| pb.now.as_ref().is_some_and(|n| n.video_id == id));
         let show_rom = prefs.romanized
@@ -1003,7 +1020,7 @@ impl Render for LyricsView {
                 ))
                 .into_any_element(),
             Some(ly) if ly.synced => {
-                let ms = song_secs * 1000. - ly.offset_ms as f64;
+                let ms = song_secs * 1000. - offset_ms as f64;
                 let active = line_at(&ly.lines, ms);
                 // The view moves to a line before it is sung, so it lands as the singer reaches it.
                 let scroll_to = line_at(&ly.lines, ms + 500.);
@@ -1044,7 +1061,8 @@ impl Render for LyricsView {
                 if !self.glides.is_empty() {
                     window.request_animation_frame();
                 }
-                let offset_ms = ly.offset_ms;
+                // A click plays from where the line is sung, however late the speakers are.
+                let own_ms = ly.offset_ms;
                 let line_curve = motion::line_curve();
                 let voice = voices(&ly.lines);
                 let duet = voice.as_ref().is_some_and(|v| v.iter().any(|v| v.far));
@@ -1259,7 +1277,7 @@ impl Render for LyricsView {
                         .opacity(motion::lerp(rest, 1., lit_t))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.hands_off_until = Instant::now();
-                            this.seek(&line_c, offset_ms);
+                            this.seek(&line_c, own_ms);
                             cx.notify();
                         }))
                         .on_mouse_down(MouseButton::Right, {
@@ -1500,7 +1518,7 @@ impl CoverLyric {
             let pb = this.playback.read(cx);
             let l = this.lyrics.read(cx);
             let ly = synced(l, pb);
-            let ms = ly.map_or(0., |ly| pb.song_secs() * 1000. - ly.offset_ms as f64);
+            let ms = ly.map_or(0., |ly| pb.song_secs() * 1000. - late(ly, pb, cx) as f64);
             let at = ly.map_or(-1, |ly| line_at(&ly.lines, ms));
             if (at, pb.playing) != this.drawn || this.clock.stale(ms) {
                 cx.notify();
@@ -1539,7 +1557,7 @@ impl Render for CoverLyric {
         let (playing, speed) = (pb.playing, pb.speed);
         let l = self.lyrics.read(cx).lyrics.clone();
         let lyric = synced(self.lyrics.read(cx), pb).and(l.as_deref());
-        let ms = lyric.map_or(0., |ly| pb.song_secs() * 1000. - ly.offset_ms as f64);
+        let ms = lyric.map_or(0., |ly| pb.song_secs() * 1000. - late(ly, pb, cx) as f64);
         let at = lyric.map_or(-1, |ly| line_at(&ly.lines, ms));
         self.drawn = (at, playing);
         let open = lyric.is_some();
@@ -1729,11 +1747,13 @@ mod tests {
             anim: Anim::Wave,
             strength: 150.,
             glow: 40.,
+            delay: 350,
             ..Prefs::default()
         };
         mine.save(&db);
         assert_eq!(Prefs::load(&db), mine);
-        assert_eq!(mine.plain(), Prefs { romanized: true, ..Prefs::default() });
+        let plain = Prefs { romanized: true, delay: 350, ..Prefs::default() };
+        assert_eq!(mine.plain(), plain, "the speakers lag no less once the look is reset");
     }
 
     /// Lines 48 px apart, glides started one after another as fast lines come: at every moment

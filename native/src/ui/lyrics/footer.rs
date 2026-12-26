@@ -28,6 +28,7 @@ use limusic_core::state::AppState;
 
 pub(super) use file::lyric_file;
 
+use super::timing::{self, Timing};
 use super::{Look, Prefs};
 use crate::i18n::{t, tf};
 use crate::model::{NowLyrics, Playback, Queue, Translating};
@@ -36,9 +37,6 @@ use crate::ui::settings::{translate, Tab};
 use crate::ui::widgets::{button, icon, icon_button};
 use crate::ui::{engine, karaoke, motion, nav, toast};
 
-/// One step of the timing nudge. A quarter second is under what anyone hears as early.
-const STEP_MS: i64 = 250;
-const MAX_OFFSET_MS: i64 = 15_000;
 /// Below this width the Translation and Romanized pills keep only their icons, so the source has
 /// room to be read: every switch and a long source name come to about 535 px.
 const FOLD_PX: f32 = 560.;
@@ -76,23 +74,6 @@ fn kind(l: &Lyrics) -> Kind {
     }
 }
 
-/// "+0.25 s", "−1.50 s", "0.00 s" (`signDisplay: 'exceptZero'`).
-// shortcut: a point for the decimal mark in every language; the app's own number formatting
-// (PARITY "numbers grouped by the language") brings the comma where it belongs.
-fn offset_label(ms: i64) -> String {
-    let v = ms as f64 / 1000.;
-    let n = if ms > 0 { format!("+{v:.2}") } else { format!("{v:.2}") };
-    tf("lyrics.timing_value", &[("value", &n)])
-}
-
-fn clamp_offset(now: i64, by: i64) -> i64 {
-    if by == 0 {
-        0
-    } else {
-        (now + by).clamp(-MAX_OFFSET_MS, MAX_OFFSET_MS)
-    }
-}
-
 pub struct Footer {
     state: Arc<AppState>,
     playback: Entity<Playback>,
@@ -124,6 +105,7 @@ pub struct Footer {
     /// The timing nudge waiting to be saved: a later click or a pick makes it stale. Shared with
     /// the save's task, so the save still lands when the window closes to the tray meanwhile.
     nudge_gen: Arc<AtomicU64>,
+    timing: Entity<Timing>,
     /// Karaoke's switch: singing is what the lyrics are open for (`KaraokeButton.svelte`).
     karaoke: Entity<karaoke::Switcher>,
     /// The votes and reports on a lyric of Limusic's.
@@ -156,6 +138,13 @@ impl Footer {
             }
         };
         let (rate, rate_sub) = rate::Rate::new(window, cx);
+        let weak = cx.entity().downgrade();
+        let timing = cx.new(|cx| {
+            let set = move |ms, song: &str, _: &mut Window, cx: &mut App| {
+                let _ = weak.update(cx, |f, cx| f.nudge(ms, song, cx));
+            };
+            Timing::new("lyrics-timing", set, window, cx)
+        });
         let subs = vec![
             rate_sub,
             cx.subscribe_in(&title, window, enter),
@@ -204,6 +193,7 @@ impl Footer {
             busy: None,
             shown_for,
             nudge_gen: Arc::default(),
+            timing,
             karaoke,
             rate,
             narrow: Default::default(),
@@ -360,15 +350,14 @@ impl Footer {
         cx.notify();
     }
 
-    /// Nudge the timing (`by = 0` resets it), saved once the clicking stops. Not while a pick is
-    /// being stored: that write would land after this one and put the timing back.
-    fn nudge(&mut self, by: i64, cx: &mut Context<Self>) {
+    /// Move the timing of `song`'s lyrics, saved once the clicking or typing stops. Not while a pick
+    /// is being stored: that write would land after this one and put the timing back.
+    fn nudge(&mut self, ms: i64, song: &str, cx: &mut Context<Self>) {
         let (Some(l), None) = (self.shown(cx), self.busy) else { return };
-        let ms = clamp_offset(l.offset_ms, by);
-        if ms == l.offset_ms {
+        let video_id = self.lyrics.read(cx).id.clone();
+        if ms == l.offset_ms || video_id != song {
             return;
         }
-        let video_id = self.lyrics.read(cx).id.clone();
         let nudged = Lyrics { offset_ms: ms, pinned: true, ..(*l).clone() };
         self.lyrics.update(cx, |n, cx| n.set(&video_id, Some(nudged), cx));
         let gen = self.nudge_gen.fetch_add(1, Ordering::Relaxed) + 1;
@@ -548,7 +537,7 @@ fn pill(id: &'static str, on: bool, open: bool, cx: &App) -> gpui_component::but
 /// nothing.
 pub(super) fn stepper(
     id: &'static str,
-    value: String,
+    value: impl IntoElement,
     lit: bool,
     less: (String, bool),
     more: (String, bool),
@@ -1049,43 +1038,10 @@ impl Footer {
 
         let timing = lyrics.as_ref().filter(|l| l.synced).map(|l| {
             let offset = l.offset_ms;
+            let song = self.lyrics.read(cx).id.clone();
             let idle = self.busy.is_none();
-            let this = cx.entity().downgrade();
-            let reset = cx.entity().downgrade();
-            let control = div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(stepper(
-                    "lyrics-timing",
-                    offset_label(offset),
-                    offset != 0,
-                    (t("lyrics.timing_earlier"), idle && offset > -MAX_OFFSET_MS),
-                    (t("lyrics.timing_later"), idle && offset < MAX_OFFSET_MS),
-                    move |dir, _, cx| {
-                        let _ = this.update(cx, |f, cx| f.nudge(dir as i64 * STEP_MS, cx));
-                    },
-                    cx,
-                ))
-                // Held in place when there is nothing to reset, so the stepper does not jump.
-                .child(if offset != 0 {
-                    icon_button(
-                        "lyrics-timing-reset",
-                        "ArrowTurnBackwardIcon",
-                        14.,
-                        t("lyrics.timing_reset"),
-                        muted,
-                        cx,
-                        move |_, _, cx| {
-                            let _ = reset.update(cx, |f, cx| f.nudge(0, cx));
-                        },
-                    )
-                    .size_7()
-                    .into_any_element()
-                } else {
-                    div().size_7().flex_none().into_any_element()
-                })
-                .into_any_element();
+            self.timing.update(cx, |t, cx| t.show(offset, &song, idle, window, cx));
+            let control = self.timing.clone().into_any_element();
             setting_row(
                 "Timer01Icon",
                 t("lyrics.timing"),
@@ -1340,7 +1296,7 @@ impl Render for Footer {
                                 .flex_none()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(primary)
-                                .child(offset_label(offset)),
+                                .child(timing::label(offset)),
                         )
                     })
                     .child(
@@ -1514,22 +1470,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nudges_stop_at_their_ends() {
-        assert_eq!(clamp_offset(14_900, STEP_MS), MAX_OFFSET_MS);
-        assert_eq!(clamp_offset(-14_900, -STEP_MS), -MAX_OFFSET_MS);
-        assert_eq!(clamp_offset(1_000, 0), 0);
-    }
-
-    #[test]
-    fn kinds_and_labels() {
+    fn kinds() {
         let mut l = Lyrics { synced: true, ..Default::default() };
         assert_eq!(kind(&l), Kind::Synced);
         l.synced = false;
         assert_eq!(kind(&l), Kind::Plain);
         l.instrumental = true;
         assert_eq!(kind(&l), Kind::Instrumental);
-        assert!(offset_label(250).contains("+0.25"));
-        assert!(offset_label(-1500).contains("-1.50"));
-        assert!(offset_label(0).contains("0.00") && !offset_label(0).contains('+'));
     }
 }

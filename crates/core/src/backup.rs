@@ -185,7 +185,7 @@ pub const NATIVE_KEYS: [&str; 78] = [
 /// whether it ran well enough here to retire the classic app (Windows), when it took over the
 /// Tauri app's look on this profile (D120), when the AI filter last checked its lists, and which
 /// picked app icon this computer's shortcuts were given.
-pub const NATIVE_INTERNAL_KEYS: [&str; 17] = [
+pub const NATIVE_INTERNAL_KEYS: [&str; 18] = [
     // The keys for the listener's own AI and where they are sent: never in a copy.
     "native_translate_with",
     "native_translate_ai",
@@ -201,6 +201,8 @@ pub const NATIVE_INTERNAL_KEYS: [&str; 17] = [
     "native_mood_art",
     "native_last_version",
     "native_audio_device",
+    // How far these speakers lag.
+    "native_lyrics_delay",
     "native_classic_carried",
     "native_classic_lyrics_carried",
     "native_app_icon_worn",

@@ -3630,3 +3630,14 @@ translations and the text size, each of which would have been written a second t
 and the review page's player.
 **Binds:** a new thing the lyrics can show goes in `LyricsView` and reaches every place at once; ask `Place` only for what is
 around the lines. A new way for words to light up gets a `sweep::Show` for each moment, so `blend` can mix it.
+
+### D187. Lateness is the song's own, plus this computer's (2026-12-27)
+**Decision:** lyrics show later or earlier by two amounts added up: the nudge saved with a song's lyrics, which is about those
+lyrics, and one for every song, which is about how far the headphones or speakers lag (#974). `late` in `ui/lyrics.rs` is the
+sum and the only place a view asks. The one for every song grows with the playback speed, since a lag is real time.
+- **It stays on this computer** (`NATIVE_INTERNAL_KEYS`): another one has other speakers. Resetting the look leaves it.
+- **A click on a line plays from where the line is sung**, so only the song's own nudge counts there. A saved lyric file, the
+  lyric editor's taps (which have their own tap offset) and karaoke's mix know nothing of it either.
+- **One control for both** (`lyrics/timing.rs`): a tenth of a second a step, and the value is a field for anything finer.
+**Layouts:** every one that shows lyrics; set from the footer's display popover and Settings, Playback.
+**Binds:** anything new that follows the singing takes its time from `late`, never from `offset_ms` alone.

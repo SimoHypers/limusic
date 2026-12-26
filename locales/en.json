@@ -1911,6 +1911,8 @@
 		"timing_earlier": "Show lyrics earlier",
 		"timing_later": "Show lyrics later",
 		"timing_reset": "Reset timing",
+		"delay": "Timing for all songs",
+		"delay_hint": "For headphones or speakers that lag",
 		"search_open": "Wrong song? Search by title",
 		"unison_rate": "Rate these lyrics on Unison",
 		"lrcred_view": "Lyrics from Lrc.Red",

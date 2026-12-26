@@ -364,6 +364,7 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
                 Some("settings.playback.lyrics_prefer_words_hint"),
                 None,
             ),
+            ("lyrics.delay", Some("lyrics.delay_hint"), None),
         ],
     ),
     (
