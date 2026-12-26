@@ -40,6 +40,8 @@ const MORE: [(&str, &str); 15] = [
 
 /// Google in the tiles, beside the engine's [`translate::SERVICES`].
 const GOOGLE: &str = "google";
+/// In full, with its own logo: "Google" and its G are how one signs in with the Google account.
+const GOOGLE_NAME: &str = "Google Translate";
 /// How many of a service's models show at once: typing narrows them.
 const MODELS: usize = 6;
 
@@ -131,7 +133,7 @@ pub fn name(id: &str) -> String {
 /// Who the lines are sent to, as the settings have it.
 pub fn service(db: &Db) -> String {
     match translate::with(db) {
-        None => "Google".into(),
+        None => GOOGLE_NAME.into(),
         Some(id) => match translate::SERVICES.iter().find(|s| s.0 == id) {
             Some(s) => s.1.into(),
             None => {
@@ -143,28 +145,27 @@ pub fn service(db: &Db) -> String {
     }
 }
 
-/// A service's own mark: Google's and Gemini's in their colours, the others in the text's.
+/// A service's own mark: Google Translate's and Gemini's in their colours, the others in the text's.
 fn logo(id: &str, cx: &App) -> AnyElement {
-    static GOOGLE_G: LazyLock<Arc<Image>> = LazyLock::new(|| {
-        let svg = include_bytes!("../../../assets/logos/google.svg");
+    static TRANSLATE: LazyLock<Arc<Image>> = LazyLock::new(|| {
+        let svg = include_bytes!("../../../assets/logos/google-translate.svg");
         Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec()))
     });
     static GEMINI: LazyLock<Arc<Image>> = LazyLock::new(|| {
         let svg = include_bytes!("../../../assets/logos/gemini.svg");
         Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec()))
     });
-    let color = |image: &Arc<Image>| {
-        gpui::img(ImageSource::Image(image.clone())).size_5().flex_none().into_any_element()
-    };
+    let color = |image: &Arc<Image>| gpui::img(ImageSource::Image(image.clone()));
     let name = match id {
-        GOOGLE => return color(&GOOGLE_G),
-        "gemini" => return color(&GEMINI),
+        // Two sheets and a letter on each: at the others' size they blur.
+        GOOGLE => return color(&TRANSLATE).size_6().into_any_element(),
+        "gemini" => return color(&GEMINI).size_5().into_any_element(),
         "openai" => "OpenAiLogo",
         "openrouter" => "OpenRouterLogo",
         "ollama" => "OllamaLogo",
         _ => "ServerStack01Icon",
     };
-    widgets::icon(name).size_5().flex_none().text_color(cx.theme().foreground).into_any_element()
+    widgets::icon(name).size_5().text_color(cx.theme().foreground).into_any_element()
 }
 
 /// Where a service hands out its keys, or its app.
@@ -263,7 +264,8 @@ impl Settings {
         let db = &self.state.db;
         let with = translate::with(db);
         let current = with.as_deref().unwrap_or(GOOGLE);
-        let mut services = vec![(GOOGLE, "Google".to_owned(), "settings.playback.translate_free")];
+        let mut services =
+            vec![(GOOGLE, GOOGLE_NAME.to_owned(), "settings.playback.translate_free")];
         services.extend(translate::SERVICES.iter().map(|&(id, name, _)| {
             let about = match id {
                 "ollama" => "settings.playback.translate_local",
@@ -294,8 +296,9 @@ impl Settings {
                         .h_full()
                         .flex()
                         .items_center()
-                        .gap(px(10.))
-                        .p(px(10.))
+                        .gap_2()
+                        .px_2()
+                        .py(px(10.))
                         .rounded(theme::radius_lg())
                         .border_1()
                         .border_color(edge)
@@ -308,7 +311,15 @@ impl Settings {
                                     view.update(cx, |this, cx| this.translate_by(id, window, cx));
                             }
                         })
-                        .child(logo(id, cx))
+                        .child(
+                            div()
+                                .size_6()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(logo(id, cx)),
+                        )
                         .child(
                             div()
                                 .min_w_0()

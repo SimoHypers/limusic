@@ -3576,7 +3576,8 @@ move it goes through there.
   waits and runs where the singer does (`spread`, which untimed readings use too). Only the light moves: a held note's letters
   cresting and glowing at 14 px read as a flicker, and nobody sings the letters of a translation.
 - **One tile a service, with its maker's own logo**: a logo is a name here, not one of the app's icons, so it is the one place
-  that takes no HugeIcon and, for Google and Gemini, no theme colour. A service's models are read from the service, never listed in the
+  that takes no HugeIcon and, for Google Translate and Gemini, no theme colour. Google Translate is named in full, under its own
+  logo: "Google" with the G reads as the Google account the listener signs in with. A service's models are read from the service, never listed in the
   app: they change every few months.
 
 **Why:** #849 asked for the listener's own AI key, which few people have; Google answers for everyone, and the key is there for
