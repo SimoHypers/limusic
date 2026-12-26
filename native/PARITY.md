@@ -258,7 +258,7 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
       with the picture of what they found; moods as posters of the covers inside them
 - [x] Typeahead, recent searches, Moods & Genres with tile hovers and the browse grid page
       (1926f825, b80556b5, cf7257b4; merged a4e2359a)
-- [x] Track selection (D160, @@): the playlist's select mode over the songs' rows and the videos' cards,
+- [x] Track selection (D160, f1754e2dc): the playlist's select mode over the songs' rows and the videos' cards,
       on All and on their own tabs. Past the Tauri app: one selection for songs and videos where it had
       two bars, Ctrl or Shift starts it, Escape leaves it, ticks stay as more results load, a
       right-click and a drag take every ticked song
@@ -338,7 +338,7 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
       the bar's play next, add to queue, save to playlist, remove (your playlist), play on repeat
       (8a594e6c)
 - [x] Multi-select: Ctrl or Shift on a row starts it, Escape leaves it, and a ticked row's menu queues
-      every ticked song (D160, @@)
+      every ticked song (D160, f1754e2dc)
 - [x] Multi-select: Remove on Liked Music, an unlike per song, paced and fifty at most (766952a0, D137)
 - [x] Now playing pill on the playlist page, and on albums; it leads to the copy that is playing when
       a song is in the list twice (766952a0, D137)
