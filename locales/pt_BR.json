@@ -577,8 +577,7 @@
 			"cover_lyric_hint": "Exibe o trecho que está sendo cantado entre a capa e o título da música, para músicas com letras sincronizadas. Ao clicar no trecho exibido, a letra completa será aberta. Disponível apenas no novo layout.",
 			"player_album": "Álbum e ano sob o título",
 			"player_album_hint": "Mostra o álbum da música e seu ano de lançamento após o nome dos artistas. Ao clicar no álbum, ele será aberto. Disponível apenas no novo layout.",
-			"match": "Combinar com meus outros dispositivos",
-			"match_hint": "Ao ativar, o Limusic pega o tema do seu celular e segue as alterações feitas nele. Ative essa opção no celular e as alterações feitas aqui serão aplicadas no celular."
+			"match": "Combinar com meus outros dispositivos"
 		},
 		"playback": {
 			"audio_quality": "Qualidade de áudio",
