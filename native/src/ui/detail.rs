@@ -1506,6 +1506,29 @@ impl DetailPage {
         });
     }
 
+    /// The artist's Shuffle over the songs of theirs this device has not played yet. A notice first:
+    /// the whole list is read before one plays.
+    fn play_unheard(&self, cx: &mut App) {
+        let Some(Data::Artist(a)) = &self.data else { return };
+        let (pid, shown) = (a.top_songs_id.clone(), a.top_songs.clone());
+        let (name, art) = (a.name.clone().unwrap_or_default(), self.art());
+        super::toast::info(cx, t("toasts.finding_unheard"));
+        let list = pid.clone();
+        nav::try_run_then(
+            cx,
+            move |st| async move {
+                Ok((None, limusic_core::pages::unheard_songs(&st, list, shown).await))
+            },
+            move |cx, songs| {
+                if songs.is_empty() {
+                    return super::toast::info(cx, tf("toasts.all_heard", &[("artist", &name)]));
+                }
+                super::queue::remember_art(&name, art, cx);
+                play_source((songs, pid, name, None), None, true, None, cx);
+            },
+        );
+    }
+
     /// The page's header: the album's blurred cover, the playlist's backdrop or the artist's hero,
     /// each laid out as its web page draws it.
     fn header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -2287,7 +2310,7 @@ impl DetailPage {
         let more = more_button("artist-more", muted, cx, {
             let (block_id, block_name) = (id.clone(), name.clone());
             move |m, window, cx| {
-                let (shuffle, radio) = (this.clone(), this.clone());
+                let (shuffle, unheard, radio) = (this.clone(), this.clone(), this.clone());
                 let m = m
                     .item(
                         PopupMenuItem::new(t("common.shuffle"))
@@ -2295,6 +2318,14 @@ impl DetailPage {
                             .disabled(none)
                             .on_click(move |_: &ClickEvent, _, cx: &mut App| {
                                 let _ = shuffle.update(cx, |this, cx| this.play_artist(true, cx));
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new(t("artist.shuffle_unheard"))
+                            .icon(Icon::new(Hi("EarIcon")))
+                            .disabled(none)
+                            .on_click(move |_: &ClickEvent, _, cx: &mut App| {
+                                let _ = unheard.update(cx, |this, cx| this.play_unheard(cx));
                             }),
                     )
                     .item(

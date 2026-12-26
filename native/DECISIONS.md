@@ -3608,3 +3608,11 @@ other cuts. YouTube's own pairing of the two reaches only some accounts, so it c
 to 2 seconds for it, then the video plays.
 **Binds:** never look a whole list up at once: 100 searches in a row are what gets an address flagged. The playing row of a page is found
 with `DetailPage::is_now`, which knows both versions.
+
+### D171. A song is heard once half of it played in one go (2026-12-27)
+**Decision:** "Shuffle songs you haven't heard" on an artist's page leaves out a song when this device's listening history holds one play of at
+least half of it. The same title by the same artist is the same song, and so is its music video. A play of unknown length counts.
+**Why:** a play is stored after 30 seconds, so a song skipped at 40 would never come up again if every play counted; and a single and its
+album hold one song under two ids.
+**Known limits:** plays from before Limusic, on Last.fm for example, are not known. A live version or a remix is a song of its own.
+**Binds:** ask `stats::unheard` wherever a screen speaks of songs not heard yet.

@@ -358,6 +358,7 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
       on and off (7ba7dfec)
 - [x] A list YouTube made plays the song where it holds the music video, one search a song as it comes
       up, unless videos are played first (discussion 848, D170)
+- [x] Shuffle songs you haven't heard, in an artist's ⋮ (discussion 881, D171)
 
 ### Stats
 

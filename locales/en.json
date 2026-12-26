@@ -812,7 +812,8 @@
 		"appears_on": "Appears on",
 		"about": "About",
 		"radio_of": "{name} Radio",
-		"radio_hint": "Their songs and artists like them, nonstop"
+		"radio_hint": "Their songs and artists like them, nonstop",
+		"shuffle_unheard": "Shuffle songs you haven't heard"
 	},
 	"library": {
 		"title": "Library",
@@ -2664,6 +2665,8 @@
 		"shortcuts_dropped": "Removed {count} shortcuts for deleted music",
 		"pins_full": "Unpin one first — {max} pins max",
 		"starting_radio": "Starting radio…",
+		"finding_unheard": "Finding songs you haven't heard…",
+		"all_heard": "You've heard all of {artist}'s songs",
 		"signed_in": "Signed in",
 		"folder_removed": "Folder removed from your local library",
 		"playlist_updated": "Playlist updated",

@@ -1297,6 +1297,18 @@ impl Db {
         )
     }
 
+    /// Every song ever heard, as `(song_json, seconds of its longest play)`: which of an artist's
+    /// songs were really listened to (`stats::unheard`).
+    pub fn longest_plays(&self) -> Vec<(String, i64)> {
+        all(
+            &self.0.lock().unwrap(),
+            "SELECT s.song_json, MAX(l.secs) FROM listens l
+             JOIN listen_songs s ON s.video_id = l.video_id GROUP BY l.video_id",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+    }
+
     /// Per song played in `[since, now)`: what [`Listening::songs`] holds, without the rest of the
     /// stats page. Home's Familiar Artists (#497).
     pub fn listened_songs(&self, since: i64, now: i64) -> Vec<(String, i64, i64, i64)> {
