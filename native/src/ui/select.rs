@@ -40,6 +40,10 @@ pub struct Tick {
     pub below: f32,
 }
 
+/// What a list adds under its last row for the bar, one row of buttons high, so that row can be
+/// ticked too.
+pub(super) const BAR_ROOM: f32 = 56.;
+
 /// A row's box, and the row's `gap_3` after it.
 const BOX: f32 = 16.;
 const BOX_GAP: f32 = 12.;
@@ -143,7 +147,7 @@ impl Selection {
 
 /// A page whose songs can be picked: what its toggle, its bar and Escape work on.
 pub(super) trait Picking: Sized + 'static {
-    /// The bar shows, and Escape leaves select mode.
+    /// The bar shows, and Escape leaves select mode (`Shell::stop_selecting`).
     fn bar_up(&self) -> bool;
     fn bar_state(&self, cx: &App) -> Bar;
     /// The ticked songs, in the page's order.

@@ -3421,3 +3421,27 @@ of switches would not show an order that runs sideways; a copy of the bar is how
 later shows by itself. A new icon is an `Item`, drawn in `Shell::bar_item`; one that reports something shows only while it
 is on (`Item::is_service`) unless the listener wants it always. The top bar comes as D77 left it: a new `Item` that is not
 part of that starts under Add to the bar.
+
+### D160. Search picks songs and videos together, with the playlist's select mode (2026-12-26)
+Builds on D137 and D155.
+**Decision:** the Search page has the select mode albums and playlists have, the same toggle, boxes, bar and keys.
+- **What can be ticked:** what plays as one song, which is the songs' rows and the videos' cards, on All and on their own
+  tabs. Not the top result (a card with its own Play, radio and ⋯; when it is a song, the Songs tab lists it), nor albums,
+  artists and playlists, which open. One selection holds songs and videos, and the bar's actions fit both: Play next, Add to
+  queue, Add to playlist, Play only these on repeat. No like in it, as in a playlist: YouTube takes likes one at a time
+  (D137).
+- **Select all is what is loaded**, and says how many. A search has no end, so it never asks for the next page. On All it is
+  the songs listed there, never videos further down the page.
+- **It ends with its results:** a new search, another tab, another page. More results at the end, and songs from AI
+  artists shown or folded away, move the ticks with their songs. A narrower window that draws fewer songs on All keeps
+  the others ticked, and the bar says how many are hidden.
+- **The toggle sits beside the category chips**, pinned with them, and is off, not gone, on a tab with nothing to pick.
+- **In playlists too:** Ctrl (⌘) or Shift on a song starts select mode with it, Escape leaves it before it does anything
+  else on the page, and Play next and Add to queue in a ticked row's menu take every ticked song (the queue's rows too), as Save did. Rating,
+  sharing, blocking and Remove in that menu stay the row's own.
+**Why:** the Tauri app kept two selections here, one bar over the other, because its Select all would have ticked videos
+nobody looked at; stopping Select all at the songs does the same with one. Its ticks also could not be started without
+the toggle, which is a trip away from the row on a long list.
+**Dropped:** ticks kept across tabs or searches: a selection nobody can see gets queued by surprise.
+**Binds:** a page with songs to pick is `select::Picking`, never a bar or an Escape of its own. A bulk action is added to
+the trait, so every such page gets it, and never one that sends a request a song.

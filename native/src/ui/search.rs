@@ -1151,13 +1151,13 @@ impl Render for SearchPage {
             .relative()
             .child(
                 // Room under the last row for the player bar's card, which floats over the page
-                // (D72).
+                // (D72), and for the selection bar over that.
                 list(
                     self.list.clone(),
                     cx.processor(|this, ix, window, cx| this.row(ix, window, cx)),
                 )
                 .size_full()
-                .pb(px(super::BAR_H)),
+                .pb(px(super::BAR_H + select::BAR_ROOM * self.boxes)),
             )
             .child(
                 div()
