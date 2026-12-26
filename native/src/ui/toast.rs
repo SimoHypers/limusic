@@ -220,7 +220,9 @@ mod tests {
         let says = |e: ResolveError| words(&e.to_string());
         let id = || "dQw4w9WgXcQ".to_owned();
         assert_eq!(says(ResolveError::Unreachable(id())), t("errors.unreachable"));
-        assert_eq!(says(ResolveError::StreamsUnreachable(id())), t("errors.streams_unreachable"));
+        for e in [ResolveError::StreamsUnreachable(id()), ResolveError::StreamSilent(id())] {
+            assert_eq!(says(e), t("errors.streams_unreachable"));
+        }
         assert_ne!(t("errors.streams_unreachable"), "errors.streams_unreachable");
     }
 }

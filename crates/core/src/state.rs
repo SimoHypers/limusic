@@ -3271,7 +3271,15 @@ impl AppState {
                     return;
                 }
                 Err(e) => {
-                    if e.affects_every_track() {
+                    // A song whose stream server is silent may be the first of an outage, and a row
+                    // dropped here is gone, so the song after it is asked first.
+                    let outage = match &e {
+                        ResolveError::StreamSilent(_) => {
+                            !self.streams_answer_after(next_idx, &next_video).await
+                        }
+                        e => e.affects_every_track(),
+                    };
+                    if outage {
                         // The next track is fine; we just cannot reach YouTube. Removing it here
                         // would delete a good row from the persisted queue, and the retry loop
                         // would do it again to the row that moved up. Leave the queue alone and
@@ -3299,6 +3307,19 @@ impl AppState {
                 }
             }
         }
+    }
+
+    /// `silent_id`, at `idx`, got no answer from its stream hosts. Do they answer for the song that
+    /// plays after it? A song that needs none (a local file, a cached URL) is no answer.
+    async fn streams_answer_after(&self, idx: usize, silent_id: &str) -> bool {
+        let after = {
+            let q = self.queue.lock().await;
+            next_index(q.items.len(), idx, q.repeat).and_then(|i| q.items.get(i)).cloned()
+        };
+        let Some(after) = after else { return false };
+        let secs = parse_duration_ms(after.duration.as_deref()) / 1000;
+        let _ = self.resolve(&after.video_id, after.is_upload, secs).await;
+        !self.orchestrator.still_silent(silent_id)
     }
 
     /// Second half of [`Self::prime_lookahead`]: hand the resolved stream to mpv and record it.
@@ -7667,6 +7688,7 @@ fn merge_radio(
 fn skip_reason(e: &ResolveError) -> &'static str {
     match e {
         ResolveError::UploadUnavailable(_) | ResolveError::SignInRequired(_) => "sign-in needed",
+        ResolveError::StreamSilent(_) => "its server did not answer",
         _ => "unavailable",
     }
 }

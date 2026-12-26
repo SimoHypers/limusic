@@ -97,6 +97,10 @@ pub enum ResolveError {
     /// (#561). An outage like `Unreachable`, with its own words because the rest of the app works.
     #[error("YouTube's audio servers did not answer. Check your connection, VPN or firewall, then press play ({0})")]
     StreamsUnreachable(String),
+    /// The same silence, and the first song it happened to: as likely the one server that holds
+    /// this song as all of them, so the queue moves on. A second song in a row is the outage.
+    #[error("YouTube's audio servers did not answer. Check your connection, VPN or firewall, then press play ({0})")]
+    StreamSilent(String),
 }
 
 impl ResolveError {
@@ -156,6 +160,9 @@ pub struct Orchestrator {
     /// videoId → when its picture failed to load after it was handed out. Same TTL as
     /// `web_remix_failed`; see [`mark_video_failed`](Self::mark_video_failed).
     video_failed: std::sync::Mutex<HashMap<String, Instant>>,
+    /// videoId → when every host behind its stream URLs stayed silent. Emptied by the first host
+    /// that answers for any song, so two entries mean it is not about one song's server.
+    silent: std::sync::Mutex<HashMap<String, Instant>>,
 }
 
 const WEB_REMIX_BLACKLIST_TTL: Duration = Duration::from_secs(30 * 60);
@@ -208,7 +215,27 @@ impl Orchestrator {
             web_remix_failed: Arc::new(Mutex::new(HashMap::new())),
             video_replies: Default::default(),
             video_failed: Default::default(),
+            silent: Default::default(),
         }
+    }
+
+    /// `video_id`'s stream hosts said nothing. `true` when it is the only such song since one
+    /// answered.
+    fn first_silent(&self, video_id: &str) -> bool {
+        let Ok(mut silent) = self.silent.lock() else { return false };
+        blacklist_insert(&mut silent, video_id, Instant::now());
+        silent.len() == 1
+    }
+
+    fn streams_answered(&self) {
+        if let Ok(mut silent) = self.silent.lock() {
+            silent.clear();
+        }
+    }
+
+    /// Has no stream host answered, for any song, since `video_id`'s stayed silent?
+    pub fn still_silent(&self, video_id: &str) -> bool {
+        self.silent.lock().is_ok_and(|m| m.contains_key(video_id))
     }
 
     /// The picture for `video_id` failed after it was handed out: the `<video>` element errored, or
@@ -240,7 +267,12 @@ impl Orchestrator {
         quality: AudioQuality,
         disabled: &HashSet<String>,
     ) -> Result<PlaybackData, ResolveError> {
-        self.resolve_as(video_id, is_upload, quality, disabled, true).await
+        match self.resolve_as(video_id, is_upload, quality, disabled, true).await {
+            Err(ResolveError::StreamsUnreachable(id)) if self.first_silent(video_id) => {
+                Err(ResolveError::StreamSilent(id))
+            }
+            resolved => resolved,
+        }
     }
 
     /// [`resolve`](Self::resolve), following a watch redirect at most once (`follow`).
@@ -1008,7 +1040,12 @@ impl Orchestrator {
         match Probe::of(&req.send().await) {
             // A podcast's own host (#294), which says nothing about any other track.
             Probe::NoAnswer if !is_youtube_stream(url) => Probe::Refused,
-            probe => probe,
+            probe => {
+                if probe != Probe::NoAnswer && is_youtube_stream(url) {
+                    self.streams_answered();
+                }
+                probe
+            }
         }
     }
 
@@ -1471,6 +1508,41 @@ mod tests {
         assert!(!refused.affects_every_track(), "a refused track is still skipped");
     }
 
+    fn orchestrator() -> Orchestrator {
+        let dir = std::env::temp_dir();
+        let db = crate::db::Db::open(std::path::Path::new(":memory:")).unwrap();
+        let cipher = crate::cipher::CipherDeobfuscator::new(
+            Arc::new(crate::cipher::V8Js),
+            &dir,
+            Arc::new(crate::cipher::PlayerConfigStore::new(&dir)),
+        );
+        Orchestrator::new(
+            innertube::InnerTube::new(Default::default(), None).unwrap(),
+            innertube::Clients::bundled(),
+            Arc::new(cipher),
+            Arc::new(crate::potoken::PoTokenGenerator::new(Arc::new(db))),
+        )
+    }
+
+    /// One silent song is that song's server, two in a row are the network.
+    #[tokio::test]
+    async fn the_second_silent_song_in_a_row_is_an_outage() {
+        let o = orchestrator();
+        assert!(o.first_silent("a"));
+        assert!(o.first_silent("a"), "asked again, it is still one song");
+        assert!(!o.first_silent("b"));
+        assert!(!o.first_silent("a"), "pressing play in an outage must not start skipping again");
+        o.streams_answered();
+        assert!(!o.still_silent("a"));
+        assert!(o.first_silent("b"));
+        // A host that is not YouTube's says nothing about YouTube's.
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", l.local_addr().unwrap());
+        drop(l);
+        assert_eq!(o.validate_stream(&url, &HashMap::new(), None).await, Probe::Refused);
+        assert!(o.still_silent("b"));
+    }
+
     /// The probe itself, against hosts that serve, refuse and are not there.
     #[tokio::test]
     async fn a_probe_tells_a_refusal_from_silence() {
@@ -1494,19 +1566,7 @@ mod tests {
             let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             format!("http://{}/", l.local_addr().unwrap())
         };
-        let dir = std::env::temp_dir();
-        let db = crate::db::Db::open(std::path::Path::new(":memory:")).unwrap();
-        let cipher = crate::cipher::CipherDeobfuscator::new(
-            Arc::new(crate::cipher::V8Js),
-            &dir,
-            Arc::new(crate::cipher::PlayerConfigStore::new(&dir)),
-        );
-        let o = Orchestrator::new(
-            innertube::InnerTube::new(Default::default(), None).unwrap(),
-            innertube::Clients::bundled(),
-            Arc::new(cipher),
-            Arc::new(crate::potoken::PoTokenGenerator::new(Arc::new(db))),
-        );
+        let o = orchestrator();
         let none = HashMap::new();
         for (url, file, manifest) in [
             (host("200 OK"), Probe::Passed, Probe::Passed),
@@ -1535,6 +1595,10 @@ mod tests {
         assert!(
             !ResolveError::AllClientsFailed(v()).affects_every_track(),
             "an unavailable video must still be skipped, or the queue stalls on it"
+        );
+        assert!(
+            !ResolveError::StreamSilent(v()).affects_every_track(),
+            "one song's dead server must not stop the queue"
         );
         assert!(
             !ResolveError::UploadUnavailable(v()).affects_every_track(),
