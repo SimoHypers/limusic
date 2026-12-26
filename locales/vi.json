@@ -556,8 +556,7 @@
 			"player_album_hint": "Hiển thị album và năm phát hành của bài hát sau tên nghệ sĩ. Nhấp vào album để mở album đó. Chỉ áp dụng cho bố cục mới.",
 			"lyrics_anim_pop": "Nảy",
 			"lyrics_anim_slide": "Trượt",
-			"match": "Đồng bộ với thiết bị khác của tôi",
-			"match_hint": "Lấy giao diện của điện thoại đã liên kết và đổi theo nó. Bật tính năng này trên điện thoại ấy và các thay đổi trên thiết bị này sẽ được đồng bộ trên điện thoại kia."
+			"match": "Đồng bộ với thiết bị khác của tôi"
 		},
 		"playback": {
 			"audio_quality": "Chất lượng âm thanh",

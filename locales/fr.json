@@ -497,8 +497,7 @@
 			"theater_clock_format_auto": "Automatique",
 			"theater_clock_format_12": "12 heures",
 			"theater_clock_format_24": "24 heures",
-			"match": "S'aligner sur mes autres appareils",
-			"match_hint": "Adopte le thème de votre téléphone associé et suit ses changements. Activez l'option là-bas également pour que les modifications d'ici soient envoyées au téléphone."
+			"match": "S'aligner sur mes autres appareils"
 		},
 		"playback": {
 			"audio_quality": "Qualité audio",

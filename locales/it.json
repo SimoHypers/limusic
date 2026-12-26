@@ -497,8 +497,7 @@
 			"theater_clock_format_24": "24 ore",
 			"matugen": "Tavolozza dello sfondo",
 			"matugen_hint": "Prendi ogni colore, accento incluso, dalla tavolozza che Matugen, wallust o pywal creano dallo sfondo. Prima configura il modello di Limusic in quello strumento.",
-			"match": "Allinea ai miei altri dispositivi",
-			"match_hint": "Usa il tema del telefono collegato e ne segue le modifiche. Attivalo anche lì e le modifiche fatte qui passeranno al telefono."
+			"match": "Allinea ai miei altri dispositivi"
 		},
 		"playback": {
 			"audio_quality": "Qualità audio",
