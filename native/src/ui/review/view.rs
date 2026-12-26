@@ -486,7 +486,8 @@ impl ReviewPage {
                 )
                 .into_any_element();
         };
-        let item = self.items[i].clone();
+        let mut item = self.items[i].clone();
+        item.versions = model::versions(&item, &self.items);
         let on = self.open.as_ref().is_some_and(|o| o.revision == item.revision);
         let dates = self.dates();
         let now = chrono::Utc::now().timestamp();
@@ -869,6 +870,15 @@ impl ReviewPage {
                 theme.primary,
                 "ViewIcon",
                 tf("review.taken", &[("name", &c.by), ("when", &when)]),
+                cx,
+            )));
+        }
+        let versions = model::versions(open, &self.items);
+        if versions > 1 {
+            out.push(wrap(notice(
+                theme.warning,
+                "Copy01Icon",
+                tf("review.versions_hint", &[("count", &versions.to_string())]),
                 cx,
             )));
         }
@@ -1603,6 +1613,24 @@ fn queue_face(
                         .child(kind_pill(item, cx))
                         .child(div().min_w_0().truncate().child(byline)),
                 )
+                .when(item.versions > 1, |d| {
+                    // The row's own line, like the one naming who has it open.
+                    d.child(
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.warning)
+                            .child(icon("Copy01Icon").size(px(13.)).text_color(theme.warning))
+                            .child(div().min_w_0().truncate().child(tf(
+                                "review.versions",
+                                &[("count", &item.versions.to_string())],
+                            ))),
+                    )
+                })
                 .children(item.reviewing.clone().map(|by| {
                     div()
                         .min_w_0()

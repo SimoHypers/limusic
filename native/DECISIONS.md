@@ -3641,3 +3641,13 @@ sum and the only place a view asks. The one for every song grows with the playba
 - **One control for both** (`lyrics/timing.rs`): a tenth of a second a step, and the value is a field for anything finer.
 **Layouts:** every one that shows lyrics; set from the footer's display popover and Settings, Playback.
 **Binds:** anything new that follows the singing takes its time from `late`, never from `offset_ms` alone.
+
+### D188. The first of two versions to go live wins, and the other's author is told (2026-12-27)
+**Decision:** when two people send the same new song, approving one still closes the other, with no penalty. What changed is that
+nobody finds out by accident: the reviewer sees "2 versions waiting" on both rows and a line above the lyrics before deciding,
+and the author whose version was closed is told in the editor, with their own version one click away, to send as an edit of the
+live one. The service names it (`my_stale` in a song's state, `stale` in the account's list, `versions` in the queue).
+- **Every field may be missing:** an older service sends none of them, and the app then counts what it has in the queue and says
+  nothing it does not know.
+- **Nothing merges two versions by itself:** whose timing is right is a reviewer's call, and an edit is how to improve a live one.
+**Binds:** a closed revision is "turned down" only when a reviewer turned it down. Ask `stale` first, in any new list of them.

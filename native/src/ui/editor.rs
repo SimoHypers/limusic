@@ -976,7 +976,8 @@ impl Editor {
         });
     }
 
-    /// The version a reviewer turned down, back on the stage to fix.
+    /// The version that is not live, back on the stage: to fix it, or to send it on top of the one
+    /// that went live first.
     fn reopen(&mut self, cx: &mut Context<Self>) {
         let Some(rev) = self.rejection.as_ref().map(|r| r.revision) else { return };
         let st = self.state.clone();

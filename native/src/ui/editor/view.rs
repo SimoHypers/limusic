@@ -321,14 +321,25 @@ impl Editor {
             .child(div().text_sm().text_color(muted).child(t("lyrics_editor.start_lead")))
             .child(steps);
         if let Some(r) = &self.rejection {
-            let body = match &r.reason {
-                Some(reason) => tf("lyrics_editor.rejected_reason", &[("reason", reason)]),
-                None => t("lyrics_editor.rejected_no_reason"),
+            let (title, body, tone) = match &r.reason {
+                _ if r.stale => {
+                    (t("lyrics_editor.beaten_title"), t("lyrics_editor.beaten"), theme.primary)
+                }
+                Some(reason) => (
+                    t("lyrics_editor.rejected_title"),
+                    tf("lyrics_editor.rejected_reason", &[("reason", reason)]),
+                    theme.warning,
+                ),
+                None => (
+                    t("lyrics_editor.rejected_title"),
+                    t("lyrics_editor.rejected_no_reason"),
+                    theme.warning,
+                ),
             };
             col = col.child(notice(
-                t("lyrics_editor.rejected_title"),
+                title,
                 Some(body),
-                theme.warning,
+                tone,
                 vec![small(button("reopen").outline().label(t("lyrics_editor.rejected_open")))
                     .on_click(cx.listener(|this, _, _, cx| this.reopen(cx)))
                     .into_any_element()],
@@ -890,9 +901,7 @@ impl Editor {
                         }),
                 )
                 .flex_none()
-                .on_click(
-                    cx.listener(move |this, _, _, cx| this.set_preview(!preview_on, cx)),
-                ),
+                .on_click(cx.listener(move |this, _, _, cx| this.set_preview(!preview_on, cx))),
             )
             .child(
                 small(

@@ -932,6 +932,7 @@ impl Contributing {
                 "published" if l.live => (t("limusic.status_live"), theme.success),
                 "published" | "superseded" => (t("limusic.status_replaced"), muted),
                 "pending" => (t("limusic.status_pending"), theme.warning),
+                "rejected" if l.stale => (t("limusic.status_stale"), muted),
                 "rejected" => (t("limusic.status_rejected"), theme.danger),
                 _ => (t("limusic.status_taken_down"), theme.danger),
             };
@@ -1311,7 +1312,7 @@ fn stage(d: &DraftInfo, mine: &[MyLyric], live: Option<Option<i64>>) -> Stage {
     let mut ours = mine.iter().filter(|m| m.video_id == d.song.video_id);
     let newest = ours.clone().next();
     let ours_live = ours.find(|m| m.live).map(|m| m.revision);
-    if newest.is_some_and(|m| m.status == "rejected") {
+    if newest.is_some_and(|m| m.status == "rejected" && !m.stale) {
         return Stage::TurnedDown;
     }
     // An edit that never kept what it began from can't tell: it says nothing rather than warn.
@@ -1376,6 +1377,9 @@ mod tests {
         assert_eq!(stage(&edit, &sent, Some(Some(5))), Stage::InReview);
         // Turned down outranks everything; an older refusal under a newer send does not.
         assert_eq!(stage(&edit, &[mine(6, "rejected", false)], Some(Some(9))), Stage::TurnedDown);
+        // Closed because another version went live first: nobody turned it down.
+        let beaten = MyLyric { stale: true, ..mine(6, "rejected", false) };
+        assert_eq!(stage(&new, &[beaten], Some(Some(9))), Stage::Overtaken);
         let resent = [mine(7, "pending", false), mine(6, "rejected", false)];
         assert_eq!(stage(&edit, &resent, None), Stage::InReview);
         // An edit saved before drafts kept their base never claims the lyric moved.

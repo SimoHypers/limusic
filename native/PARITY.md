@@ -617,6 +617,10 @@ Windows and macOS are under [Platforms](#platforms).
       notes at once (it asks 90 s after launch and every six hours)
 - [x] Editor: the reviewer's "Fix before approving": the editor opens on the submission, keeps
       no draft, and approves under the author's name (D93; 4ea6d3cc)
+- [x] Editor: the wheel over the line goes through the lines (#1013); a dash on its own is no word
+      to tap (#831); a singer's name has room for the role they sing (#909)
+- [x] Two people send the same new song: the queue counts the versions waiting, and the one whose
+      version was closed because another went live is told and can send theirs on top (D188)
 - [x] Editor studio pass: the stage, timeline, dock and line sheet; a held word keeps its track's
       scale and snaps to its neighbours; a dragged word pushes the ones it meets; a preview that
       fills the page; a start screen of one aligned column; fits the window minimum; the lead and
