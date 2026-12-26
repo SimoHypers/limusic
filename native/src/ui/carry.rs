@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use innertube::BrowseItem;
 use limusic_core::db::Db;
 use limusic_core::{backup, home_layout, saved, shortcuts};
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 
 use super::search::recent;
 use super::{
