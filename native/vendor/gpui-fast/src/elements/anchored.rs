@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 use smallvec::SmallVec;
 
 use crate::{
-    Anchor, AnyElement, App, Axis, Bounds, Display, Edges, Element, GlobalElementId,
+    Anchor, AnyElement, App, Axis, Bounds, Decorations, Display, Edges, Element, GlobalElementId,
     InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Point, Position, Size, Style,
     Window, point, px,
 };
@@ -258,28 +258,47 @@ impl Element for Anchored {
             }
         }
 
+        // LIMUSIC: the inset is the window's shadow, which a tiled side has none of (a maximized
+        // window keeps the value).
         let client_inset = window.client_inset.unwrap_or(px(0.));
+        let shadow = match window.window_decorations() {
+            Decorations::Server => Edges::default(),
+            Decorations::Client { tiling } => Edges {
+                top: if tiling.top { px(0.) } else { client_inset },
+                right: if tiling.right { px(0.) } else { client_inset },
+                bottom: if tiling.bottom { px(0.) } else { client_inset },
+                left: if tiling.left { px(0.) } else { client_inset },
+            },
+        };
         let edges = match self.fit_mode {
             AnchoredFitMode::SnapToWindowWithMargin(edges) => edges,
             _ => Edges::default(),
-        }
-        .map(|edge| *edge + client_inset);
+        };
+        let edges = Edges {
+            top: edges.top + shadow.top,
+            right: edges.right + shadow.right,
+            bottom: edges.bottom + shadow.bottom,
+            left: edges.left + shadow.left,
+        };
+        // LIMUSIC: a layer as large as the window can round to a hair past it at a fractional
+        // scale. That is no overflow: snapping it moved a dialog's backdrop in by the inset.
+        let hair = px(0.5);
 
         // Snap the horizontal edges of the anchored element to the horizontal edges of the window if
         // its horizontal bounds overflow, aligning to the left if it is wider than the limits.
-        if desired.right() > limits.right() {
+        if desired.right() > limits.right() + hair {
             desired.origin.x -= desired.right() - limits.right() + edges.right;
         }
-        if desired.left() < limits.left() {
+        if desired.left() < limits.left() - hair {
             desired.origin.x = limits.origin.x + edges.left;
         }
 
         // Snap the vertical edges of the anchored element to the vertical edges of the window if
         // its vertical bounds overflow, aligning to the top if it is taller than the limits.
-        if desired.bottom() > limits.bottom() {
+        if desired.bottom() > limits.bottom() + hair {
             desired.origin.y -= desired.bottom() - limits.bottom() + edges.bottom;
         }
-        if desired.top() < limits.top() {
+        if desired.top() < limits.top() - hair {
             desired.origin.y = limits.origin.y + edges.top;
         }
 
