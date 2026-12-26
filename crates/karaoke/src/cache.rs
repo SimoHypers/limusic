@@ -117,7 +117,9 @@ impl InstrumentalCache {
         let mk = self.model_key();
         let sanitized = sanitize_track_id(track_id);
         let ext = CACHE_EXT;
-        self.dir.join(format!("{}__{}.{}", mk, sanitized, ext))
+        // `4ch`: with the vocals beside the music (`Pcm`). A file from before they were kept is not
+        // found, and goes when the cache makes room.
+        self.dir.join(format!("{}__{}.4ch.{}", mk, sanitized, ext))
     }
 
     pub fn tmp_wav_path(&self, track_id: &str) -> PathBuf {

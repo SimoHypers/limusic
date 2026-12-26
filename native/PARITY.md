@@ -515,6 +515,7 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Settings, Playback: every tier on a line of its own (pick, fetch, cancel, delete; only the
       model in use is locked), cache limit and size, processor, status, credit; Data's storage rows
       clear the cache and open the tiers (86ec94f2, D83)
+- [x] How much of the vocals stays, 0 to 100%, on a slider in the panel (#862, D168)
 - [ ] Checked on Windows (DirectML, the VC++ runtime notice) and macOS
 - [ ] Clears failed songs again when the network comes back (the web listens for `online`)
 

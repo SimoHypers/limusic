@@ -25,6 +25,7 @@ mod eq;
 pub use eq::{spectrum_hz, Band, BandKind, EqCurve, SPECTRUM_BANDS};
 
 mod starve;
+mod vocals;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -39,6 +40,8 @@ pub enum Error {
     Reverb(String),
     #[error("The equalizer isn't available: {0}")]
     Equalizer(String),
+    #[error("The vocals can't be mixed in: {0}")]
+    Vocals(String),
     #[error("Invalid playback effect values")]
     InvalidParams,
 }
@@ -155,6 +158,9 @@ struct AudioFilters {
     reverb: Reverb,
     /// The equalizer's filters (`eq.rs`), whose values are not part of the chain's text.
     eq: eq::Slots,
+    /// The filter that mixes a prepared song's vocals in (`vocals.rs`), at a level that is not part
+    /// of the chain's text.
+    vocals: bool,
     /// The spectrum's entry on each deck, for a sound of this many channels; 0 for none.
     meter: [u8; 2],
 }
@@ -538,6 +544,7 @@ impl Player {
                 semitones: 0,
                 reverb: Reverb::default(),
                 eq: eq::Slots::default(),
+                vocals: false,
                 meter: [0; 2],
             }),
             eq: Mutex::default(),
@@ -1325,6 +1332,12 @@ fn ensure_reverb_asset(decks: &Decks, preset: u8) -> Result<std::path::PathBuf, 
 fn apply_filters(decks: &Decks, deck: usize, af: &AudioFilters) -> Result<(), Error> {
     let Some(mpv) = decks.mpv(deck) else { return Ok(()) };
     let mut chain = af_chain(af.gain[deck], 0, 1.0);
+    if af.vocals {
+        if !chain.is_empty() {
+            chain.push(',');
+        }
+        chain.push_str(&vocals::entry(decks));
+    }
     if !af.eq.is_empty() {
         if !chain.is_empty() {
             chain.push(',');

@@ -3574,3 +3574,15 @@ does the app say that the country or a VPN is the likely reason. No connection, 
 not say: a refused song reads "Video unavailable", the same as a deleted one (#564).
 **Binds:** `InnerTube::music_offered`. The words say "most likely": the redirect is a fact, why it happened is not. Songs are
 still skipped one by one there, since the clients that are not YouTube Music's own play most of them.
+
+### D168. A song prepared for karaoke keeps its vocals, and the player mixes them in (2026-12-27)
+**Decision:** what karaoke prepares is four channels: the music's left and right, then the vocals', which add up to the original. One
+entry of mpv's filter chain (`crates/player/src/vocals.rs`) mixes them to stereo with the vocals at the level the panel's slider sets, 0 to
+100%, kept across launches. The slider moves the running filter, so nothing reloads and no song is prepared again.
+**Why:** a level could also be reached by playing the original beside the instrumental, but two files on two clocks drift, and mpv's own
+way to mix two files (`lavfi-complex`) starts the song over at each change. One file has one clock.
+**Cost:** a prepared song takes twice the disk, and the first copy of each one made before this is not used again: it goes when the cache
+makes room.
+**Known limit:** a listener's own 5.1 file played while karaoke is on has its back channels at the vocals' level.
+**Binds:** nothing may hand mpv a prepared song before `Player::set_vocals`: without the filter its vocals play in full. The filter's text
+never holds the level (D150's rule).

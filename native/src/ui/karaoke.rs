@@ -16,6 +16,7 @@ use gpui::{
 };
 use gpui_component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::popover::Popover;
+use gpui_component::slider::{SliderEvent, SliderState};
 use gpui_component::switch::Switch;
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme as _, Disableable as _, WindowExt as _};
@@ -629,12 +630,26 @@ impl Karaoke {
             k.refresh(cx);
         });
     }
+
+    /// Hear `percent` of the vocals. `save` keeps it, for the end of a drag.
+    pub fn set_vocals(&mut self, percent: u8, save: bool, cx: &mut Context<Self>) {
+        self.state.set_karaoke_vocals(percent, save);
+        cx.notify();
+    }
+
+    /// What karaoke does to a song that is ready, now that some of the vocals can stay: `gone` or,
+    /// with the level, `some`.
+    fn ready_line(&self, gone: &str, some: &str) -> String {
+        match self.state.karaoke_vocals() {
+            0 => t(gone),
+            pct => tf(some, &[("pct", &pct.to_string())]),
+        }
+    }
 }
 
-/// The line under the song playing in the panel.
+/// The line under the song playing in the panel, while it is not ready.
 fn now_line(phase: Phase, pct: u32, eta: Option<f64>, started: bool, incomplete: bool) -> String {
     match phase {
-        Phase::Ready => t("karaoke.panel.now_ready"),
         Phase::TooLong => t("karaoke.panel.now_too_long"),
         Phase::Error if incomplete => t("karaoke.error.incomplete_download"),
         Phase::Error => t("karaoke.error.failed"),
@@ -1131,7 +1146,7 @@ impl Render for Switcher {
             Phase::Error => t("karaoke.button.failed"),
             Phase::TooLong => t("karaoke.button.too_long"),
             Phase::Preparing => t("karaoke.button.preparing"),
-            Phase::Ready => t("karaoke.button.ready"),
+            Phase::Ready => k.ready_line("karaoke.button.ready", "karaoke.button.ready_level"),
         };
         let wash = theme.foreground.opacity(0.1);
         let hover = if on || unavailable { tone } else { theme.foreground };
@@ -1208,6 +1223,7 @@ pub struct Panel {
     playback: Entity<Playback>,
     queue: Entity<Queue>,
     switcher: gpui::WeakEntity<Switcher>,
+    vocals: Entity<SliderState>,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -1219,11 +1235,17 @@ impl Panel {
         switcher: gpui::WeakEntity<Switcher>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let vocals = cx.new(|_| SliderState::new().min(0.).max(100.).step(1.));
         let subs = vec![
             cx.observe(&model, |_, _, cx| cx.notify()),
             cx.observe(&queue, |_, _, cx| cx.notify()),
+            cx.subscribe(&vocals, |this, _, ev: &SliderEvent, cx| {
+                let (SliderEvent::Change(v) | SliderEvent::Release(v)) = ev;
+                let (pct, end) = (v.start() as u8, matches!(ev, SliderEvent::Release(_)));
+                this.model.update(cx, |k, cx| k.set_vocals(pct, end, cx));
+            }),
         ];
-        Panel { model, playback, queue, switcher, _subs: subs }
+        Panel { model, playback, queue, switcher, vocals, _subs: subs }
     }
 
     fn close(&self, cx: &mut App) {
@@ -1232,7 +1254,12 @@ impl Panel {
 }
 
 impl Render for Panel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Another view's panel, or a restored backup, may have moved it.
+        let vocals = self.model.read(cx).state.karaoke_vocals();
+        if self.vocals.read(cx).value().start() != f32::from(vocals) {
+            self.vocals.update(cx, |s, cx| s.set_value(f32::from(vocals), window, cx));
+        }
         let k = self.model.read(cx);
         let now = self.playback.read(cx).now.clone();
         let (phase, progress, incomplete) = k.status(now.as_ref().map(|s| s.video_id.as_str()));
@@ -1388,7 +1415,12 @@ impl Render for Panel {
 
         let playing = now.filter(|_| on).map(|song| {
             let pct = (progress.unwrap_or(0.) * 100.).round() as u32;
-            let line = now_line(phase, pct, eta, progress.is_some(), incomplete);
+            let line = match phase {
+                Phase::Ready => {
+                    k.ready_line("karaoke.panel.now_ready", "karaoke.panel.now_ready_level")
+                }
+                _ => now_line(phase, pct, eta, progress.is_some(), incomplete),
+            };
             let tone = match phase {
                 Phase::Ready => primary,
                 Phase::Error => danger,
@@ -1438,6 +1470,26 @@ impl Render for Panel {
                         ),
                     )
                 })
+                .into_any_element()
+        });
+
+        let level = on.then(|| {
+            section()
+                .flex()
+                .items_center()
+                .gap_3()
+                .text_xs()
+                .child(
+                    div()
+                        .flex_none()
+                        .max_w(px(120.))
+                        .truncate()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(muted)
+                        .child(t("karaoke.panel.vocals")),
+                )
+                .child(widgets::slider("karaoke-vocals", &self.vocals, false, true, cx))
+                .child(div().flex_none().w_8().text_right().child(format!("{vocals}%")))
                 .into_any_element()
         });
 
@@ -1619,15 +1671,27 @@ impl Render for Panel {
             h.track(el).into_any_element()
         });
 
+        // A short window scrolls the middle; the switch and the way to Settings stay in reach.
+        let max_h = (window.viewport_size().height - px(120.)).max(px(240.));
         div()
             .w_full()
+            .max_h(max_h)
             .flex()
             .flex_col()
+            .overflow_hidden()
             .child(header)
-            .children(status)
-            .children(playing)
-            .children(next)
-            .children(quality)
+            .child(
+                div()
+                    .id("karaoke-panel-body")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .children(status)
+                    .children(playing)
+                    .children(level)
+                    .children(next)
+                    .children(quality),
+            )
             .child(div().border_t_1().border_color(border).p(px(6.)).child(settings))
     }
 }
@@ -1654,7 +1718,6 @@ mod tests {
 
     #[test]
     fn the_now_line_reads_the_phase() {
-        assert_eq!(now_line(Phase::Ready, 0, None, false, false), t("karaoke.panel.now_ready"));
         assert_eq!(
             now_line(Phase::Preparing, 0, None, false, false),
             t("karaoke.panel.now_starting")

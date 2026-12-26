@@ -13,7 +13,7 @@ use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 
-pub fn read_flac(path: &Path) -> Result<(u32, [Vec<f32>; 2])> {
+pub fn read_flac(path: &Path) -> Result<(u32, Vec<Vec<f32>>)> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     if ext != "flac" {
         return Err(anyhow!("Unsupported cache format extension: {}", ext));
@@ -40,8 +40,7 @@ pub fn read_flac(path: &Path) -> Result<(u32, [Vec<f32>; 2])> {
         .make(&track.codec_params, &DecoderOptions::default())
         .context("Failed to create FLAC decoder")?;
 
-    let mut left = Vec::new();
-    let mut right = Vec::new();
+    let mut out: Vec<Vec<f32>> = Vec::new();
 
     loop {
         let packet = match format.next_packet() {
@@ -63,19 +62,10 @@ pub fn read_flac(path: &Path) -> Result<(u32, [Vec<f32>; 2])> {
                 let frames = decoded.frames() as u64;
                 let mut sample_buf = SampleBuffer::<f32>::new(frames, spec);
                 sample_buf.copy_interleaved_ref(decoded);
-                let samples = sample_buf.samples();
                 let channels = spec.channels.count();
-
-                if channels == 1 {
-                    for &s in samples {
-                        left.push(s);
-                        right.push(s);
-                    }
-                } else if channels >= 2 {
-                    for chunk in samples.chunks(channels) {
-                        left.push(chunk[0]);
-                        right.push(chunk[1]);
-                    }
+                out.resize_with(channels, Vec::new);
+                for frame in sample_buf.samples().chunks(channels) {
+                    out.iter_mut().zip(frame).for_each(|(c, &v)| c.push(v));
                 }
             }
             Err(SymphoniaError::DecodeError(_)) => continue,
@@ -84,13 +74,8 @@ pub fn read_flac(path: &Path) -> Result<(u32, [Vec<f32>; 2])> {
     }
 
     if let Some(n) = n_frames {
-        if left.len() > n {
-            left.truncate(n);
-        }
-        if right.len() > n {
-            right.truncate(n);
-        }
+        out.iter_mut().for_each(|c| c.truncate(n));
     }
 
-    Ok((sample_rate, [left, right]))
+    Ok((sample_rate, out))
 }

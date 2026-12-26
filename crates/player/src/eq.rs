@@ -335,9 +335,12 @@ pub(crate) fn meter_entry(channels: u8) -> String {
 
 /// The channels a deck's song has when the spectrum can ride beside them, else 0: past stereo they
 /// would come back in the wrong places, and a low sample rate has no room for the top bands. `None`
-/// with nothing playing.
-fn meterable(mpv: &Mpv) -> Option<u8> {
-    let channels = mpv.get_property::<i64>("audio-params/channel-count").ok()?;
+/// with nothing playing. The filter that mixes the vocals in hands on stereo, whatever the song is.
+fn meterable(mpv: &Mpv, vocals: bool) -> Option<u8> {
+    let channels = match vocals {
+        true => 2,
+        false => mpv.get_property::<i64>("audio-params/channel-count").ok()?,
+    };
     let rate = mpv.get_property::<i64>("audio-params/samplerate").ok()?;
     Some(if (1..=2).contains(&channels) && rate >= 40_000 { channels as u8 } else { 0 })
 }
@@ -405,12 +408,12 @@ impl Player {
         }
         let deck = self.decks.active.load(Ordering::SeqCst);
         let mpv = self.decks.mpv(deck)?;
-        let (meter, reverb) = {
+        let (meter, reverb, vocals) = {
             let af = self.decks.af.lock().unwrap();
-            (af.meter, af.reverb)
+            (af.meter, af.reverb, af.vocals)
         };
         // The room comes before the spectrum and hands on stereo at 48 kHz, whatever the song is.
-        let channels = match meterable(mpv)? {
+        let channels = match meterable(mpv, vocals)? {
             _ if reverb.enabled && reverb.wet != 0 => 2,
             channels => channels,
         };
@@ -445,7 +448,7 @@ impl Player {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::time::Instant;
 
@@ -453,14 +456,14 @@ mod tests {
         Band { kind: BandKind::Peak, freq, gain, q: 1.4 }
     }
 
-    fn player(dir: &tempfile::TempDir) -> Player {
+    pub(crate) fn player(dir: &tempfile::TempDir) -> Player {
         // The characters a cache folder can hold that both of the graph's parsers trip over.
         let dir = dir.path().join("it's, [a] folder; really");
         std::fs::create_dir_all(&dir).unwrap();
         Player::new(dir.to_str().unwrap()).unwrap()
     }
 
-    fn tone(path: &Path, hz: f64, rate: u32, seconds: u32, channels: u16) {
+    pub(crate) fn tone(path: &Path, hz: f64, rate: u32, seconds: u32, channels: u16) {
         let spec = hound::WavSpec {
             channels,
             sample_rate: rate,
@@ -476,7 +479,7 @@ mod tests {
     }
 
     /// The level of the band at `hz`, once two readings in a row agree.
-    fn level(p: &Player, hz: f64) -> f32 {
+    pub(crate) fn level(p: &Player, hz: f64) -> f32 {
         let near = |i: &usize| (spectrum_hz(*i) / hz).ln().abs();
         let band = (0..SPECTRUM_BANDS).min_by(|a, b| near(a).total_cmp(&near(b))).unwrap();
         let end = Instant::now() + Duration::from_secs(5);
@@ -609,6 +612,11 @@ mod tests {
         wait(200);
         p.set_spectrum(false);
         p.set_equalizer(&EqCurve::default()).unwrap();
+        wait(400);
+        // Karaoke's filter coming in under a song that is not prepared yet, and its slider.
+        p.set_vocals(0.0).unwrap();
+        wait(200);
+        p.set_vocals(1.0).unwrap();
         wait(400);
         p.stop().unwrap();
         drop(p);

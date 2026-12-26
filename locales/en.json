@@ -14,6 +14,7 @@
 		"button": {
 			"options": "Karaoke options",
 			"ready": "Karaoke on: vocals removed",
+			"ready_level": "Karaoke on: vocals at {pct}%",
 			"preparing": "Karaoke on: getting this song ready",
 			"failed": "Karaoke couldn't prepare this song",
 			"too_long": "Karaoke on: this song is too long"
@@ -23,6 +24,8 @@
 			"hint": "Takes the vocals out so you can sing along.",
 			"off": "Turn it on to take the vocals out of this song and the next two.",
 			"now_ready": "Vocals removed",
+			"now_ready_level": "Vocals at {pct}%",
+			"vocals": "Vocals",
 			"now_starting": "Getting this song ready",
 			"now_progress": "{pct}% done",
 			"now_progress_eta": "{pct}% done, about {min} min left",

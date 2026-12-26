@@ -702,13 +702,13 @@ impl StreamSink for KaraokeStream<'_> {
         Box::new(playhead)
     }
 
-    fn write(&mut self, at: usize, left: &[f32], right: &[f32]) {
+    fn write(&mut self, at: usize, music: [&[f32]; 2], vocals: [&[f32]; 2]) {
         let Some(entry) = &self.entry else { return };
-        if let Err(e) = entry.wav.write(at, left, right) {
+        if let Err(e) = entry.wav.write(at, music, vocals) {
             tracing::warn!(target: "app_lib::karaoke", error = %e, "karaoke stream write failed");
             return;
         }
-        self.made += left.len();
+        self.made += music[0].len();
         let secs = self.started.elapsed().as_secs_f64().max(1e-3);
         let rate = self.made as f64 / karaoke::stream::SAMPLE_RATE as f64 / secs;
         *locked(&entry.rate) = rate;

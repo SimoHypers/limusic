@@ -6,44 +6,61 @@ use std::path::Path;
 
 pub const CACHE_EXT: &str = "flac";
 
+/// A prepared song: the music's left and right, then the vocals'. Kept apart so that the level of
+/// the vocals can move while it plays. Added together they are the original.
 pub struct Pcm {
     pub sample_rate: u32,
-    pub channels: [Vec<f32>; 2],
+    pub channels: [Vec<f32>; 4],
+}
+
+/// The samples as FLAC wants them, worked out a block at a time: a copy of the whole song takes
+/// four bytes a sample for as long as it is written.
+struct Samples<'a> {
+    pcm: &'a Pcm,
+    len: usize,
+    scale: f32,
+    at: usize,
+}
+
+impl flacenc::source::Source for Samples<'_> {
+    fn channels(&self) -> usize {
+        self.pcm.channels.len()
+    }
+
+    fn bits_per_sample(&self) -> usize {
+        16
+    }
+
+    fn sample_rate(&self) -> usize {
+        self.pcm.sample_rate as usize
+    }
+
+    fn read_samples<F: flacenc::source::Fill>(
+        &mut self,
+        block_size: usize,
+        dest: &mut F,
+    ) -> Result<usize, flacenc::error::SourceError> {
+        let block = self.at..(self.at + block_size).min(self.len);
+        let interleaved: Vec<i32> = block
+            .clone()
+            .flat_map(|i| self.pcm.channels.iter().map(move |c| c[i]))
+            .map(|v| ((v * self.scale).clamp(-1.0, 1.0) * 32767.0).round() as i32)
+            .collect();
+        dest.fill_interleaved(&interleaved)?;
+        self.at = block.end;
+        Ok(block.len())
+    }
+
+    fn len_hint(&self) -> Option<usize> {
+        Some(self.len)
+    }
 }
 
 pub fn write_cached(path: &Path, pcm: &Pcm) -> Result<()> {
-    let channels = 2;
-    let bits_per_sample = 16;
-    let sample_rate = pcm.sample_rate as usize;
-    let len = pcm.channels[0].len().min(pcm.channels[1].len());
-
-    let mut peak = 0.0f32;
-    for i in 0..len {
-        let l = pcm.channels[0][i].abs();
-        if l > peak {
-            peak = l;
-        }
-        let r = pcm.channels[1][i].abs();
-        if r > peak {
-            peak = r;
-        }
-    }
-    let scale = if peak > 1.0 { 1.0 / peak } else { 1.0 };
-
-    let mut interleaved = Vec::with_capacity(len * channels);
-    for i in 0..len {
-        let l = (pcm.channels[0][i] * scale).clamp(-1.0, 1.0);
-        let r = (pcm.channels[1][i] * scale).clamp(-1.0, 1.0);
-        interleaved.push((l * 32767.0).round() as i32);
-        interleaved.push((r * 32767.0).round() as i32);
-    }
-
-    let source = flacenc::source::MemSource::from_samples(
-        &interleaved,
-        channels,
-        bits_per_sample,
-        sample_rate,
-    );
+    let len = pcm.channels.iter().map(Vec::len).min().unwrap_or(0);
+    // One scale for all of them: the vocals keep their place in the mix.
+    let peak = pcm.channels.iter().flat_map(|c| &c[..len]).fold(0.0f32, |m, v| m.max(v.abs()));
+    let source = Samples { pcm, len, scale: 1.0 / peak.max(1.0), at: 0 };
     let config = flacenc::config::Encoder::default()
         .into_verified()
         .map_err(|e| anyhow!("flacenc config error: {:?}", e))?;
@@ -76,125 +93,34 @@ pub fn write_cached(path: &Path, pcm: &Pcm) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn read_cached(path: &Path) -> Result<Pcm> {
-        let (sample_rate, channels) = crate::flac_read::read_flac(path)?;
-        Ok(Pcm { sample_rate, channels })
-    }
     use std::f32::consts::PI;
 
+    /// Four different tones through the file and back. Past full scale all four come down
+    /// together.
     #[test]
-    fn test_cache_codec_roundtrip() -> Result<()> {
-        let sample_rate = 44100;
-        let duration_secs = 2.0;
-        let num_samples = (sample_rate as f32 * duration_secs) as usize;
-
-        let mut left = Vec::with_capacity(num_samples);
-        let mut right = Vec::with_capacity(num_samples);
-
-        for i in 0..num_samples {
-            let t = i as f32 / sample_rate as f32;
-            left.push(0.5 * (2.0 * PI * 440.0 * t).sin());
-            right.push(0.5 * (2.0 * PI * 660.0 * t).sin());
-        }
-
-        let pcm_in = Pcm { sample_rate, channels: [left, right] };
-
-        let tmp_dir = std::env::temp_dir();
-        let flac_path = tmp_dir.join("limusic_test_cache.flac");
-        let tmp_path = tmp_dir.join("limusic_test_cache.flac.tmp");
-
-        if flac_path.exists() {
-            let _ = fs::remove_file(&flac_path);
-        }
-        if tmp_path.exists() {
-            let _ = fs::remove_file(&tmp_path);
-        }
-
-        write_cached(&flac_path, &pcm_in)?;
-
-        assert!(!tmp_path.exists(), "Temporary file should not remain after successful write");
-        assert!(flac_path.exists(), "FLAC cache file should exist");
-
-        let pcm_out = read_cached(&flac_path)?;
-
-        assert_eq!(pcm_out.sample_rate, pcm_in.sample_rate);
-        assert_eq!(pcm_out.channels[0].len(), pcm_in.channels[0].len());
-        assert_eq!(pcm_out.channels[1].len(), pcm_in.channels[1].len());
-
-        let mut max_err_l = 0.0f32;
-        let mut max_err_r = 0.0f32;
-
-        for i in 0..num_samples {
-            let err_l = (pcm_out.channels[0][i] - pcm_in.channels[0][i]).abs();
-            let err_r = (pcm_out.channels[1][i] - pcm_in.channels[1][i]).abs();
-            if err_l > max_err_l {
-                max_err_l = err_l;
-            }
-            if err_r > max_err_r {
-                max_err_r = err_r;
+    fn four_channels_come_back_in_their_places() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("limusic-codec-{}", std::process::id()));
+        fs::create_dir_all(&dir)?;
+        for (name, loudest) in [("quiet.flac", 0.5f32), ("loud.flac", 1.2)] {
+            let tone = |hz: f32, level: f32| -> Vec<f32> {
+                (0..50_000).map(|i| level * (2.0 * PI * hz * i as f32 / 44_100.0).sin()).collect()
+            };
+            let channels =
+                [tone(440.0, 0.3), tone(660.0, 0.2), tone(880.0, loudest), tone(990.0, 0.1)];
+            let path = dir.join(name);
+            let pcm = Pcm { sample_rate: 44_100, channels };
+            write_cached(&path, &pcm)?;
+            assert!(!dir.join(format!("{name}.tmp")).exists());
+            let (rate, back) = crate::flac_read::read_flac(&path)?;
+            assert_eq!((rate, back.len()), (44_100, 4));
+            let peak = pcm.channels[2].iter().fold(1.0f32, |m, v| m.max(v.abs()));
+            for (was, is) in pcm.channels.iter().zip(&back) {
+                assert_eq!(was.len(), is.len());
+                let off = was.iter().zip(is).fold(0.0f32, |m, (a, b)| m.max((a / peak - b).abs()));
+                assert!(off < 1.0 / 16384.0, "{name}: off by {off}");
             }
         }
-
-        assert!(max_err_l < 1.0 / 16384.0, "Left max error {} exceeds threshold", max_err_l);
-        assert!(max_err_r < 1.0 / 16384.0, "Right max error {} exceeds threshold", max_err_r);
-
-        let _ = fs::remove_file(&flac_path);
-        Ok(())
-    }
-
-    #[test]
-    fn test_cache_codec_peak_normalization() -> Result<()> {
-        let sample_rate = 44100;
-        let num_samples = 1000;
-        let mut left = Vec::with_capacity(num_samples);
-        let mut right = Vec::with_capacity(num_samples);
-
-        for i in 0..num_samples {
-            let t = i as f32 / sample_rate as f32;
-            left.push(1.2 * (2.0 * PI * 440.0 * t).sin());
-            right.push(-1.2 * (2.0 * PI * 660.0 * t).sin());
-        }
-
-        let pcm_in = Pcm { sample_rate, channels: [left, right] };
-
-        let tmp_dir = std::env::temp_dir();
-        let flac_path = tmp_dir.join("limusic_peak_test.flac");
-        if flac_path.exists() {
-            let _ = fs::remove_file(&flac_path);
-        }
-
-        write_cached(&flac_path, &pcm_in)?;
-        let pcm_out = read_cached(&flac_path)?;
-
-        let mut max_err_l = 0.0f32;
-        let mut max_err_r = 0.0f32;
-
-        for i in 0..num_samples {
-            let expected_l = pcm_in.channels[0][i] / 1.2;
-            let expected_r = pcm_in.channels[1][i] / 1.2;
-            let err_l = (pcm_out.channels[0][i] - expected_l).abs();
-            let err_r = (pcm_out.channels[1][i] - expected_r).abs();
-            if err_l > max_err_l {
-                max_err_l = err_l;
-            }
-            if err_r > max_err_r {
-                max_err_r = err_r;
-            }
-        }
-
-        assert!(
-            max_err_l < 1.0 / 16384.0,
-            "Left peak norm max error {} exceeds threshold",
-            max_err_l
-        );
-        assert!(
-            max_err_r < 1.0 / 16384.0,
-            "Right peak norm max error {} exceeds threshold",
-            max_err_r
-        );
-
-        let _ = fs::remove_file(&flac_path);
+        let _ = fs::remove_dir_all(&dir);
         Ok(())
     }
 }

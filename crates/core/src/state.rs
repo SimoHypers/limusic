@@ -118,6 +118,10 @@ pub struct AppState {
     equalizer_original: AtomicBool,
     /// One change to the player's equalizer at a time, each reading the latest inside its turn.
     equalizer_apply: std::sync::Mutex<()>,
+    /// How much of the vocals karaoke leaves in, in percent ([`Self::set_karaoke_vocals`]).
+    karaoke_vocals: std::sync::atomic::AtomicU8,
+    /// Held while the player is brought to it, so that the latest level is the last one set.
+    karaoke_vocals_apply: std::sync::Mutex<()>,
     /// Crossfade held off for this session: the lyric editor (while open) or /review (while its
     /// song plays) needs the song's last seconds, and a fade swaps to the next one before them
     /// (#694). Read by [`Self::apply_crossfade`], and by `hear` so editing time stays out of the
@@ -1021,6 +1025,7 @@ impl AppState {
         lastfm: crate::lastfm::LastfmHandle,
     ) -> Self {
         let equalizer = Equalizer::read(db.get_setting(crate::equalizer::KEY).as_deref()).into();
+        let karaoke_vocals = saved_karaoke_vocals(&db).into();
         AppState {
             it,
             clients,
@@ -1040,6 +1045,8 @@ impl AppState {
             equalizer,
             equalizer_original: AtomicBool::new(false),
             equalizer_apply: Default::default(),
+            karaoke_vocals,
+            karaoke_vocals_apply: Default::default(),
             crossfade_hold: AtomicBool::new(false),
             crossfade_apply: Mutex::new(()),
             auth: tokio::sync::Mutex::default(),
@@ -3777,6 +3784,8 @@ impl AppState {
             crate::rt::spawn_blocking(move || preparing.prepare())
                 .await
                 .map_err(|e| e.to_string())??;
+            // Before any prepared song: without this filter its vocals would play in full.
+            self.apply_karaoke_vocals().await.map_err(|e| e.to_string())??;
             engine.set_enabled(true)?;
             self.karaoke_refresh_slots(true).await;
             let should_reload = {
@@ -3820,8 +3829,40 @@ impl AppState {
                 self.unpin_karaoke(PinSlot::Next);
                 self.prime_lookahead(gen).await;
             }
+            self.player.drop_vocals();
         }
         Ok(())
+    }
+
+    /// How much of the vocals karaoke leaves in, 0 to 100.
+    pub fn karaoke_vocals(&self) -> u8 {
+        self.karaoke_vocals.load(Ordering::Relaxed)
+    }
+
+    /// Hear the vocals at `percent` in every prepared song from now on, without a gap. A window can
+    /// call this for every pixel of a drag; `save` keeps it, which a drag asks for when it ends.
+    pub fn set_karaoke_vocals(self: &Arc<Self>, percent: u8, save: bool) {
+        let percent = percent.min(100);
+        self.karaoke_vocals.store(percent, Ordering::Relaxed);
+        if save {
+            self.db.set_setting(KARAOKE_VOCALS, &percent.to_string());
+        }
+        if self.karaoke_active() {
+            self.apply_karaoke_vocals();
+        }
+    }
+
+    /// Bring the player to the latest vocals level. The error is an en.json `karaoke.unavailable.*`
+    /// key.
+    fn apply_karaoke_vocals(self: &Arc<Self>) -> JoinHandle<Result<(), String>> {
+        let st = self.clone();
+        crate::rt::spawn_blocking(move || {
+            let _turn = st.karaoke_vocals_apply.lock().unwrap();
+            st.player.set_vocals(f64::from(st.karaoke_vocals()) / 100.0).map_err(|e| {
+                tracing::warn!(target: "app_lib::karaoke", error = %e, "karaoke vocals level");
+                "load_failed".to_string()
+            })
+        })
     }
 
     pub async fn karaoke_retry_failed(self: &std::sync::Arc<Self>) {
@@ -8316,6 +8357,14 @@ pub fn set_saved_karaoke_cache_limit_mb(db: &Db, mb: u64) -> u64 {
     let clamped = mb.clamp(512, 20480);
     db.set_setting("karaoke_cache_limit_mb", &clamped.to_string());
     clamped
+}
+
+pub const KARAOKE_VOCALS: &str = "karaoke_vocals";
+
+/// How much of the vocals karaoke leaves in, in percent: none unless asked for.
+fn saved_karaoke_vocals(db: &Db) -> u8 {
+    let percent = db.get_setting(KARAOKE_VOCALS).and_then(|s| s.parse::<u8>().ok());
+    percent.unwrap_or(0).min(100)
 }
 
 /// The karaoke quality tier (`light`, the default, `balanced` or `best`). Anything else, such as a
