@@ -70,7 +70,9 @@
 		"unlisted": "Não listado",
 		"played_once": "Reproduzido uma vez",
 		"played_times": "Reproduzido {count} vezes",
-		"updated_on": "Atualizado {date}"
+		"updated_on": "Atualizado {date}",
+		"cut": "Cortar",
+		"paste": "Colar"
 	},
 	"nav": {
 		"home": "Início",
@@ -132,8 +134,8 @@
 		"remove_from_queue": "Remover da fila",
 		"save_to_playlist": "Salvar na playlist",
 		"remove_from_playlist": "Remover da playlist",
-		"go_to_artist": "Ir para artista",
-		"go_to_album": "Ir para álbum",
+		"go_to_artist": "Ir para o artista",
+		"go_to_album": "Ir para o álbum",
 		"start_radio": "Iniciar rádio",
 		"share": "Compartilhar",
 		"not_playing": "Nada tocando",
@@ -449,7 +451,8 @@
 			"discord_links": "Clicável",
 			"discord_buttons": "Botões",
 			"colors": "Cores",
-			"interface": "Interface"
+			"interface": "Interface",
+			"ai_music": "Música gerada por IA"
 		},
 		"general": {
 			"language": "Idioma da interface",
@@ -577,7 +580,14 @@
 			"cover_lyric_hint": "Exibe o trecho que está sendo cantado entre a capa e o título da música, para músicas com letras sincronizadas. Ao clicar no trecho exibido, a letra completa será aberta. Disponível apenas no novo layout.",
 			"player_album": "Álbum e ano sob o título",
 			"player_album_hint": "Mostra o álbum da música e seu ano de lançamento após o nome dos artistas. Ao clicar no álbum, ele será aberto. Disponível apenas no novo layout.",
-			"match": "Combinar com meus outros dispositivos"
+			"match": "Combinar com meus outros dispositivos",
+			"match_hint_any": "Sincroniza a aparência com o dispositivo vinculado que fez a última alteração: tema, cores, arredondamento e fontes. O modo claro ou escuro permanece independente em cada dispositivo. Ative essa opção nos outros dispositivos para que também recebam as alterações feitas aqui.",
+			"hide_liked_hint": "Oculta as Músicas que gostei da barra lateral, da Biblioteca e do Início. Curtir uma música continua salvando-a nessa coleção.",
+			"hide_on_repeat_hint": "Oculta Em Repetição da barra lateral, da Biblioteca e do Início.",
+			"bars": "Barra lateral e barra superior",
+			"sidebar_customize": "Customizar",
+			"hide_liked": "Ocultar Músicas que gostei",
+			"load_font_file_hint_native": "Carregue um arquivo .ttf ou .otf de qualquer local deste computador. O Limusic mantém uma cópia própria, permitindo que o arquivo original seja movido ou excluído posteriormente. A fonte fica disponível nos dois menus suspensos acima. Arquivos da mesma família tipográfica, como Medium e Bold, são agrupados em uma única opção. O texto utiliza o arquivo cujo peso tipográfico mais se aproxima do solicitado."
 		},
 		"playback": {
 			"audio_quality": "Qualidade de áudio",
@@ -637,7 +647,11 @@
 			"auto_pause_other_audio_hint": "Pausa enquanto outro aplicativo, como uma aba do navegador ou um reprodutor de vídeo, reproduz mídia, e retoma quando ele para. Sons de notificação e jogos não contam.",
 			"crossfade_lyrics_paused": "A reprodução é pausada enquanto você edita ou revisa as letras, evitando que o final da música seja cortado.",
 			"lyrics_whole_line": "Destacar linhas inteiras",
-			"lyrics_whole_line_hint": "A frase inteira se ilumina à medida que é cantada, em vez de cada palavra individualmente."
+			"lyrics_whole_line_hint": "A frase inteira se ilumina à medida que é cantada, em vez de cada palavra individualmente.",
+			"equalizer_hint": "Ajuste de bandas, predefinições e correções para 6.000 fones de ouvido",
+			"equalizer_open": "Abrir",
+			"hide_ai": "Esconder música gerada por IA",
+			"hide_ai_hint": "Oculta artistas de IA das recomendações e dos resultados de pesquisa. Na sua biblioteca, eles são apenas identificados."
 		},
 		"data": {
 			"clear_cache_button": "Limpar cache",
@@ -709,7 +723,8 @@
 			"beta_hint": "Receba novas versões alguns dias antes de todos. Elas passam por menos testes. Desativar esta opção mantém a sua versão atual até que o próximo lançamento oficial a substitua.",
 			"discord": "Entre no Discord",
 			"discord_hint": "Receba ajuda, compartilhe ideias, fique por dentro de novas atualizações e betas antes de todo mundo.",
-			"discord_button": "Entrar no servidor"
+			"discord_button": "Entrar no servidor",
+			"update_manual": "O Limusic não pode se atualizar automaticamente no local em que está sendo executado. Baixe a nova versão na página de downloads."
 		},
 		"discord": {
 			"enable": "Rich Presence",
@@ -813,7 +828,13 @@
 			"target_playlist_hint": "Playlist usada pelo atalho de adicionar / remover.",
 			"target_playlist_none": "Nenhum",
 			"playlist_notify": "Mostrar notificação",
-			"playlist_notify_hint": "Mostrar uma notificação na área de trabalho quando uma música for adicionada ou removida."
+			"playlist_notify_hint": "Mostrar uma notificação na área de trabalho quando uma música for adicionada ou removida.",
+			"osd": "Exibir a ação do atalho",
+			"osd_hint": "Um pequeno cartão na parte inferior da tela exibe a nova música, o volume ou o que foi alterado enquanto o Limusic está em segundo plano.",
+			"status_live": "Pronto",
+			"action_like_song": "Curtir música",
+			"action_like_song_hint": "Curta a música em reprodução ou pressione o atalho novamente para desfazer a curtida.",
+			"try_it": "Pressione qualquer atalho: a linha correspondente será destacada aqui."
 		},
 		"scrobbling": {
 			"account_disconnected": "Conecte sua conta do Last.fm para registrar o que você ouve.",
@@ -936,7 +957,18 @@
 			"share_title": "Compartilhar com {name}?",
 			"share_message": "Seu histórico de reprodução e pesquisas recentes serão compartilhados entre este computador e {name} enquanto ambos os aplicativos estiverem abertos, portanto, as estatísticas contabilizam ambos. Responda \"sim\" apenas para seus próprios dispositivos. Você poderá alterar isso posteriormente em Dispositivos.",
 			"share_not_now": "Agora não",
-			"share_yes": "Compartilhar"
+			"share_yes": "Compartilhar",
+			"intro_any": "Vincule ao Limusic do seu celular ou de outro computador: cada dispositivo exibe e controla o que está sendo reproduzido nos demais, e você pode transferir a reprodução para o dispositivo que escolher.",
+			"add_device": "Adicionar um dispositivo",
+			"show_code": "Gerar código",
+			"show_code_hint": "Insira este código em um celular ou outro computador para vinculá-lo.",
+			"enter_code": "Inserir código",
+			"enter_code_hint": "Outro dispositivo está exibindo um código? Insira-o aqui para vinculá-lo a este dispositivo.",
+			"enter_code_hint_linked": "Insira o código exibido por outro dispositivo para se vincular a ele. Este computador perderá os vínculos atuais, mas os demais dispositivos continuarão vinculados entre si.",
+			"code_placeholder": "Código",
+			"code_invalid": "O código é inválido ou expirou.",
+			"unlink_any": "Este dispositivo não poderá mais controlar a reprodução nos demais dispositivos nem ser controlado por eles. Você poderá vinculá-lo novamente usando um novo código.",
+			"leave": "Desvincular este dispositivo"
 		},
 		"search": {
 			"placeholder": "Pesquisar configurações",
@@ -1003,7 +1035,8 @@
 			"show_this_list": "Mostrar esta lista",
 			"refresh_page": "Recarregar página",
 			"quit_app": "Sair do Limusic",
-			"like_song": "Curtir ou descurtir a música"
+			"like_song": "Curtir ou descurtir a música",
+			"toggle_sidebar": "Recolher ou expandir a barra lateral"
 		},
 		"tempo_pitch": {
 			"title": "Andamento, Tom e Reverb",
@@ -1151,6 +1184,57 @@
 			"view_only": "Visualizar",
 			"join": "Entrar e colaborar",
 			"joining": "Entrando…"
+		},
+		"equalizer": {
+			"title": "Equalizador",
+			"desc": "Molde o som de tudo o que você ouve. As mudanças acontecem imediatamente e permanecem até que você as altere.",
+			"sliders": "Bandas",
+			"points": "Pontos",
+			"sliders_hint": "Arraste uma banda ou trace uma linha sobre elas. Clique duas vezes em uma banda para redefini-la para 0.",
+			"points_hint": "Clique duas vezes no gráfico para adicionar um ponto. Arraste-o livremente e use a roda do mouse sobre ele para aumentar ou diminuir sua largura de banda.",
+			"add_point": "Adicionar um ponto",
+			"remove_point": "Remover este ponto",
+			"low_shelf": "Prateleira de graves",
+			"peak": "Pico",
+			"high_shelf": "Prateleira de agudos",
+			"frequency": "Frequência",
+			"gain": "Ganho",
+			"width": "Q",
+			"preamp": "Pré-amplificação",
+			"preamp_hint": "Reduz o volume da música na mesma proporção do maior aumento de ganho, evitando distorções",
+			"auto": "Automático",
+			"may_distort": "Trechos mais altos da música podem apresentar distorções neste nível",
+			"original": "Ouvir sem equalização",
+			"original_hint": "Ouça a música sem equalização, mantendo o mesmo volume. Mantenha o botão pressionado ou clique para deixar esse modo ativado.",
+			"unavailable": "O equalizador não pode ser executado neste computador.",
+			"headphones": "Fones de ouvido",
+			"headphones_hint": "Equilibra o som dos seus fones de ouvido. Seus ajustes de equalização são aplicados sobre essa correção.",
+			"headphones_search": "Pesquisar entre 6.000 modelos de fones de ouvido",
+			"headphones_none": "Nenhum modelo de fone de ouvido encontrado com esse nome. Se você tiver um arquivo de filtro para o seu modelo, importe-o.",
+			"headphones_remove": "Desativar a correção destes fones de ouvido",
+			"headphones_credit": "Correções por {name}",
+			"connected": "Conectado",
+			"import": "Importar um arquivo",
+			"import_bad": "O arquivo não contém filtros de equalização.",
+			"presets": {
+				"flat": "Plano",
+				"bass_boost": "Mais graves",
+				"less_bass": "Menos graves",
+				"treble_boost": "Mais agudos",
+				"less_treble": "Menos agudos",
+				"vocals": "Vocais",
+				"warm": "Quente",
+				"quiet": "Volume baixo",
+				"small_speakers": "Alto-falantes pequenos",
+				"rock": "Rock",
+				"pop": "Pop",
+				"electronic": "Eletrônica",
+				"hip_hop": "Hip-hop",
+				"jazz": "Jazz",
+				"classical": "Clássica",
+				"acoustic": "Acústica",
+				"speech": "Fala"
+			}
 		}
 	},
 	"integrations": {
@@ -1300,7 +1384,23 @@
 		"save_lrc_hint": "Salve suas letras em um arquivo LRC, palavra por palavra, para usar em outros reprodutores e editores",
 		"save_lrc_done": "Letras salvas",
 		"save_lrc_failed": "Não foi possível salvar o arquivo.",
-		"lrcred_view": "Letra de Lrc.Red"
+		"lrcred_view": "Letra de Lrc.Red",
+		"accent": "Cor de destaque",
+		"color_text": "Cor do texto",
+		"color": "Cor",
+		"display_hint": "Tamanho do texto, destaque, animação das palavras, brilho e cor",
+		"highlight": "Destaque",
+		"highlight_sweep": "Suave",
+		"highlight_sweep_hint": "As palavras são destacadas progressivamente conforme são cantadas, letra por letra nas notas prolongadas",
+		"highlight_crisp": "Nítido",
+		"highlight_crisp_hint": "As palavras são preenchidas com uma borda bem definida, como nas telas de karaokê",
+		"highlight_word": "Palavra",
+		"highlight_word_hint": "Cada palavra é destacada por inteiro assim que é cantada",
+		"highlight_line": "Linha",
+		"highlight_line_hint": "A linha inteira é destacada de uma só vez",
+		"guess_timing": "Estimar o tempo das palavras",
+		"guess_timing_hint": "Letras sincronizadas apenas por linha são destacadas palavra por palavra, em um ritmo estimado",
+		"preview": "Cada palavra em sincronia"
 	},
 	"queue": {
 		"title": "Fila"
@@ -1441,13 +1541,15 @@
 		"unreachable": "Não foi possível acessar o YouTube Music. Verifique sua conexão.",
 		"offline_title": "Sem conexão",
 		"offline_body": "O Limusic não consegue acessar o YouTube Music. Verifique sua conexão com a internet e tente novamente.",
-		"generic_title": "Algo deu errado"
+		"generic_title": "Algo deu errado",
+		"streams_unreachable": "Os servidores de áudio do YouTube não responderam. Verifique sua conexão, VPN ou firewall e, em seguida, clique em Tocar."
 	},
 	"search": {
 		"recent": "Buscas recentes",
 		"clear_recent": "Limpar",
 		"forget": "Remover \"{query}\" das pesquisas recentes",
-		"filters": "Tipos de resultados"
+		"filters": "Tipos de resultados",
+		"no_results_hint": "Verifique a ortografia ou tente usar menos palavras."
 	},
 	"add_playlist": {
 		"confirm": "Adicionar às playlists",
@@ -2003,7 +2105,8 @@
 		"err_unchanged_mark": "Esta música já está marcada como instrumental.",
 		"err_rate_limited_mark": "Tente novamente mais tarde.",
 		"err_unavailable_mark": "Tente novamente daqui a pouco.",
-		"scrub_hint": "Clique ou arraste para procurar"
+		"scrub_hint": "Clique ou arraste para procurar",
+		"preview_stopped": "Reproduza a música para visualizar a prévia."
 	},
 	"limusic": {
 		"none_title": "Sem necessidade de conta",
@@ -2074,8 +2177,17 @@
 			"delete_confirm": "Deletar rascunho",
 			"page": "Página {page} de {total}",
 			"prev_page": "Página anterior",
-			"next_page": "Próxima página"
-		}
+			"next_page": "Próxima página",
+			"in_review_tip": "A letra que você enviou para esta música aguarda revisão. Este rascunho contém as alterações feitas após o envio."
+		},
+		"stat_live_now": "Já disponível",
+		"note_approved_live": "A letra já está disponível. Agradecemos sua contribuição.",
+		"stat_views": "Visualizações",
+		"my_lyrics_hint": "Todas as letras que você enviou e quantas vezes foram visualizadas. Cada ouvinte é contabilizado uma vez por dia.",
+		"my_lyrics_page": "Página {n}",
+		"my_lyrics_page_of": "Página {n} de {total}",
+		"my_lyrics_prev": "Página anterior",
+		"my_lyrics_next": "Próxima página"
 	},
 	"review": {
 		"title": "Revisar letras",
@@ -2162,7 +2274,27 @@
 		"note_preset_split": "Linhas longas divididas",
 		"change_renamed": "renomeado",
 		"instrumental": "Esta submissão marca a música como instrumental. Ao aprová-la, qualquer letra será substituída por \"Instrumental\".",
-		"sum_renamed": "Os nomes dos cantores foram alterados"
+		"sum_renamed": "Os nomes dos cantores foram alterados",
+		"pick_title": "Escolha uma letra para revisar",
+		"filter_all": "Todas",
+		"filter_edits": "Edições",
+		"filter_none": "Nenhuma letra deste tipo aguarda revisão.",
+		"pick_body": "A música é reproduzida desde o início. Assim que você concluir a revisão, a próxima letra será aberta.",
+		"start_oldest": "Começar pela mais antiga",
+		"key_approve": "Aprovar",
+		"key_reject": "Rejeitar",
+		"key_undo": "Desfazer uma decisão",
+		"checks_title": "Pontos de atenção",
+		"check_late_start": "A primeira linha começa em {time}, sem um intervalo instrumental antes dela",
+		"check_gap": "{secs} s sem letra após a linha {n}, sem nenhum intervalo instrumental marcado",
+		"check_flat": "A palavra “{word}” na linha {n} tem duração zero",
+		"check_past_end": "A linha {n} começa após o término da música",
+		"check_go": "Linha {n}",
+		"decided_approved": "Letra de “{title}” aprovada",
+		"decided_rejected": "Letra de “{title}” rejeitada",
+		"decided_taken_down": "Removendo a letra de “{title}”",
+		"decided_kept": "Mantendo a letra de “{title}” disponível",
+		"undo": "Desfazer"
 	},
 	"team": {
 		"title": "Equipe de letras",
@@ -2405,5 +2537,23 @@
 		"hide_card": "Esconder da barra lateral",
 		"show_card": "Exibir na barra lateral",
 		"hidden_toast": "{name} está escondido. Personalizar a barra lateral o trará de volta."
+	},
+	"ai": {
+		"banner": "Listas da comunidade identificam este artista como criador de música gerada por IA. Suas músicas não estão disponíveis em Início, rádios e playlists.",
+		"hidden": "{count} músicas de artistas de IA ocultas"
+	},
+	"customize": {
+		"sidebar": "Barra lateral",
+		"reset_sidebar": "Restaura os links, as seções e os botões à configuração padrão",
+		"title": "Customizar layout",
+		"topbar": "Barra superior",
+		"topbar_menu": "Customizar barra superior"
+	},
+	"folders": {
+		"empty_hint": "Adicione playlists, álbuns e artistas da sua biblioteca. Músicas e vídeos podem ser adicionados pelos respectivos menus. Você também pode arrastar qualquer item para esta pasta na barra lateral."
+	},
+	"notifications": {
+		"views_milestone": "Sua letra de {title} foi visualizada {count} vezes",
+		"views_hint": "Os ouvintes cantam acompanhando as letras que você sincronizou."
 	}
 }
