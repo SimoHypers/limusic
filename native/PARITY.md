@@ -437,7 +437,9 @@ Theater mode opens from the titlebar, as in the Tauri app.
 - [x] Footer: the picker's lyric editor row, knowing about a draft (5ca4c572)
 - [ ] Footer: decimal mark, percent and the credited names' "and" in the app's language (a point,
       "115%" and commas for now)
-- [ ] LRC save and load
+- [x] LRC save and load, past the Tauri app (D159): a lyric file loads for the song playing, from the
+      picker or dropped on the lyrics (the web's went into the editor alone); the listener's own lyrics
+      save as an LRC with the timing nudge in it
 - [x] Rate and report, past the Tauri app (D159): the author sees the counts too, a second click on a
       thumb is never lost, and what was reported stays reported when the picker is opened again
 - [x] Lyric settings: sources list (by mouse, pen or finger, or a row's menu), cover-line switches

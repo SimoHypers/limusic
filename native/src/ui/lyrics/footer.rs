@@ -4,6 +4,7 @@
 //! display popover ([`Look`]). Its own view, so the lyrics redrawing every frame of a sweep never
 //! rebuilds it, and its popovers never redraw the lyrics.
 
+mod file;
 mod rate;
 
 use std::collections::HashMap;
@@ -25,6 +26,8 @@ use innertube::SongItem;
 use limusic_core::lyrics::{self as core_lyrics, Lyrics, LyricsRequest, ProviderInfo};
 use limusic_core::state::AppState;
 
+pub(super) use file::lyric_file;
+
 use super::{Look, Prefs};
 use crate::i18n::{t, tf};
 use crate::model::{NowLyrics, Playback, Queue};
@@ -38,6 +41,8 @@ const MAX_OFFSET_MS: i64 = 15_000;
 /// Below this width the Translation and Romanized pills keep only their icons, so the source has
 /// room to be read: every switch and a long source name come to about 535 px.
 const FOLD_PX: f32 = 560.;
+/// Below this height the picker's rows scroll with its sources.
+const SHORT_PX: f32 = 600.;
 
 /// One provider's answer for this song.
 #[derive(Clone)]
@@ -517,6 +522,68 @@ pub(super) fn setting_row(
         .child(control)
 }
 
+/// A row of the picker that is no provider (Automatic, the listener's own file): a tile, a title
+/// and what it stands for, ticked while it is what plays.
+fn own_row(
+    id: &'static str,
+    name: &'static str,
+    title: String,
+    sub: String,
+    chosen: bool,
+    busy: Option<Instant>,
+    on: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    motion::hovered(id, move |h, _, cx| {
+        let still = motion::still(cx);
+        let theme = cx.theme();
+        let rest = if chosen { 0.5 } else { 0. };
+        let el = div()
+            .id(id)
+            .w_full()
+            .flex()
+            .items_center()
+            .gap_3()
+            .rounded(theme::radius_xl())
+            .px(px(10.))
+            .py_2()
+            .bg(theme.muted.opacity(rest + (0.6 - rest) * h.t))
+            .cursor_pointer()
+            .on_click(move |_, window, cx| on(window, cx))
+            .child(
+                div()
+                    .size_8()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(theme::radius_lg())
+                    .bg(if chosen { theme.primary.opacity(0.12) } else { theme.muted })
+                    .child(icon(name).size_4().text_color(if chosen {
+                        theme.primary
+                    } else {
+                        theme.muted_foreground
+                    })),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).child(title))
+                    .child(
+                        div().truncate().text_xs().text_color(theme.muted_foreground).child(sub),
+                    ),
+            )
+            .map(|d| match busy {
+                Some(at) => d.child(motion::loader(at, 16., theme.primary, still)),
+                None if chosen => {
+                    d.child(icon("Tick02Icon").size_4().flex_none().text_color(theme.primary))
+                }
+                None => d,
+            });
+        h.track(el).into_any_element()
+    })
+}
+
 /// A quiet full-width row along the picker's bottom (search, a provider's site).
 fn link_row(
     id: &'static str,
@@ -621,7 +688,7 @@ impl Footer {
             wash.opacity(rest + (0.6 - rest) * h)
         };
 
-        let mut list = div().id("lyrics-sources").flex_1().min_h_0().overflow_y_scroll().p_1p5();
+        let mut list = div().p_1p5();
         if let Some((title, artists)) = &self.query {
             let q =
                 if artists.is_empty() { title.clone() } else { format!("{title} · {artists}") };
@@ -662,70 +729,36 @@ impl Footer {
                 Some(l) if !pinned => tf("lyrics.automatic_showing", &[("source", &l.source)]),
                 _ => t("lyrics.automatic_hint"),
             };
-            let busy = busy_on("auto");
             let this = cx.entity().downgrade();
-            let row_bg = row_bg;
+            let auto = own_row(
+                "lyrics-auto",
+                "MagicWand01Icon",
+                t("lyrics.automatic"),
+                sub,
+                !pinned,
+                busy_on("auto"),
+                move |_, cx| {
+                    if pinned {
+                        let _ = this.update(cx, |f, cx| f.choose(None, cx));
+                    }
+                },
+            );
+            let from_file = lyrics.as_ref().filter(|l| l.provider == core_lyrics::FILE);
+            let this = cx.entity().downgrade();
+            let file = own_row(
+                "lyrics-file",
+                "FileImportIcon",
+                t("lyrics.file"),
+                from_file.map_or_else(|| t("lyrics.file_hint"), |l| l.source.clone()),
+                from_file.is_some(),
+                busy_on(core_lyrics::FILE),
+                move |window, cx| {
+                    let _ = this.update(cx, |f, cx| f.pick_file(window, cx));
+                },
+            );
             list = list
-                .child(motion::hovered("lyrics-auto", move |h, _, cx| {
-                    let theme = cx.theme();
-                    let el = div()
-                        .id("lyrics-auto")
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .rounded(theme::radius_xl())
-                        .px(px(10.))
-                        .py_2()
-                        .bg(row_bg(h.t, !pinned))
-                        .cursor_pointer()
-                        .on_click(move |_, _, cx| {
-                            if pinned {
-                                let _ = this.update(cx, |f, cx| f.choose(None, cx));
-                            }
-                        })
-                        .child(
-                            div()
-                                .size_8()
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(theme::radius_lg())
-                                .bg(if pinned { theme.muted } else { theme.primary.opacity(0.12) })
-                                .child(icon("MagicWand01Icon").size_4().text_color(if pinned {
-                                    theme.muted_foreground
-                                } else {
-                                    theme.primary
-                                })),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child(t("lyrics.automatic")),
-                                )
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .text_xs()
-                                        .text_color(theme.muted_foreground)
-                                        .child(sub.clone()),
-                                ),
-                        )
-                        .map(|d| match busy {
-                            Some(at) => d.child(loader(16., at)),
-                            None if !pinned => d.child(
-                                icon("Tick02Icon").size_4().flex_none().text_color(theme.primary),
-                            ),
-                            None => d,
-                        });
-                    h.track(el).into_any_element()
-                }))
+                .child(auto)
+                .child(file)
                 .child(div().mx(px(10.)).my_1p5().h_px().bg(border.opacity(0.7)));
         }
 
@@ -1036,6 +1069,17 @@ impl Footer {
         let reporting = self.rate.form();
         // `max-h-[min(40rem, available)]`: the window can be shorter than the list.
         let max_h = (f32::from(window.viewport_size().height) - 120.).clamp(240., 640.);
+        // The report form takes the room of the other rows, which are of no use to it.
+        let rows = div()
+            .flex_none()
+            .children(timing.filter(|_| !reporting))
+            .children(self.rate_rows(cx))
+            .when(!reporting, |d| d.children(site).children(self.editor_row(cx)));
+        // In a short window the rows would leave the sources no height: they scroll with them.
+        let (scrolled, pinned_rows) = match max_h < SHORT_PX && !reporting {
+            true => (Some(rows), None),
+            false => (None, Some(rows)),
+        };
         div()
             .w(px(352.))
             .max_h(px(max_h))
@@ -1044,12 +1088,17 @@ impl Footer {
             .overflow_hidden()
             .text_color(fg)
             .child(header)
-            .child(list)
-            .children(timing.filter(|_| !reporting))
-            .children(self.rate_rows(cx))
-            // The report form takes the room of what is under it: in a short window both would
-            // leave the sources none.
-            .when(!reporting, |d| d.children(site).children(self.editor_row(cx)).child(search))
+            .child(
+                div()
+                    .id("lyrics-sources")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(list)
+                    .children(scrolled),
+            )
+            .children(pinned_rows)
+            .when(!reporting, |d| d.child(search))
             .into_any_element()
     }
 
@@ -1140,6 +1189,8 @@ impl Render for Footer {
             Some(l) if !l.authors.is_empty() => {
                 tf("lyrics.synced_by", &[("names", &l.authors.join(", "))])
             }
+            // A file goes by its name alone: in the side panel "Lyrics from" would be all that shows.
+            Some(l) if l.provider == core_lyrics::FILE => l.source.clone(),
             Some(l) if l.source.starts_with("Source:") => l.source.clone(),
             Some(l) => tf("lyrics.source", &[("source", &l.source)]),
         };
@@ -1291,6 +1342,13 @@ impl Render for Footer {
                 })
         });
 
+        let save = self.savable(cx).then(|| {
+            pill("lyrics-save", false, false, cx)
+                .tooltip(t("lyrics.save_lrc_hint"))
+                .child(icon("Download04Icon").size(px(14.)).text_color(muted))
+                .on_click(cx.listener(|this, _, _, cx| this.save_file(cx)))
+        });
+
         div()
             .size_full()
             .flex()
@@ -1319,6 +1377,7 @@ impl Render for Footer {
             .children(translate)
             .children(romanize)
             .child(self.karaoke.clone())
+            .children(save)
             .children(sizer)
     }
 }

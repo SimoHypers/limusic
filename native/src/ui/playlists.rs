@@ -315,16 +315,10 @@ fn file_name(title: &str) -> String {
         name.push(c);
     }
     let name = name.trim();
-    // Windows keeps device names for itself, whatever follows the first dot.
-    let stem = name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
-    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (stem.len() == 4
-            && (stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.as_bytes()[3].is_ascii_digit());
     // A name of dots alone is no file name on any system.
     match name.trim_matches('.') {
         "" => "playlist".into(),
-        _ if device => format!("{name} playlist"),
+        _ if limusic_core::lyrics::windows_device(name) => format!("{name} playlist"),
         _ => name.into(),
     }
 }

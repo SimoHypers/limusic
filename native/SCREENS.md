@@ -464,6 +464,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   every `on_drag_move` listener for the dragged type in the capture phase, hovered or not, with that
   element's bounds; compute the slot from the pointer and the scroll offset. `on_drop` fires on the
   wrapper; `on_mouse_up_out` clears a drag let go elsewhere (queue reorder, 2026-12-04).
+- **A view that takes some dropped files passes the rest to `files_dropped` (`ui/mod.rs`).** GPUI takes the
+  drag away at the first `on_drop` of its type under the pointer, before it asks `can_drop`: refused
+  there, a drop never reaches the window's own handler (a CSV on the lyrics, D159). `drag_over` gets the
+  paths, so the wash can show for the files the view takes and no others.
 - **A drag view is drawn at the dragged element's corner, kept where the pointer took it.** GPUI
   places it at pointer minus the grab offset (`on_drag`'s second argument), so a small card from a
   wide row hung far left of the pointer when the row was taken past its title. Root the view in an

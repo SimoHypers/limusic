@@ -942,6 +942,15 @@ pub struct Shell {
     _subs: Vec<Subscription>,
 }
 
+/// Files dropped anywhere in the window: a Limusic backup opens its restore; the Spotify export, one
+/// of its files or a CSV opens the import (`handleImportDrop`). A view that takes files of its own
+/// passes on the rest: GPUI ends the drag at the first view that listens, even one that refuses it.
+fn files_dropped(paths: &gpui::ExternalPaths, window: &mut Window, cx: &mut App) {
+    if !backup::dropped(paths, window, cx) {
+        import::dropped(paths, window, cx)
+    }
+}
+
 impl Shell {
     /// Search picked in the sidebar: its field takes the cursor.
     fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1429,13 +1438,7 @@ impl Shell {
             .bg(bg)
             .text_color(fg)
             .track_focus(&self.focus)
-            // A Limusic backup dropped anywhere opens its restore; the Spotify export, one of its
-            // files or a CSV opens the import (`handleImportDrop`).
-            .on_drop(|paths: &gpui::ExternalPaths, window, cx| {
-                if !backup::dropped(paths, window, cx) {
-                    import::dropped(paths, window, cx)
-                }
-            })
+            .on_drop(files_dropped)
             // The editor's F/J, armed by the interceptor: tapped here, where `is_held` is known.
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 if let Some(e) = this.editor.clone() {

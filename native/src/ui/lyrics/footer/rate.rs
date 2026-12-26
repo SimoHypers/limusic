@@ -184,6 +184,17 @@ impl Footer {
         .detach();
     }
 
+    /// The lyric on screen is this account's work. `false` until the service has said so.
+    pub(super) fn is_own(&mut self, cx: &mut Context<Self>) -> bool {
+        let of = self.rateable(cx).map(|l| (l, self.account()));
+        // Not again after a failure: this is asked from every draw, and the picker's next opening
+        // tries again.
+        if of != self.rate.of {
+            self.ask_votes(cx);
+        }
+        matches!(&self.rate.votes, Votes::Live(s) if s.own)
+    }
+
     /// A thumb: pressed and counted at once, put back when the service refuses it.
     fn vote(&mut self, clicked: i64, cx: &mut Context<Self>) {
         let Votes::Live(before) = &self.rate.votes else { return };
