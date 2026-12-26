@@ -19,6 +19,7 @@ pub fn decode_to_wav(
     max_secs: Option<f64>,
 ) -> anyhow::Result<()> {
     let mpv = Mpv::new().map_err(|e| anyhow::anyhow!("{}", e))?;
+    super::check_certificates(&mpv).map_err(|e| anyhow::anyhow!("{}", e))?;
 
     if let Some(ua) = headers.get("User-Agent").or_else(|| headers.get("user-agent")) {
         mpv.set_property("user-agent", ua.as_str()).map_err(|e| anyhow::anyhow!("{}", e))?;

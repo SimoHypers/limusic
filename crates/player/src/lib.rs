@@ -395,6 +395,7 @@ fn new_mpv(cache_dir: &str) -> Result<Mpv, Error> {
     // unwanted sample at EOF and an audible pop between otherwise-continuous tracks. FFmpeg's
     // demuxer rounds the padding correctly without altering the stream bytes.
     mpv.set_property("demuxer", "lavf")?;
+    check_certificates(&mpv)?;
     // A live broadcast (#424) normally arrives as the one rendition the app picked from its HLS
     // master playlist. When the app hands over the master instead, mpv's default takes the
     // largest rendition, 1080p muxed picture at ~4.5 Mbit/s for a picture that is never decoded.
@@ -465,6 +466,27 @@ fn new_mpv(cache_dir: &str) -> Result<Mpv, Error> {
     mpv.set_property("stream-lavf-o", LAVF_FILE_OPTS)?;
     request_mpv_log(&mpv);
     Ok(mpv)
+}
+
+/// Where the systems this app runs on keep their list of certificate authorities: Debian, Ubuntu
+/// and Arch, then Fedora (two places), openSUSE, macOS.
+const CA_LISTS: [&str; 5] = [
+    "/etc/ssl/certs/ca-certificates.crt",
+    "/etc/pki/tls/certs/ca-bundle.crt",
+    "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+    "/etc/ssl/ca-bundle.pem",
+    "/etc/ssl/cert.pem",
+];
+
+/// Have mpv check a server's certificate, against the system's own list. Its default differs from
+/// one version to the next, and the list a bundled library looks for is where it was built, not
+/// where it runs. Windows and a system with no list found keep mpv's default.
+pub(crate) fn check_certificates(mpv: &Mpv) -> libmpv2::Result<()> {
+    if let Some(list) = CA_LISTS.iter().find(|p| std::path::Path::new(p).is_file()) {
+        mpv.set_property("tls-ca-file", *list)?;
+        mpv.set_property("tls-verify", "yes")?;
+    }
+    Ok(())
 }
 
 /// ffmpeg's HTTP reader options for one googlevideo file: the reconnect set `new_mpv` explains.
@@ -2557,6 +2579,10 @@ mod tests {
         // What bounds the retries on every FFmpeg, the AppImage's 6.1 included (issue #188):
         // see `new_mpv` and `a_connection_dying_at_the_same_byte_ends_the_track`.
         assert!(lavf.contains("reconnect_delay_max=2"), "retry bound missing: {lavf}");
+
+        if super::CA_LISTS.iter().any(|l| std::path::Path::new(l).is_file()) {
+            assert!(p.mpv().get_property::<bool>("tls-verify").unwrap());
+        }
 
         // The proxy has to reach the audio bytes, not just the API calls (#241), and a proxy mpv
         // takes but ffmpeg ignores is worse than none: it looks applied and streams direct.
