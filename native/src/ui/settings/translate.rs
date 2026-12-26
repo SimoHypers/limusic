@@ -1,16 +1,23 @@
 //! Settings ▸ Playback ▸ Lyrics: translated lyrics (#849, #1031). Off until switched on, the
 //! language, and who translates: Google, or an AI service with the listener's own key.
 
-use gpui::{div, prelude::*, px, AnyElement, App, Context, Entity, Focusable as _, Window};
-use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::{ActiveTheme as _, Disableable as _};
-use limusic_core::db::Db;
-use limusic_core::lyrics::translate::{self, Error};
+use std::sync::{Arc, LazyLock};
 
-use super::super::{nav, toast};
+use gpui::{
+    div, prelude::*, px, AnyElement, App, Context, Entity, Focusable as _, FontWeight, Image,
+    ImageFormat, ImageSource, Window,
+};
+use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::{ActiveTheme as _, Disableable as _, Sizable as _};
+use limusic_core::db::Db;
+use limusic_core::lyrics::translate::{self, Ai, Error};
+
+use super::super::lyrics::Prefs;
+use super::super::{motion, nav, widgets};
 use super::rows::{self, Row};
 use super::Settings;
 use crate::i18n::{self, t, tf};
+use crate::theme;
 
 /// Languages lyrics can be read in beside the app's own.
 const MORE: [(&str, &str); 15] = [
@@ -31,25 +38,31 @@ const MORE: [(&str, &str); 15] = [
     ("ur", "اردو"),
 ];
 
-/// Services that speak OpenAI's chat API, by name and address.
-const SERVICES: [(&str, &str); 4] = [
-    ("OpenAI", "https://api.openai.com/v1"),
-    ("Gemini", "https://generativelanguage.googleapis.com/v1beta/openai"),
-    ("OpenRouter", "https://openrouter.ai/api/v1"),
-    ("Ollama", "http://localhost:11434/v1"),
-];
-const OTHER: &str = "other";
+/// Google in the tiles, beside the engine's [`translate::SERVICES`].
+const GOOGLE: &str = "google";
+/// How many of a service's models show at once: typing narrows them.
+const MODELS: usize = 6;
 
-/// The fields of the AI service, kept while the dialog is open.
+/// The fields of the picked AI service, kept while the dialog is open.
 pub(super) struct Form {
     url: Entity<InputState>,
     model: Entity<InputState>,
     key: Entity<InputState>,
-    /// "Another service" was picked, whatever its address says so far.
-    other: bool,
-    checking: bool,
+    status: Status,
+    /// The models the service offers, and what it was asked with (address, key).
+    models: Vec<String>,
+    asked: Option<(String, String)>,
     /// Something was typed that the song on screen was not asked with yet.
     changed: bool,
+}
+
+/// What the service said last to what is in the fields now.
+#[derive(Clone, Copy, PartialEq)]
+enum Status {
+    Unknown,
+    Checking,
+    Works,
+    Failed(Error),
 }
 
 impl Form {
@@ -58,30 +71,41 @@ impl Form {
         window: &mut Window,
         cx: &mut Context<Settings>,
     ) -> (Self, Vec<gpui::Subscription>) {
+        let ai = translate::with(db).map(|id| translate::ai(db, &id)).unwrap_or_default();
         let mut subs = Vec::new();
-        let mut field = |setting: &'static str, hint: String, masked: bool| {
-            let value = db.get_setting(setting).unwrap_or_default();
+        let mut field = |value: String, hint: String, masked: bool| {
             let field = cx.new(|cx| {
                 InputState::new(window, cx).masked(masked).placeholder(hint).default_value(value)
             });
-            subs.push(cx.subscribe(&field, move |this: &mut Settings, field, ev, cx| match ev {
-                InputEvent::Change => {
-                    let value = field.read(cx).value().trim().to_owned();
-                    this.state.db.set_setting(setting, &value);
-                    this.translator.changed = true;
-                }
-                InputEvent::Blur | InputEvent::PressEnter { .. } if this.translator.changed => {
-                    this.translator.changed = false;
-                    again(cx);
-                }
-                _ => {}
-            }));
+            subs.push(cx.subscribe_in(
+                &field,
+                window,
+                |this: &mut Settings, field, ev, window, cx| match ev {
+                    InputEvent::Change => this.ai_typed(window, cx),
+                    InputEvent::Focus if *field == this.translator.model => this.ask_models(cx),
+                    InputEvent::Blur | InputEvent::PressEnter { .. } if this.translator.changed => {
+                        this.translator.changed = false;
+                        this.ask_models(cx);
+                        again(cx);
+                    }
+                    _ => {}
+                },
+            ));
             field
         };
-        let url = field(translate::AI_URL, "https://example.com/v1".into(), false);
-        let model = field(translate::AI_MODEL, t("settings.playback.translate_model"), false);
-        let key = field(translate::AI_KEY, t("settings.playback.translate_key"), true);
-        (Form { url, model, key, other: false, checking: false, changed: false }, subs)
+        let url = field(ai.url, "https://example.com/v1".into(), false);
+        let model = field(ai.model, t("settings.playback.translate_model_example"), false);
+        let key = field(ai.key, String::new(), true);
+        let form = Form {
+            url,
+            model,
+            key,
+            status: Status::Unknown,
+            models: Vec::new(),
+            asked: None,
+            changed: false,
+        };
+        (form, subs)
     }
 
     /// Whether one of the fields has the keyboard.
@@ -89,6 +113,11 @@ impl Form {
         [&self.url, &self.model, &self.key]
             .iter()
             .any(|s| s.read(cx).focus_handle(cx).is_focused(window))
+    }
+
+    fn ai(&self, cx: &App) -> Ai {
+        let text = |s: &Entity<InputState>| s.read(cx).value().trim().to_owned();
+        Ai { url: text(&self.url), model: text(&self.model), key: text(&self.key) }
     }
 }
 
@@ -101,14 +130,52 @@ pub fn name(id: &str) -> String {
 
 /// Who the lines are sent to, as the settings have it.
 pub fn service(db: &Db) -> String {
-    if db.get_setting(translate::WITH).as_deref() != Some("ai") {
-        return "Google".into();
+    match translate::with(db) {
+        None => "Google".into(),
+        Some(id) => match translate::SERVICES.iter().find(|s| s.0 == id) {
+            Some(s) => s.1.into(),
+            None => {
+                let url = translate::ai(db, &id).url;
+                let host = url.split("://").last().and_then(|u| u.split('/').next());
+                host.unwrap_or_default().to_owned()
+            }
+        },
     }
-    let url = db.get_setting(translate::AI_URL).unwrap_or_default();
-    match SERVICES.iter().find(|s| s.1 == url) {
-        Some(s) => s.0.into(),
-        None => url.split("://").last().and_then(|u| u.split('/').next()).unwrap_or("").to_owned(),
-    }
+}
+
+/// A service's own mark: Google's and Gemini's in their colours, the others in the text's.
+fn logo(id: &str, cx: &App) -> AnyElement {
+    static GOOGLE_G: LazyLock<Arc<Image>> = LazyLock::new(|| {
+        let svg = include_bytes!("../../../assets/logos/google.svg");
+        Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec()))
+    });
+    static GEMINI: LazyLock<Arc<Image>> = LazyLock::new(|| {
+        let svg = include_bytes!("../../../assets/logos/gemini.svg");
+        Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec()))
+    });
+    let color = |image: &Arc<Image>| {
+        gpui::img(ImageSource::Image(image.clone())).size_5().flex_none().into_any_element()
+    };
+    let name = match id {
+        GOOGLE => return color(&GOOGLE_G),
+        "gemini" => return color(&GEMINI),
+        "openai" => "OpenAiLogo",
+        "openrouter" => "OpenRouterLogo",
+        "ollama" => "OllamaLogo",
+        _ => "ServerStack01Icon",
+    };
+    widgets::icon(name).size_5().flex_none().text_color(cx.theme().foreground).into_any_element()
+}
+
+/// Where a service hands out its keys, or its app.
+fn page(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "openai" => "https://platform.openai.com/api-keys",
+        "gemini" => "https://aistudio.google.com/apikey",
+        "openrouter" => "https://openrouter.ai/settings/keys",
+        "ollama" => "https://ollama.com/download",
+        _ => return None,
+    })
 }
 
 /// Why it failed, in words.
@@ -143,8 +210,7 @@ impl Settings {
         cx: &mut Context<Self>,
     ) -> Vec<Row> {
         let db = &self.state.db;
-        let (on, ai) = (translate::on(db), db.get_setting(translate::WITH));
-        let ai = ai.as_deref() == Some("ai");
+        let on = translate::on(db);
         let to = db.get_setting(translate::TO).unwrap_or_default();
         let view = cx.entity().downgrade();
         let toggle = rows::switch("translate-lyrics", on, move |on, _, cx| {
@@ -155,98 +221,280 @@ impl Settings {
             .hint("settings.playback.translate_hint")
             .tall()
             .control(toggle)];
-        if !on {
-            return out;
+        if on {
+            out.push(
+                Row::new("settings.playback.translate_with")
+                    .hint("settings.playback.translate_with_hint")
+                    .below(self.translators(window, cx)),
+            );
+            let mut languages = vec![("", t("settings.playback.translate_to_app"))];
+            languages.extend(i18n::locales().into_iter().map(|l| (l.0, l.1.to_owned())));
+            languages.extend(MORE.iter().map(|l| (l.0, l.1.to_owned())));
+            let set_language =
+                |this: &mut Settings, id: &'static str, cx: &mut Context<Settings>| {
+                    this.state.db.set_setting(translate::TO, id);
+                    again(cx);
+                    cx.notify();
+                };
+            let language = self.select("translate-to", languages, &to, set_language, window, cx);
+            out.push(Row::new("settings.playback.translate_to").control(language).wraps());
         }
-        let mut languages = vec![("", t("settings.playback.translate_to_app"))];
-        languages.extend(i18n::locales().into_iter().map(|l| (l.0, l.1.to_owned())));
-        languages.extend(MORE.iter().map(|l| (l.0, l.1.to_owned())));
-        let set_language = |this: &mut Settings, id: &'static str, cx: &mut Context<Settings>| {
-            this.state.db.set_setting(translate::TO, id);
-            again(cx);
-            cx.notify();
-        };
-        let language = self.select("translate-to", languages, &to, set_language, window, cx);
-        out.push(Row::new("settings.playback.translate_to").control(language).wraps());
-
+        // While translating is off too: a source's own translation lights up as well.
+        let state = self.state.clone();
+        let words = Prefs::current(&state.db, cx).translated_words;
         let view = cx.entity().downgrade();
-        let with = rows::picker(
-            "translate-with",
-            vec![
-                ("google", "Google".into(), None),
-                ("ai", t("settings.playback.translate_own_ai"), None),
-            ],
-            if ai { "ai" } else { "google" },
-            move |with, window, cx| {
-                let _ = view.update(cx, |this, cx| this.translate_with(with, window, cx));
-            },
+        let words = rows::switch("translate-words", words, move |on, _, cx| {
+            let prefs = Prefs { translated_words: on, ..Prefs::current(&state.db, cx) };
+            prefs.save(&state.db);
+            cx.set_global(prefs);
+            super::redraw(&view, cx);
+        });
+        out.push(
+            Row::new("settings.playback.translate_words")
+                .hint("settings.playback.translate_words_hint")
+                .tall()
+                .control(words),
         );
-        let mut by = Row::new("settings.playback.translate_with")
-            .hint("settings.playback.translate_with_hint")
-            .control(with)
-            .wraps();
-        if ai {
-            by = by.below(self.ai_form(window, cx));
-        }
-        out.push(by);
         out
     }
 
-    fn translate_with(&mut self, with: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// Who translates, a tile each, and under them what the picked one needs.
+    fn translators(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let db = &self.state.db;
-        db.set_setting(translate::WITH, with);
-        if with == "ai" && db.get_setting(translate::AI_URL).unwrap_or_default().is_empty() {
-            self.pick_service(SERVICES[0].1, window, cx);
+        let with = translate::with(db);
+        let current = with.as_deref().unwrap_or(GOOGLE);
+        let mut services = vec![(GOOGLE, "Google".to_owned(), "settings.playback.translate_free")];
+        services.extend(translate::SERVICES.iter().map(|&(id, name, _)| {
+            let about = match id {
+                "ollama" => "settings.playback.translate_local",
+                _ if translate::ai(db, id).key.is_empty() => "settings.playback.translate_your_key",
+                _ => "settings.playback.translate_key_saved",
+            };
+            (id, name.to_owned(), about)
+        }));
+        services.push((
+            translate::OTHER,
+            t("settings.playback.translate_other"),
+            "settings.playback.translate_your_address",
+        ));
+        let tiles: Vec<AnyElement> = services
+            .into_iter()
+            .map(|(id, name, about)| {
+                let lit = id == current;
+                let view = cx.entity().downgrade();
+                let id_of = motion::key("translate-by", id);
+                motion::hovered(id_of.clone(), move |h, _, cx| {
+                    let theme = cx.theme();
+                    let edge = match lit {
+                        true => theme.primary,
+                        false => motion::mix(theme.border, theme.foreground.opacity(0.25), h.t),
+                    };
+                    let el = div()
+                        .id(id_of.clone())
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .p(px(10.))
+                        .rounded(theme::radius_lg())
+                        .border_1()
+                        .border_color(edge)
+                        .when(lit, |d| d.bg(theme.primary.opacity(0.08)))
+                        .cursor_pointer()
+                        .on_click({
+                            let view = view.clone();
+                            move |_, window, cx| {
+                                let _ =
+                                    view.update(cx, |this, cx| this.translate_by(id, window, cx));
+                            }
+                        })
+                        .child(logo(id, cx))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child(name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(theme.muted_foreground)
+                                        .child(t(about)),
+                                ),
+                        );
+                    h.track(el).into_any_element()
+                })
+                .into_any_element()
+            })
+            .collect();
+        // The dialog narrows with the window: three would leave no room for the names.
+        let across = if window.viewport_size().width < px(800.) { 2 } else { 3 };
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(div().grid().grid_cols(across).gap_2().children(tiles))
+            .children(with.map(|id| self.ai_form(&id, cx)))
+            .into_any_element()
+    }
+
+    /// Another translator, with the key and model it had.
+    fn translate_by(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let db = &self.state.db;
+        db.set_setting(translate::WITH, id);
+        let ai = translate::ai(db, id);
+        let form = &mut self.translator;
+        (form.status, form.models, form.asked) = (Status::Unknown, Vec::new(), None);
+        for (field, value) in [(&form.url, ai.url), (&form.model, ai.model), (&form.key, ai.key)] {
+            field.update(cx, |s, cx| s.set_value(value, window, cx));
         }
+        self.ask_models(cx);
         again(cx);
         cx.notify();
     }
 
-    /// Another service at `url`. The key and the model were the last one's: a key never goes to an
-    /// address it was not typed for.
-    fn pick_service(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.translator.other = url.is_empty();
-        let form = &self.translator;
-        for (field, setting, value) in [
-            (&form.url, translate::AI_URL, url),
-            (&form.model, translate::AI_MODEL, ""),
-            (&form.key, translate::AI_KEY, ""),
-        ] {
-            self.state.db.set_setting(setting, value);
-            field.update(cx, |s, cx| s.set_value(value.to_owned(), window, cx));
+    /// Keep what the fields say. The key goes when the address turns to another server.
+    fn ai_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = translate::with(&self.state.db) else { return };
+        let form = &mut self.translator;
+        let ai = form.ai(cx);
+        if translate::ai(&self.state.db, &id) == ai {
+            return;
+        }
+        (form.status, form.changed) = (Status::Unknown, true);
+        let had_key = !ai.key.is_empty();
+        if translate::set_ai(&self.state.db, &id, ai).key.is_empty() && had_key {
+            form.key.update(cx, |s, cx| s.set_value("", window, cx));
         }
         cx.notify();
     }
 
-    fn ai_form(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let url = self.state.db.get_setting(translate::AI_URL).unwrap_or_default();
-        let known = SERVICES.iter().find(|s| s.1 == url && !self.translator.other);
-        let mut services: Vec<(&'static str, String)> =
-            SERVICES.iter().map(|s| (s.1, s.0.to_owned())).collect();
-        services.push((OTHER, t("settings.playback.translate_other")));
-        let current = known.map_or(OTHER, |s| s.1);
-        let handle = window.window_handle();
-        let pick = move |_: &mut Settings, id: &'static str, cx: &mut Context<Settings>| {
-            // The fields are set again, which takes the window.
-            let view = cx.entity().downgrade();
-            cx.defer(move |cx| {
-                let _ = handle.update(cx, |_, window, cx| {
-                    let url = if id == OTHER { "" } else { id };
-                    let _ = view.update(cx, |this, cx| this.pick_service(url, window, cx));
-                });
+    /// The models to pick from, asked once for an address and key.
+    fn ask_models(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = translate::with(&self.state.db) else { return };
+        let ai = self.translator.ai(cx);
+        let asked = Some((ai.url.clone(), ai.key.clone()));
+        let ready =
+            !ai.url.is_empty() && (!ai.key.is_empty() || page(&id).is_none() || id == "ollama");
+        if !ready || self.translator.asked == asked {
+            return;
+        }
+        self.translator.asked = asked.clone();
+        self.translator.models.clear();
+        let job = limusic_core::rt::spawn(async move { translate::models(&ai).await });
+        cx.spawn(async move |this, cx| {
+            let got = job.await.unwrap_or(Err(Error::Refused));
+            let _ = this.update(cx, |this, cx| {
+                let form = &mut this.translator;
+                if form.asked != asked {
+                    return;
+                }
+                match got {
+                    Ok(models) => form.models = models,
+                    Err(e) => {
+                        form.asked = None;
+                        // Not every service lists its models: only a refused key and a service
+                        // that isn't there say something about the fields.
+                        if matches!(e, Error::Key | Error::Offline) {
+                            form.status = Status::Failed(e);
+                        }
+                    }
+                }
+                cx.notify();
             });
+        })
+        .detach();
+    }
+
+    fn ai_form(&mut self, id: &str, cx: &mut Context<Self>) -> AnyElement {
+        let known = translate::SERVICES.iter().find(|s| s.0 == id);
+        let local = id == "ollama";
+        let name = known.map_or("", |s| s.1);
+        let title = match known {
+            Some(_) => tf("settings.playback.translate_set_up", &[("name", name)]),
+            None => t("settings.playback.translate_set_up_other"),
         };
-        let service = self.select("translate-service", services, current, pick, window, cx);
         let form = &self.translator;
-        let checking = form.checking;
-        let muted = cx.theme().muted_foreground;
-        let field = |state: &Entity<InputState>| {
-            div().flex_1().flex_basis(px(180.)).min_w_0().child(Input::new(state))
+        let typed = form.model.read(cx).value().trim().to_lowercase();
+        let picked = form.models.iter().any(|m| m.to_lowercase() == typed);
+        let models: Vec<String> = (form.models.iter())
+            .filter(|m| !picked && m.to_lowercase().contains(&typed))
+            .take(MODELS)
+            .cloned()
+            .collect();
+        let status = form.status;
+        let theme = cx.theme();
+        let (muted, fg) = (theme.muted_foreground, theme.foreground);
+        let field = |label: &str, input: Input| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .min_w_0()
+                .child(div().text_xs().text_color(muted).child(t(label)))
+                .child(input)
         };
-        let label = if checking {
-            "settings.playback.translate_checking"
-        } else {
-            "settings.playback.translate_check"
+        let chips: Vec<AnyElement> = models
+            .into_iter()
+            .enumerate()
+            .map(|(i, model)| {
+                let view = cx.entity().downgrade();
+                let label = model.clone();
+                widgets::button(("translate-model", i))
+                    .outline()
+                    .xsmall()
+                    .h_6()
+                    .px_2()
+                    .max_w_full()
+                    .child(div().min_w_0().truncate().text_xs().child(label))
+                    .on_click(move |_, window, cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            let field = this.translator.model.clone();
+                            field.update(cx, |s, cx| s.set_value(model.clone(), window, cx));
+                            this.ai_typed(window, cx);
+                            this.translator.changed = false;
+                            this.check_ai(cx);
+                        });
+                    })
+                    .into_any_element()
+            })
+            .collect();
+        let link = page(id).map(|url| {
+            let label = match local {
+                true => tf("settings.playback.translate_get_app", &[("name", name)]),
+                false => t("settings.playback.translate_get_key"),
+            };
+            super::playback::small_ghost(
+                "translate-page",
+                label,
+                Some("LinkSquare02Icon"),
+                cx,
+                move |cx| cx.open_url(url),
+            )
+            .flex_none()
+        });
+        let hint = match (local, known.is_some()) {
+            (true, _) => tf("settings.playback.translate_local_hint", &[("name", name)]),
+            (_, true) => t("settings.playback.translate_key_hint"),
+            _ => t("settings.playback.translate_other_hint"),
+        };
+        // What the service said, in the hint's place.
+        let (mark, color, said) = match status {
+            Status::Works => (
+                Some("CheckmarkCircle02Icon"),
+                fg,
+                tf("settings.playback.translate_works", &[("name", &service(&self.state.db))]),
+            ),
+            Status::Failed(e) => (Some("AlertCircleIcon"), theme.danger, t(why(e))),
+            _ => (None, muted, hint),
+        };
+        let checking = status == Status::Checking;
+        let label = match checking {
+            true => "settings.playback.translate_checking",
+            false => "settings.playback.translate_check",
         };
         let view = cx.entity().downgrade();
         let check = rows::outline("translate-check", t(label), move |_, _, cx| {
@@ -255,50 +503,77 @@ impl Settings {
         div()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap_3()
+            .p_3()
+            .rounded(theme::radius_lg())
+            .bg(theme.muted.opacity(0.4))
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
                     .items_center()
+                    .justify_between()
                     .gap_2()
-                    .child(service)
-                    .when(known.is_none(), |d| d.child(field(&form.url))),
+                    .child(div().min_w_0().text_sm().font_weight(FontWeight::MEDIUM).child(title))
+                    .children(link),
             )
+            .when(known.is_none(), |d| {
+                d.child(field("settings.playback.translate_address", Input::new(&form.url)))
+            })
+            .when(!local, |d| {
+                let key = Input::new(&form.key).mask_toggle();
+                d.child(field("settings.playback.translate_key", key))
+            })
+            .child(field("settings.playback.translate_model", Input::new(&form.model)))
+            .when(!chips.is_empty(), |d| {
+                d.child(div().flex().flex_wrap().gap(px(6.)).children(chips))
+            })
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
                     .items_center()
-                    .gap_2()
-                    .child(field(&form.model))
-                    .child(field(&form.key))
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_xs()
+                            .text_color(color)
+                            .children(mark.map(|m| {
+                                widgets::icon(m).size_4().flex_none().text_color(match status {
+                                    Status::Works => theme.success,
+                                    _ => theme.danger,
+                                })
+                            }))
+                            .child(div().min_w_0().child(said)),
+                    )
                     .child(check.flex_none().disabled(checking)),
-            )
-            .child(
-                div().text_xs().text_color(muted).child(t("settings.playback.translate_ai_hint")),
             )
             .into_any_element()
     }
 
     /// One line to the service, so a wrong key shows here and not under the next song.
     fn check_ai(&mut self, cx: &mut Context<Self>) {
-        self.translator.checking = true;
+        self.translator.status = Status::Checking;
         cx.notify();
-        let st = self.state.clone();
-        let job = limusic_core::rt::spawn(async move { translate::check_ai(&st.db).await });
+        let ai = self.translator.ai(cx);
+        let sent = ai.clone();
+        let job = limusic_core::rt::spawn(async move { translate::check(&sent).await });
         cx.spawn(async move |this, cx| {
             let got = job.await.unwrap_or(Err(Error::Refused));
             let _ = this.update(cx, |this, cx| {
-                this.translator.checking = false;
-                match got {
-                    Ok(()) => {
-                        let service = service(&this.state.db);
-                        let done = tf("settings.playback.translate_works", &[("name", &service)]);
-                        toast::success(cx, done);
-                        again(cx);
-                    }
-                    Err(e) => toast::error(cx, t(why(e))),
+                // Another service or key since: this says nothing about it.
+                if this.translator.ai(cx) != ai {
+                    return;
+                }
+                this.translator.status = match got {
+                    Ok(()) => Status::Works,
+                    Err(e) => Status::Failed(e),
+                };
+                if got.is_ok() {
+                    again(cx);
                 }
                 cx.notify();
             });

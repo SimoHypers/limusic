@@ -419,6 +419,10 @@ icons!(
     DragDropVerticalIcon,
     ViewOffSlashIcon,
     YoutubeIcon,
+    // Makers' own marks, in one colour (Simple Icons, CC0).
+    OllamaLogo,
+    OpenAiLogo,
+    OpenRouterLogo,
 );
 
 pub struct Assets;
@@ -435,6 +439,9 @@ const KIT: &[(&str, &str)] = &[
     ("icons/chevron-down.svg", "icons/ArrowDown01Icon.svg"),
     ("icons/close.svg", "icons/Cancel01Icon.svg"),
     ("icons/search.svg", "icons/Search01Icon.svg"),
+    // The switch in a password field.
+    ("icons/eye.svg", "icons/ViewIcon.svg"),
+    ("icons/eye-off.svg", "icons/ViewOffSlashIcon.svg"),
     // The titlebar's window buttons, as the web titlebar draws them.
     ("icons/window-minimize.svg", "icons/MinusSignIcon.svg"),
     ("icons/window-maximize.svg", "icons/SquareIcon.svg"),

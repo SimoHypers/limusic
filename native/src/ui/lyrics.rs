@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     div, point, prelude::*, px, relative, AnyElement, AnyView, App, Context, ElementId, Entity,
-    ExternalPaths, FontWeight, Global, Hsla, MouseButton, Rgba, ScrollEvent, ScrollHandle, Task,
-    Window,
+    ExternalPaths, FontWeight, Global, Hsla, MouseButton, Rgba, ScrollEvent, ScrollHandle,
+    SharedString, Task, Window,
 };
 use gpui_base::{Easing, Interpolate, Transition};
 use gpui_component::button::ButtonVariants as _;
@@ -46,6 +46,9 @@ use voices::{guess, guess_line, scroll_ms, turns, voices};
 /// (`prefs` in LyricsView.svelte). Translations start on, the way they always showed.
 pub(super) const ROMANIZED_KEY: &str = "native_lyrics_romanized";
 pub(super) const TRANSLATED_KEY: &str = "native_lyrics_translated";
+const TRANSLATED_WORDS_KEY: &str = "native_lyrics_translation_words";
+/// The translation's run of words on its line ([`LyricsView::run`]'s key).
+const TRANSLATION: u8 = 3;
 /// The text size, one of [`SIZES`].
 pub(super) const SIZE_KEY: &str = "native_lyrics_size";
 /// The display panel ([`Look`]): how the line being sung lights up ([`Fill`]), its colour
@@ -167,6 +170,8 @@ impl Tint {
 pub struct Prefs {
     pub romanized: bool,
     pub translated: bool,
+    /// The translation lights up along with the words being sung.
+    pub translated_words: bool,
     pub size: f32,
     pub fill: Fill,
     pub tint: Tint,
@@ -184,6 +189,7 @@ impl Default for Prefs {
         Prefs {
             romanized: false,
             translated: true,
+            translated_words: true,
             size: 1.,
             fill: Fill::Sweep,
             tint: Tint::Text,
@@ -205,6 +211,7 @@ impl Prefs {
         Prefs {
             romanized: db.get_setting(ROMANIZED_KEY).as_deref() == Some("1"),
             translated: db.get_setting(TRANSLATED_KEY).as_deref() != Some("0"),
+            translated_words: db.get_setting(TRANSLATED_WORDS_KEY).as_deref() != Some("0"),
             size: num(SIZE_KEY).filter(|s| SIZES.contains(s)).unwrap_or(rest.size),
             fill: db
                 .get_setting(FILL_KEY)
@@ -228,6 +235,7 @@ impl Prefs {
         let flag = |on: bool| if on { "1" } else { "0" };
         db.set_setting(ROMANIZED_KEY, flag(self.romanized));
         db.set_setting(TRANSLATED_KEY, flag(self.translated));
+        db.set_setting(TRANSLATED_WORDS_KEY, flag(self.translated_words));
         db.set_setting(SIZE_KEY, &self.size.to_string());
         db.set_setting(FILL_KEY, self.fill.key());
         db.set_setting(TINT_KEY, &self.tint.key());
@@ -243,6 +251,7 @@ impl Prefs {
         Prefs {
             romanized: self.romanized,
             translated: self.translated,
+            translated_words: self.translated_words,
             cover_romanized: self.cover_romanized,
             ..Prefs::default()
         }
@@ -413,6 +422,8 @@ pub(super) struct Run {
     weight: FontWeight,
     /// Whole words, lighting over this many ms ([`Ink::fade`]).
     fade: Option<f64>,
+    /// In italics, which the bundled outlines a held letter grows from are not: its own glyph does.
+    italic: bool,
     /// What the display panel asks for, so a pick while paused still redraws the run.
     prefs: Prefs,
     clock: Clock,
@@ -426,7 +437,10 @@ impl Run {
 
 impl Render for Run {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let ink = Ink { fade: self.fade, ..ink(window, cx) };
+        let mut ink = Ink { fade: self.fade, ..ink(window, cx) };
+        if self.italic {
+            ink.family = SharedString::default();
+        }
         let ms = self.ms(cx);
         let pb = self.playback.read(cx);
         let speed = pb.playing.then_some(pb.speed);
@@ -533,6 +547,7 @@ impl LyricsView {
                     glow,
                     weight,
                     fade,
+                    italic: key.1 == TRANSLATION,
                     prefs,
                     clock: Clock::default(),
                 }
@@ -1102,6 +1117,30 @@ impl Render for LyricsView {
                         });
                     }
                     if let Some(tr) = line.translation.as_deref().filter(|_| show_tr) {
+                        let sung = if words.is_empty() { &backing } else { &words };
+                        // Off, or a line nobody timed by the word: the line's colour, whole.
+                        let tr_words = match prefs.translated_words {
+                            true => spread(tr, sung),
+                            false => Vec::new(),
+                        };
+                        let tr = if tr_words.is_empty() {
+                            tr.to_owned().into_any_element()
+                        } else {
+                            let refs: Vec<&LyricWord> = tr_words.iter().collect();
+                            self.run(
+                                (ix, TRANSLATION),
+                                &refs,
+                                ms,
+                                offset_ms,
+                                sweeps,
+                                glow,
+                                FontWeight::NORMAL,
+                                fade,
+                                &ink,
+                                &mut used,
+                                cx,
+                            )
+                        };
                         // The size switch's 14 px (`text-sm`), scaled with the line.
                         col = col.child(
                             block(14. * prefs.size, 20. / 14.)
@@ -1109,7 +1148,7 @@ impl Render for LyricsView {
                                 .font_weight(FontWeight::NORMAL)
                                 .italic()
                                 .opacity(0.8 * tr_in)
-                                .child(tr.to_owned()),
+                                .child(tr),
                         );
                     }
                     let line_c = line.clone();
@@ -1290,32 +1329,69 @@ fn find_lyrics(footer: Entity<footer::Footer>) -> impl IntoElement {
     })
 }
 
-/// A reading with no timings of its own (only Apple's is timed) shares the line's sung span out
-/// by length, so a romanized line still sweeps (`words` in CoverLyric.svelte).
-fn spread(roman: &str, sung: &[&LyricWord]) -> Vec<LyricWord> {
-    let (Some(first), Some(last)) = (sung.first(), sung.last()) else { return Vec::new() };
-    let parts: Vec<&str> = roman.split_whitespace().collect();
-    let total: u64 = parts.iter().map(|p| p.chars().count() as u64).sum();
-    if total == 0 {
+/// A line's reading or translation, which nobody timed, in step with the words sung: a word as far
+/// into it by length as one of the singer's is lit with that one, so it waits where the singer waits
+/// and runs where they run. Which word means which is not known.
+fn spread(text: &str, sung: &[&LyricWord]) -> Vec<LyricWord> {
+    let count = |s: &str| s.trim().chars().count() as f64;
+    let (parts, whole) = (pieces(text), sung.iter().map(|w| count(&w.text)).sum::<f64>());
+    let total: f64 = parts.iter().map(|p| count(p)).sum();
+    if total == 0. || whole == 0. {
         return Vec::new();
     }
-    let span = last.end_ms.saturating_sub(first.start_ms);
-    let per = span as f64 / total as f64;
-    let mut at = first.start_ms as f64;
-    parts
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            let start_ms = at.round() as u64;
-            at += p.chars().count() as f64 * per;
-            LyricWord {
-                text: if i + 1 < parts.len() { format!("{p} ") } else { (*p).to_owned() },
-                start_ms,
-                end_ms: at.round() as u64,
-                bg: false,
+    // When the singer is `at` letters into the line. Between two words, `after` the pause or before.
+    let when = |at: f64, after: bool| {
+        let mut from = 0.;
+        for (i, w) in sung.iter().enumerate() {
+            let n = count(&w.text);
+            let to = from + n;
+            let inside = if after { at < to - 1e-6 } else { at <= to + 1e-6 };
+            if n > 0. && (inside || i + 1 == sung.len()) {
+                let span = w.end_ms.saturating_sub(w.start_ms) as f64;
+                let part = ((at - from) / n).clamp(0., 1.);
+                return (w.start_ms as f64 + span * part).round() as u64;
             }
+            from = to;
+        }
+        sung.last().map_or(0, |w| w.end_ms)
+    };
+    let mut at = 0.;
+    parts
+        .into_iter()
+        .map(|text| {
+            let start_ms = when(at / total * whole, true);
+            at += count(&text);
+            // Two singers' words can overlap: never back in time.
+            let end_ms = when(at / total * whole, false).max(start_ms);
+            LyricWord { text, start_ms, end_ms, bg: false }
         })
         .collect()
+}
+
+/// `text` in the pieces that light one after another: its words, and the letters of Chinese and
+/// Japanese, which put no spaces between words. Each keeps the space after it.
+fn pieces(text: &str) -> Vec<String> {
+    let letter = |c: char| matches!(c, '\u{3041}'..='\u{30FF}' | '\u{3400}'..='\u{9FFF}');
+    let mut out: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        let mut last = None;
+        for c in word.chars() {
+            match out.last_mut() {
+                // Punctuation stays with the letter it follows.
+                Some(piece)
+                    if last.is_some_and(|l| !letter(c) && (!letter(l) || !c.is_alphanumeric())) =>
+                {
+                    piece.push(c)
+                }
+                _ => out.push(c.to_string()),
+            }
+            last = Some(c);
+        }
+        if let Some(piece) = out.last_mut() {
+            piece.push(' ');
+        }
+    }
+    out
 }
 
 /// The line being sung, under the now-playing cover. Clicking it opens the enlarged lyrics.
@@ -1477,8 +1553,34 @@ mod tests {
         assert_eq!((read[0].start_ms, read[3].end_ms), (1000, 3000));
         assert!(read.windows(2).all(|w| w[0].end_ms == w[1].start_ms));
         assert_eq!(read[0].text, "ka ");
-        assert_eq!(read[3].text, "ke");
+        assert_eq!(read[3].text, "ke ");
         assert!(spread("ka", &[]).is_empty(), "nothing sung, nothing to share out");
+    }
+
+    #[test]
+    fn a_translation_waits_and_runs_with_the_singer() {
+        let word = |text: &str, start_ms, end_ms| LyricWord {
+            text: text.into(),
+            start_ms,
+            end_ms,
+            bg: false,
+        };
+        // Four letters held, a pause, four quick ones.
+        let sung = [word("lama ", 0, 4000), word("azul", 6000, 6400)];
+        let refs: Vec<&LyricWord> = sung.iter().collect();
+        let times = |text: &str| -> Vec<(u64, u64)> {
+            spread(text, &refs).iter().map(|w| (w.start_ms, w.end_ms)).collect()
+        };
+        assert_eq!(times("blue lamp"), [(0, 4000), (6000, 6400)], "the pause stays a pause");
+        assert_eq!(times("a blue bird"), [(0, 889), (889, 6044), (6044, 6400)]);
+        assert_eq!(times("lamp"), [(0, 6400)], "one word lasts the line");
+        assert!(spread("  ", &refs).is_empty());
+    }
+
+    #[test]
+    fn chinese_lights_letter_by_letter_and_latin_word_by_word() {
+        assert_eq!(pieces("绿灯，在 OK吗"), ["绿", "灯，", "在 ", "OK", "吗 "]);
+        assert_eq!(pieces("it's  late, now"), ["it's ", "late, ", "now "]);
     }
 
     #[test]

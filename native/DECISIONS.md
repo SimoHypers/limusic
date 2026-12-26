@@ -3569,7 +3569,14 @@ move it goes through there.
 - **The lyrics never wait for it.** They show at once, the translation fades in under them, and a failure is one line over their
   foot that moves nothing.
 - **The key and everything about where it goes stay on this computer** (`NATIVE_INTERNAL_KEYS`): a backup that could change the
-  address would have the key sent somewhere else. Picking another service clears the key for the same reason.
+  address would have the key sent somewhere else. Each service keeps its own key and model, so trying another loses nothing,
+  and turning "Other" to another server drops its key.
+- **It lights up with the singing** in songs timed by the word, a switch of its own, on by default. Nobody timed it, and which
+  word means which is not known: a word as far into the line by length as one the singer is on lights with that one, so it
+  waits and runs where the singer does (`spread`, which untimed readings use too).
+- **One tile a service, with its maker's own logo**: a logo is a name here, not one of the app's icons, so it is the one place
+  that takes no HugeIcon and, for Google and Gemini, no theme colour. A service's models are read from the service, never listed in the
+  app: they change every few months.
 
 **Why:** #849 asked for the listener's own AI key, which few people have; Google answers for everyone, and the key is there for
 better words and for the day Google closes that door, which it may without notice: the endpoint is not a public API. A model

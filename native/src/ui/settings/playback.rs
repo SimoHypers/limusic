@@ -42,7 +42,7 @@ impl Settings {
             ),
             self.lyrics_look(window, cx),
             Section::new("settings.sections.lyrics", {
-                let mut rows = vec![
+                vec![
                     self.sources_row(window, cx),
                     Row::new("settings.playback.lyrics_prefer_words")
                         .hint("settings.playback.lyrics_prefer_words_hint")
@@ -51,10 +51,9 @@ impl Settings {
                             // Cached lyrics outlive the order that produced them.
                             st.db.clear_lyrics_cache()
                         })),
-                ];
-                rows.extend(self.translate_rows(window, cx));
-                rows
+                ]
             }),
+            Section::new("settings.sections.translation", self.translate_rows(window, cx)),
             self.karaoke(window, cx),
             Section::new(
                 "settings.sections.advanced",
@@ -474,7 +473,7 @@ fn switch_row(
 }
 
 /// A small ghost button in a row's block (`variant="ghost" size="sm" class="h-7 px-2 text-xs"`).
-fn small_ghost(
+pub(super) fn small_ghost(
     id: &'static str,
     label: String,
     icon: Option<&'static str>,

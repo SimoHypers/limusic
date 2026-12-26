@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -20,12 +21,21 @@ use crate::db::Db;
 pub const ON: &str = "native_translate";
 /// The language, as a `locale` id. None: the app's own.
 pub const TO: &str = "native_translate_to";
-/// `"ai"`, else Google. This and the rest stay on this computer (`backup.rs`): a copy that could
-/// change the address would have the key sent somewhere else.
+/// An AI service's id ([`SERVICES`], [`OTHER`]), else Google. This and [`AI`] stay on this computer
+/// (`backup.rs`): a copy that could change the address would have the key sent somewhere else.
 pub const WITH: &str = "native_translate_with";
-pub const AI_URL: &str = "native_translate_ai_url";
-pub const AI_MODEL: &str = "native_translate_ai_model";
-pub const AI_KEY: &str = "native_translate_ai_key";
+/// Each service's model and key, by its id: going back to one finds them as they were.
+const AI: &str = "native_translate_ai";
+
+/// Services that speak OpenAI's chat API: id, name, address.
+pub const SERVICES: [(&str, &str, &str); 4] = [
+    ("openai", "OpenAI", "https://api.openai.com/v1"),
+    ("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/openai"),
+    ("openrouter", "OpenRouter", "https://openrouter.ai/api/v1"),
+    ("ollama", "Ollama", "http://localhost:11434/v1"),
+];
+/// Any other, at the listener's own address.
+pub const OTHER: &str = "other";
 
 const GOOGLE: &str = "https://translate.googleapis.com/translate_a/single";
 /// Google takes about 5,000 characters at once.
@@ -49,10 +59,40 @@ pub enum Error {
     Refused,
 }
 
-struct Ai {
-    url: String,
-    model: String,
-    key: String,
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Ai {
+    pub url: String,
+    pub model: String,
+    pub key: String,
+}
+
+/// What the listener set for the service `id`.
+pub fn ai(db: &Db, id: &str) -> Ai {
+    let mut ai = kept(db).remove(id).unwrap_or_default();
+    if let Some(s) = SERVICES.iter().find(|s| s.0 == id) {
+        ai.url = s.2.into();
+    }
+    ai
+}
+
+fn kept(db: &Db) -> HashMap<String, Ai> {
+    db.get_setting(AI).and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default()
+}
+
+/// Keep `ai` for the service `id`, and what was kept: a key never goes to a server it was not typed
+/// for, so another server in the address drops it.
+pub fn set_ai(db: &Db, id: &str, mut ai: Ai) -> Ai {
+    let server = |url: &str| url.split('/').take(3).collect::<Vec<_>>().join("/");
+    let mut all = kept(db);
+    if let Some(old) = all.get(id) {
+        if !old.url.is_empty() && old.key == ai.key && server(&old.url) != server(&ai.url) {
+            ai.key.clear();
+        }
+    }
+    all.insert(id.to_owned(), ai.clone());
+    db.set_setting(AI, &serde_json::to_string(&all).unwrap_or_default());
+    ai
 }
 
 enum With {
@@ -62,13 +102,9 @@ enum With {
 
 impl With {
     fn of(db: &Db) -> Self {
-        let get = |k| db.get_setting(k).unwrap_or_default().trim().to_owned();
-        match get(WITH).as_str() {
-            "ai" => {
-                let url = get(AI_URL).trim_end_matches('/').to_owned();
-                With::Ai(Ai { url, model: get(AI_MODEL), key: get(AI_KEY) })
-            }
-            _ => With::Google,
+        match with(db) {
+            Some(id) => With::Ai(ai(db, &id)),
+            None => With::Google,
         }
     }
 
@@ -76,9 +112,15 @@ impl With {
     fn name(&self) -> String {
         match self {
             With::Google => "google".into(),
-            With::Ai(ai) => format!("{} {}", ai.url, ai.model),
+            With::Ai(ai) => format!("{} {}", ai.url.trim_end_matches('/'), ai.model),
         }
     }
+}
+
+/// The AI service that translates, by its id. None: Google.
+pub fn with(db: &Db) -> Option<String> {
+    let known = |id: &String| id == OTHER || SERVICES.iter().any(|s| s.0 == id);
+    db.get_setting(WITH).filter(known)
 }
 
 pub fn on(db: &Db) -> bool {
@@ -203,11 +245,62 @@ pub async fn run(db: &Db, lyrics: &Lyrics, again: bool) -> Result<(), Error> {
 }
 
 /// Ask the AI service for one line, so the settings can say whether the key works.
-pub async fn check_ai(db: &Db) -> Result<(), Error> {
-    let get = |k| db.get_setting(k).unwrap_or_default().trim().to_owned();
-    let url = get(AI_URL).trim_end_matches('/').to_owned();
-    let ai = Ai { url, model: get(AI_MODEL), key: get(AI_KEY) };
-    ask_ai(&ai, &["Good morning"], "fr").await.map(|_| ())
+pub async fn check(ai: &Ai) -> Result<(), Error> {
+    ask_ai(ai, &["Good morning"], "fr").await.map(|_| ())
+}
+
+/// The models the service offers this key, the newest first, for the settings to pick from.
+pub async fn models(ai: &Ai) -> Result<Vec<String>, Error> {
+    let url = format!("{}/models", ai.url.trim_end_matches('/'));
+    let mut req = crate::http::client().get(url).timeout(Duration::from_secs(12));
+    if !ai.key.is_empty() {
+        req = req.bearer_auth(&ai.key);
+    }
+    let resp = req.send().await.map_err(unsent)?;
+    if !resp.status().is_success() {
+        return Err(refused(resp.status()));
+    }
+    let body = resp.text().await.map_err(sent)?;
+    serde_json::from_str(&body).ok().as_ref().and_then(model_names).ok_or(Error::Refused)
+}
+
+/// The names in a `/models` answer, without the ones that plainly don't write text.
+fn model_names(v: &Value) -> Option<Vec<String>> {
+    const NOT_TEXT: [&str; 14] = [
+        "embed",
+        "whisper",
+        "tts",
+        "dall-e",
+        "image",
+        "audio",
+        "realtime",
+        "transcribe",
+        "moderation",
+        "sora",
+        "veo",
+        "imagen",
+        "live",
+        "rerank",
+    ];
+    let mut all: Vec<(i64, &str)> = (v.get("data")?.as_array()?.iter())
+        .filter_map(|m| {
+            let id = m.get("id")?.as_str()?;
+            // Gemini's come as `models/<name>`.
+            let id = id.strip_prefix("models/").unwrap_or(id);
+            Some((m.get("created").and_then(Value::as_i64).unwrap_or(0), id))
+        })
+        .filter(|(_, id)| !NOT_TEXT.iter().any(|w| id.contains(w)))
+        .collect();
+    all.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    Some(all.into_iter().map(|(_, id)| id.to_owned()).collect())
+}
+
+/// A request that never went out for want of a real address, or got no answer.
+fn unsent(e: reqwest::Error) -> Error {
+    match e.is_builder() {
+        true => Error::Setup,
+        false => sent(e),
+    }
 }
 
 fn sent(e: reqwest::Error) -> Error {
@@ -322,7 +415,7 @@ async fn ask_ai(ai: &Ai, texts: &[&str], to: &str) -> Result<Vec<String>, Error>
         ],
     });
     let mut req = crate::http::client()
-        .post(format!("{}/chat/completions", ai.url))
+        .post(format!("{}/chat/completions", ai.url.trim_end_matches('/')))
         .header("Content-Type", "application/json")
         .body(body.to_string())
         // A model on the listener's own computer can be slow.
@@ -330,11 +423,7 @@ async fn ask_ai(ai: &Ai, texts: &[&str], to: &str) -> Result<Vec<String>, Error>
     if !ai.key.is_empty() {
         req = req.bearer_auth(&ai.key);
     }
-    let resp = req.send().await.map_err(|e| match e.is_builder() {
-        // An address that is no address.
-        true => Error::Setup,
-        false => sent(e),
-    })?;
+    let resp = req.send().await.map_err(unsent)?;
     if !resp.status().is_success() {
         return Err(refused(resp.status()));
     }
@@ -441,9 +530,46 @@ mod tests {
         db.set_setting(TO, "fr");
         assert!(wanted(&db, &l));
         db.set_setting(TO, "en");
-        db.set_setting(WITH, "ai");
+        db.set_setting(WITH, "openai");
         assert!(wanted(&db, &l));
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn each_service_keeps_its_own_key_and_no_other_server_gets_it() {
+        let (db, path) = db("ai");
+        let of = |url: &str, key: &str| Ai { url: url.into(), model: "m".into(), key: key.into() };
+        set_ai(&db, "openai", of("", "one"));
+        set_ai(&db, OTHER, of("https://a.example/v1", "two"));
+        assert_eq!(ai(&db, "openai"), of("https://api.openai.com/v1", "one"));
+        assert_eq!(ai(&db, "gemini").key, "");
+
+        let path_only = set_ai(&db, OTHER, of("https://a.example/v2", "two"));
+        assert_eq!(path_only.key, "two");
+        assert_eq!(set_ai(&db, OTHER, of("http://a.example/v2", "two")).key, "");
+        set_ai(&db, OTHER, of("http://a.example/v2", "two"));
+        assert_eq!(set_ai(&db, OTHER, of("http://b.example/v2", "two")).key, "");
+        assert_eq!(ai(&db, OTHER).key, "", "what is kept is what was handed back");
+        assert_eq!(set_ai(&db, OTHER, of("http://c.example/v2", "new")).key, "new");
+
+        assert_eq!(with(&db), None);
+        db.set_setting(WITH, "nobody");
+        assert_eq!(with(&db), None, "an id this version doesn't know is Google");
+        db.set_setting(WITH, OTHER);
+        assert_eq!(with(&db).as_deref(), Some(OTHER));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_services_models_are_the_ones_that_write_newest_first() {
+        let v = json!({ "data": [
+            { "id": "old-chat", "created": 1 },
+            { "id": "text-embedding-9", "created": 9 },
+            { "id": "models/new-chat", "created": 5 },
+            { "name": "no id" },
+        ]});
+        assert_eq!(model_names(&v).unwrap(), ["new-chat", "old-chat"]);
+        assert_eq!(model_names(&json!({ "error": {} })), None);
     }
 
     #[test]

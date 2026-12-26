@@ -97,7 +97,7 @@ pub const UI_SETTINGS: [&str; 34] = [
 /// carried as `SettingsPart::native`. An allow list like the rest, so a row it adds later is
 /// neither carried nor deleted until it is named here; `native/` has a test that fails on any
 /// `native_` key named in neither this list nor `NATIVE_INTERNAL_KEYS`.
-pub const NATIVE_KEYS: [&str; 77] = [
+pub const NATIVE_KEYS: [&str; 78] = [
     "native_ai_filter",
     "native_ai_marked",
     "native_ai_allowed",
@@ -124,6 +124,7 @@ pub const NATIVE_KEYS: [&str; 77] = [
     "native_lyrics_translated",
     "native_translate",
     "native_translate_to",
+    "native_lyrics_translation_words",
     "native_lyrics_fill",
     "native_lyrics_accent",
     "native_lyrics_guess",
@@ -184,12 +185,10 @@ pub const NATIVE_KEYS: [&str; 77] = [
 /// whether it ran well enough here to retire the classic app (Windows), when it took over the
 /// Tauri app's look on this profile (D120), when the AI filter last checked its lists, and which
 /// picked app icon this computer's shortcuts were given.
-pub const NATIVE_INTERNAL_KEYS: [&str; 19] = [
-    // The key for the listener's own AI and where it is sent: never in a copy.
+pub const NATIVE_INTERNAL_KEYS: [&str; 17] = [
+    // The keys for the listener's own AI and where they are sent: never in a copy.
     "native_translate_with",
-    "native_translate_ai_url",
-    "native_translate_ai_model",
-    "native_translate_ai_key",
+    "native_translate_ai",
     "native_ai_checked_at",
     "native_front",
     "native_exe",
