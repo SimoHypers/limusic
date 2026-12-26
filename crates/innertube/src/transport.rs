@@ -2,12 +2,12 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, SET_COOKIE};
 use serde::Serialize;
 use sha1::{Digest, Sha1};
-use tokio::sync::{watch, Notify};
+use tokio::sync::{watch, Mutex, Notify};
 
 use crate::ailist::{Ai, AiList};
 use crate::blocklist::BlockList;
@@ -18,6 +18,7 @@ pub const BASE_URL: &str = "https://music.youtube.com/youtubei/v1/";
 pub const ORIGIN: &str = "https://music.youtube.com";
 pub const REFERER: &str = "https://music.youtube.com/";
 pub const SW_JS_DATA_URL: &str = "https://music.youtube.com/sw.js_data";
+const FRONT_PAGE_URL: &str = "https://music.youtube.com/";
 
 /// How long a rejected request waits for a heal it has no evidence is running.
 ///
@@ -264,6 +265,9 @@ pub struct InnerTube {
     cookie_changed: Arc<Notify>,
     /// Where `post` sends to: [`BASE_URL`], except in tests, which point it at a local server.
     base_url: String,
+    /// What [`InnerTube::music_offered`] last came to, and when. Held while it asks, so songs failing
+    /// together share one request.
+    offered: Arc<Mutex<Option<(Instant, Option<bool>)>>>,
 }
 
 impl InnerTube {
@@ -291,6 +295,7 @@ impl InnerTube {
             heal: Arc::new(watch::Sender::new(HealState::default())),
             cookie_changed: Arc::new(Notify::new()),
             base_url: BASE_URL.to_owned(),
+            offered: Arc::default(),
         })
     }
 
@@ -731,6 +736,36 @@ impl InnerTube {
         parse_visitor_data(&text)
     }
 
+    /// Whether YouTube Music is offered where this connection comes out, for a caller that got an
+    /// empty or refused answer and wants to say why. Its front page sends visitors from a country
+    /// without it, or behind a VPN that ends in one, to `/coming-soon`. `None` when it did not
+    /// answer, or with an error. One request a minute at most, however many songs fail in a row.
+    pub async fn music_offered(&self, client: &YouTubeClient) -> Option<bool> {
+        self.offered_at(FRONT_PAGE_URL, client).await
+    }
+
+    async fn offered_at(&self, url: &str, client: &YouTubeClient) -> Option<bool> {
+        let mut last = self.offered.lock().await;
+        if let Some((at, offered)) = *last {
+            if at.elapsed() < Duration::from_secs(60) {
+                return offered;
+            }
+        }
+        // Without the account's cookies: the country decides, and a paid account may get past it.
+        let req = self.http.get(url).header("user-agent", &client.user_agent);
+        let offered = match req.timeout(Duration::from_secs(5)).send().await {
+            // The client followed the redirect, so this is the page it ended on. Its body stays unread.
+            Ok(resp) if resp.url().path().starts_with("/coming-soon") => {
+                tracing::warn!("YouTube Music is not offered where this connection comes out");
+                Some(false)
+            }
+            Ok(resp) => resp.status().is_success().then_some(true),
+            Err(_) => None,
+        };
+        *last = Some((Instant::now(), offered));
+        offered
+    }
+
     /// Register a play in watch history: GET the response's
     /// `playbackTracking.videostatsPlaybackUrl.baseUrl` with `c`/`cpn`/`ver` (+ `list`/`referrer`
     /// in a playlist) and the authed client headers. context/01 §registerPlayback. Best-effort —
@@ -1158,6 +1193,50 @@ mod tests {
         let before = server.requests().len();
         let _ = it.post("comment/x", web, &serde_json::json!({}), true).await;
         assert!(server.requests().len() - before > 1, "post() was expected to retry");
+    }
+
+    /// The front page's redirect is the answer, and it is kept, as is getting none: a queue of dead
+    /// songs asks once. No answer, or an error, says nothing about the country.
+    #[tokio::test]
+    async fn a_country_without_youtube_music_is_told_from_no_answer() {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let paths = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = paths.clone();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut lines = BufReader::new(stream.try_clone().unwrap()).lines().flatten();
+                let path = lines.next().unwrap_or_default().split(' ').nth(1).map(str::to_owned);
+                lines.take_while(|l| !l.is_empty()).for_each(drop);
+                let status = match path.as_deref() {
+                    Some("/") => "302 Found\r\nLocation: /coming-soon/",
+                    Some("/down") => "503 Service Unavailable",
+                    _ => "200 OK",
+                };
+                seen.lock().unwrap().extend(path);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+            }
+        });
+        let clients = crate::clients::Clients::bundled();
+        let web = clients.get(crate::clients::METADATA_CLIENT).unwrap();
+        let new = || InnerTube::new(Session::default(), None).unwrap();
+
+        let it = new();
+        let both = tokio::join!(it.offered_at(&url, web), it.offered_at(&url, web));
+        assert_eq!(both, (Some(false), Some(false)));
+        assert_eq!(it.offered_at(&url, web).await, Some(false));
+        assert_eq!(*paths.lock().unwrap(), ["/", "/coming-soon/"], "asked once");
+
+        let silent = new();
+        assert_eq!(silent.offered_at("http://127.0.0.1:1/", web).await, None);
+        assert_eq!(silent.offered_at(&url, web).await, None, "asked again within the minute");
+
+        assert_eq!(new().offered_at(&format!("{url}down"), web).await, None);
+        assert_eq!(new().offered_at(&format!("{url}home"), web).await, Some(true));
     }
 
     /// What is and is not uncertain: an answer that arrived is never uncertain unless it is

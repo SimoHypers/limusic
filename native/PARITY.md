@@ -61,7 +61,7 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
 - [x] One engine in `crates/core`, shared with the Tauri app (fa6823f8)
 - [x] Cipher on V8, no webview (abbbdb6a)
 - [x] Play, skip, seek, queue
-- [x] OS media keys and now playing
+- [x] OS media keys and now playing, with shuffle and repeat on Linux and Windows (D166)
 - [x] Toasts and loading skeletons
 - [x] Memory and GPU memory level off however long you browse: covers held while drawn or recent
       (05506d35, D51)

@@ -127,6 +127,18 @@ fn is_ao_init_failed(e: &libmpv2::Error) -> bool {
     }
 }
 
+/// mpv's log line for a PulseAudio stream that is no longer there. When WirePlumber restarts and
+/// finds no output yet (Bluetooth headphones come back seconds later), PipeWire's PulseAudio server
+/// drops the stream and tells nobody: mpv believes it is playing, the position never moves, and no
+/// error reaches the app (#948). mpv only finds out here: when it starts a paused stream again, or
+/// when it asks a playing one how far it is. Its own PipeWire output does get told.
+// shortcut: matches mpv's wording; watch for a frozen position if a new mpv changes it.
+fn output_dropped(prefix: &str, text: &str) -> bool {
+    prefix == "ao/pulse"
+        && (text.starts_with("pa_stream_cork() failed")
+            || text.starts_with("pa_stream_update_timing_info() failed"))
+}
+
 /// The player. Wraps `Arc<Mpv>` (Send+Sync); an event loop runs on a dedicated OS thread per deck
 /// and pumps [`PlayerEvent`]s into a channel taken once via [`Player::take_events`].
 pub struct Player {
@@ -1607,6 +1619,8 @@ fn event_loop(mut ev: EventContext, deck: usize, decks: Arc<Decks>) {
     let mut paused = false;
     let mut idle = true;
     let mut playing = false;
+    // The last `ao-reload` for a stream the sound server had dropped ([`output_dropped`]).
+    let mut reloaded: Option<std::time::Instant> = None;
     loop {
         match ev.wait_event(1.0) {
             Some(Ok(event)) => {
@@ -1698,6 +1712,22 @@ fn event_loop(mut ev: EventContext, deck: usize, decks: Arc<Decks>) {
                     // that says where a stall is.
                     Event::LogMessage { prefix, level, text, .. } => {
                         let text = text.trim_end();
+                        // Asked of mpv, not read from `paused`: this message comes before the
+                        // unpause it belongs to. Only while playing, so nothing opens an output
+                        // the user has paused. With no output to open, the file ends as
+                        // `AudioDeviceLost` and waits for play. The gap between two is for a
+                        // server that drops the new stream as well.
+                        if output_dropped(prefix, text)
+                            && reloaded.is_none_or(|t| t.elapsed() > Duration::from_secs(2))
+                        {
+                            if let Some(mpv) = decks.mpv(deck) {
+                                if !mpv.get_property::<bool>("pause").unwrap_or(true) {
+                                    tracing::warn!(deck, "sound stream gone, opening a new one");
+                                    let _ = mpv.command("ao-reload", &[]);
+                                    reloaded = Some(std::time::Instant::now());
+                                }
+                            }
+                        }
                         // Everything below `warn` lands at `info`, not `debug`: the app's default
                         // filter is `info`, so a `debug!` here would be silently dropped and
                         // setting `LIMUSIC_MPV_LOG` would appear to do nothing. mpv only sends
@@ -3262,6 +3292,19 @@ mod tests {
         // Found through any driver, so a pick returns even when the sound fell back to another.
         let pulse = "pulse/alsa_output.analog-stereo";
         assert_eq!(super::device_target(pulse, &all), pulse);
+    }
+
+    #[test]
+    fn a_dropped_sound_stream_is_told_from_other_mpv_errors() {
+        // mpv 0.42's own line after a WirePlumber restart (#948).
+        assert!(super::output_dropped("ao/pulse", "pa_stream_cork() failed: No such entity"));
+        assert!(super::output_dropped(
+            "ao/pulse",
+            "pa_stream_update_timing_info() failed: Internal error"
+        ));
+        // A stream that has only just started has no timing yet either.
+        assert!(!super::output_dropped("ao/pulse", "pa_stream_get_timing_info() failed: No data"));
+        assert!(!super::output_dropped("ffmpeg", "pa_stream_cork() failed: No such entity"));
     }
 
     #[test]
