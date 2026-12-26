@@ -161,7 +161,8 @@ pub struct Orchestrator {
     /// `web_remix_failed`; see [`mark_video_failed`](Self::mark_video_failed).
     video_failed: std::sync::Mutex<HashMap<String, Instant>>,
     /// videoId → when every host behind its stream URLs stayed silent. Emptied by the first host
-    /// that answers for any song, so two entries mean it is not about one song's server.
+    /// that answers for any song, so two entries mean it is not about one song's server. Same TTL
+    /// as `web_remix_failed`: songs since then played from the URL cache without a probe.
     silent: std::sync::Mutex<HashMap<String, Instant>>,
 }
 
@@ -1098,7 +1099,9 @@ impl Orchestrator {
 
     /// A live playlist is text with no length, so the ranged probe above has nothing to ask for:
     /// a plain GET within the same budget says whether the manifest host honours this client, and
-    /// its body is what the rendition is picked from. `Err` is never `Passed`.
+    /// its body is what the rendition is picked from. `Err` is never `Passed`. Its answer does not
+    /// count as [`streams_answered`](Self::streams_answered): the segments sit on other hosts, and a
+    /// network that blocks only those would have the queue skip song after song.
     async fn fetch_manifest(
         &self,
         url: &str,

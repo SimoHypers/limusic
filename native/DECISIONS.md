@@ -3425,10 +3425,11 @@ part of that starts under Add to the bar.
 ### D164. One song whose audio server is silent is skipped, a second in a row stops the queue (2026-12-26, maintainer's call)
 **Decision:** a song that got stream URLs and no answer from any of the hosts behind them is skipped like an unavailable
 one. When the next song meets the same silence, the queue stays where it is and says that YouTube's audio servers did not
-answer. Pressing play then tries that song again and never skips further, until some stream host answers.
+answer. Pressing play then tries that song again and does not skip, until some stream host answers or half an hour has
+passed.
 **Why:** one song can sit on a dead server while the rest play, and holding the queue on it stops the music for nothing. A
 firewall or a VPN that blocks every server looks the same on the first song, and skipping on silence alone walked the
 whole queue and emptied it (#561).
 **Binds:** `Orchestrator::resolve` tells the two apart (`StreamSilent`, `StreamsUnreachable`), so a caller only asks
 `affects_every_track()`. Dropping a row ahead of time also needs an answer for the song after it
-(`streams_answer_after`). A local file or a cached URL is no answer.
+(`streams_answer_after`). A local file, a cached URL or a playlist (its host is not the segments') is no answer.
