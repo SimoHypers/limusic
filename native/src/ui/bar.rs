@@ -172,6 +172,12 @@ pub(super) fn wheel_volume(
     }
 }
 
+/// The whole notches the wheel has turned with `ev`, up counting up, for a surface that steps by them.
+pub(super) fn wheel_steps(acc: &mut Pixels, ev: &ScrollEvent, window: &Window) -> i64 {
+    let line_height = window.line_height();
+    notches(acc, wheel_travel(ev, line_height), line_height * NOTCH_LINES)
+}
+
 /// The travel a wheel event carries: its vertical distance, or the horizontal one when Shift has
 /// made the wheel sideways. GPUI's Windows, X11 and Wayland backends swap the axes while Shift is
 /// held, a trackpad's smooth pan keeps its own, and AppKit leaves the wheel vertical.

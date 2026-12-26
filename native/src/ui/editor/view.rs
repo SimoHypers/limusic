@@ -12,7 +12,7 @@ use std::ops::Range as Span;
 
 use gpui::{
     div, prelude::*, px, uniform_list, Anchor, AnyElement, App, ClickEvent, Context, Div,
-    FontWeight, Hsla, MouseButton, MouseDownEvent, SharedString, Window,
+    FontWeight, Hsla, MouseButton, MouseDownEvent, ScrollEvent, SharedString, Window,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, Textarea};
@@ -30,6 +30,8 @@ use crate::ui::widgets::{self, button, ghost, icon, icon_button};
 
 const ROW_H: f32 = 34.;
 const SHEET_W: f32 = 300.;
+/// The dock at its lowest. With more than this below the window, the Tap button is out of sight.
+const DOCK_H: f32 = 112.;
 /// The page is at least this wide when the sheet of lines shows beside the stage.
 const SHEET_FROM: f32 = 1000.;
 
@@ -686,6 +688,7 @@ impl Editor {
             div()
                 .id("studio-main")
                 .overflow_y_scroll()
+                .track_scroll(&self.column)
                 .flex_1()
                 .min_w_0()
                 .flex()
@@ -1235,6 +1238,18 @@ impl Editor {
             .child(toolbar)
             .child(
                 div()
+                    .id("stage-lines")
+                    // The wheel goes through the lines as the arrow keys do (#1013), and leaves
+                    // the page where it is. In a window so short that the dock is off the bottom
+                    // it scrolls there: the stage is nearly all there is to scroll from.
+                    .on_scroll(cx.listener(|this, ev: &ScrollEvent, window, cx| {
+                        if this.column.max_offset().y > px(DOCK_H) {
+                            return;
+                        }
+                        cx.stop_propagation();
+                        let up = crate::ui::bar::wheel_steps(&mut this.wheel, ev, window);
+                        this.wheel_lines(up, cx);
+                    }))
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -1614,6 +1629,7 @@ impl Editor {
                         .label(t("lyrics_editor.next_line")),
                 )
                 .flex_none()
+                .tooltip(t("lyrics_editor.next_line_hint"))
                 .disabled(self.cur + 1 >= n)
                 .on_click(cx.listener(|this, _, _, cx| this.select(this.cur + 1, true, cx))),
             )

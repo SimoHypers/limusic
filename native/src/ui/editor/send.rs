@@ -437,7 +437,12 @@ pub(super) fn open_names(editor: Entity<Editor>, window: &mut Window, cx: &mut A
         .map(|a| {
             let v = names.get(&a).cloned().unwrap_or_default();
             let label = tf("lyrics_editor.singer_name_of", &[("singer", &super::singer_n(&a))]);
-            let f = cx.new(|cx| InputState::new(window, cx).placeholder(label).default_value(v));
+            let f = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(label)
+                    .validate(|s, _| s.len() <= model::MAX_NAME_BYTES)
+                    .default_value(v)
+            });
             (a, f)
         })
         .collect();

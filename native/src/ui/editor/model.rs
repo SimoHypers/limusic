@@ -77,15 +77,61 @@ fn spaced(tokens: Vec<Vec<String>>) -> Vec<String> {
     out
 }
 
+/// A dash standing alone, which nobody sings.
+fn dash(token: &str) -> bool {
+    !token.is_empty() && token.chars().all(|c| matches!(c, '-' | '\u{2010}'..='\u{2015}'))
+}
+
+/// Tokens cut at spaces, each in its parts, with a dash on its own kept on the word before it (on
+/// the one after at the start of a line): it is part of the text and never a word to tap (#831).
+fn undashed(tokens: Vec<Vec<String>>) -> Vec<Vec<String>> {
+    let mut out: Vec<Vec<String>> = Vec::new();
+    let mut lead = String::new();
+    for mut parts in tokens {
+        let alone = matches!(&parts[..], [p] if dash(p));
+        match out.last_mut().and_then(|t| t.last_mut()) {
+            Some(word) if alone => *word = format!("{word} {}", parts[0]),
+            None if alone => lead += &format!("{} ", parts[0]),
+            _ => {
+                parts[0].insert_str(0, &std::mem::take(&mut lead));
+                out.push(parts);
+            }
+        }
+    }
+    // Nothing but dashes: the line keeps them, as the one thing in it.
+    if !lead.is_empty() {
+        out.push(vec![lead.trim().to_owned()]);
+    }
+    out
+}
+
+/// The same for words that came timed: a dash's time goes to the word before it, so an edit of the
+/// line matches the words one for one.
+fn undash(words: &[Word]) -> Vec<Word> {
+    let mut out: Vec<Word> = Vec::new();
+    for w in words {
+        match out.last_mut() {
+            Some(p) if dash(w.label()) && p.bg == w.bg && p.text.ends_with(' ') => {
+                p.text += &w.text;
+                if p.timed() {
+                    p.end = w.end.or(p.end);
+                }
+            }
+            _ => out.push(w.clone()),
+        }
+    }
+    out
+}
+
 /// The text field as words: a space ends a word, a `|` splits one into parts tapped apart.
 /// shortcut: a lyric cannot hold a literal `|`; pick another mark if one ever needs to.
 pub fn parse_field(text: &str) -> Vec<String> {
-    spaced(
+    spaced(undashed(
         text.split_whitespace()
             .map(|t| t.split('|').filter(|p| !p.is_empty()).map(str::to_owned).collect::<Vec<_>>())
             .filter(|p| !p.is_empty())
             .collect(),
-    )
+    ))
 }
 
 /// Words as the text field shows them: the reverse of [`parse_field`].
@@ -108,7 +154,7 @@ pub fn field_text(words: &[Word]) -> String {
 /// A line of text as words: a space ends a word, and a run in a script with no spaces is cut by
 /// core's word breaker.
 pub fn auto_split(text: &str) -> Vec<String> {
-    spaced(
+    spaced(undashed(
         text.split_whitespace()
             .map(|t| {
                 if t.chars().any(unspaced) {
@@ -117,8 +163,9 @@ pub fn auto_split(text: &str) -> Vec<String> {
                     vec![t.to_owned()]
                 }
             })
+            .filter(|parts| !parts.is_empty())
             .collect(),
-    )
+    ))
 }
 
 /// The line as sung.
@@ -321,11 +368,18 @@ fn fill_gap(o: &[Word], t: &[String], bg_between: bool, out: &mut Vec<Word>) {
 
 /// The line with its text field edited; `None` when nothing changed.
 pub fn set_line_text(line: &Line, field: &str) -> Option<Line> {
-    let texts = parse_field(field);
+    // The field closed as it was opened: a line that came with a dash timed on its own keeps it.
+    if collapse(field) == field_text(&line.words) {
+        return None;
+    }
+    with_texts(line, parse_field(field))
+}
+
+fn with_texts(line: &Line, texts: Vec<String>) -> Option<Line> {
     if texts.len() == line.words.len() && texts.iter().zip(&line.words).all(|(t, w)| *t == w.text) {
         return None;
     }
-    let words = reword(&line.words, &texts);
+    let words = reword(&undash(&line.words), &texts);
     // Text typed into a break makes it a line like any other.
     let gap = line.gap && words.is_empty();
     Some(Line { words, gap, dirty: true, ..line.clone() })
@@ -333,7 +387,7 @@ pub fn set_line_text(line: &Line, field: &str) -> Option<Line> {
 
 /// The line split into words again by [`auto_split`], hand-made parts dropped.
 pub fn resplit_line(line: &Line) -> Option<Line> {
-    set_line_text(line, &auto_split(&line_text(line)).concat())
+    with_texts(line, auto_split(&line_text(line)))
 }
 
 /// Split at `caret`, a byte offset into the text field. Every timing stays; a caret inside a word
@@ -352,7 +406,7 @@ pub fn split_line(line: &Line, field: &str, caret: usize, new_id: u32) -> Option
     let last = texts[n - 1].trim_end().to_owned();
     texts[n - 1] = format!("{last} ");
     texts.extend(right);
-    let words = reword(&line.words, &texts);
+    let words = reword(&undash(&line.words), &texts);
     let mut a = words[..n].to_vec();
     let b = words[n..].to_vec();
     a[n - 1].text = a[n - 1].text.trim_end().to_owned();
@@ -428,9 +482,8 @@ fn agent_n(a: &str) -> u32 {
     a.get(1..).and_then(|n| n.parse().ok()).unwrap_or(u32::MAX)
 }
 
-/// The most a name may be typed to (characters): under the service's 100 bytes.
-pub const NAME_MAX: usize = 32;
-const MAX_NAME_BYTES: usize = 100;
+/// The longest name the service takes, in bytes: room for a singer and the role they sing (#909).
+pub const MAX_NAME_BYTES: usize = 100;
 
 /// A typed name as the service keeps it: one line, single-spaced, trimmed.
 pub fn clean_name(s: &str) -> String {
@@ -1219,6 +1272,28 @@ mod tests {
         assert_eq!(w, ["danc", "ing ", "in ", "the", "dark"]);
         let words: Vec<Word> = w.into_iter().map(Word::new).collect();
         assert_eq!(field_text(&words), "danc|ing in the|dark");
+    }
+
+    #[test]
+    fn a_dash_on_its_own_is_no_word_to_tap() {
+        assert_eq!(auto_split("lamp - boat"), ["lamp - ", "boat"]);
+        assert_eq!(
+            auto_split("- lamp \u{2014} \u{2013} boat -"),
+            ["- lamp \u{2014} \u{2013} ", "boat -"]
+        );
+        assert_eq!(auto_split("-"), ["-"]);
+        assert_eq!(auto_split("la-la re- -do"), ["la-la ", "re- ", "-do"], "one in a word stays");
+        // Both ways through the field, and a split word keeps its parts.
+        let words: Vec<Word> = parse_field("hel|lo - you").into_iter().map(Word::new).collect();
+        assert_eq!(field_text(&words), "hel|lo - you");
+        // Timed by someone as a word: it stays until the line is edited or split again, and then its
+        // time goes to the word before it.
+        let l = line(vec![timed("lamp ", 0, 400), timed("- ", 400, 500), timed("boat", 500, 900)]);
+        assert_eq!(set_line_text(&l, "lamp - boat"), None);
+        let joined = resplit_line(&l).unwrap();
+        assert_eq!(joined.words, [timed("lamp - ", 0, 500), timed("boat", 500, 900)]);
+        let fixed = set_line_text(&l, "lamp - boats").unwrap();
+        assert_eq!(fixed.words, [timed("lamp - ", 0, 500), timed("boats", 500, 900)]);
     }
 
     #[test]
