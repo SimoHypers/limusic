@@ -421,7 +421,7 @@ pub fn lrc_file_name(title: &str, artists: &str) -> String {
     let out = out.trim_start_matches(['.', ' ']).trim_end();
     match out {
         "" => "lyrics.lrc".into(),
-        _ if windows_device(out) => format!("{out} lyrics.lrc"),
+        _ if windows_device(out) => format!("_{out}.lrc"),
         _ => format!("{out}.lrc"),
     }
 }
@@ -447,6 +447,7 @@ const DAY_MS: u64 = 24 * 3600 * 1000;
 /// A lyric file as the lyrics of a song, named after the file. `Err` is a code: `too_large`,
 /// `untimed` (nothing in it to follow the song by) or `unreadable`.
 fn from_file(name: &str, text: &str) -> Result<Lyrics, &'static str> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text); // or `[offset:]` on row one is missed
     let mut lines = parse_file(text).map_err(|_| "too_large")?;
     let long = |l: &LyricLine| {
         l.text.len() > FILE_MAX_LINE_BYTES
@@ -2232,7 +2233,8 @@ fn ttml_transliterations(xml: &str) -> Vec<(String, String, Option<Vec<LyricWord
         pos = tag_end + close;
         if let Some(key) = parse_xml_attr(&block[tag_start..=tag_end], "for") {
             let (text, words) = parse_ttml_spans(inner, None, None);
-            if !text.is_empty() {
+            // Every line with this key gets a copy, so one endless reading would fill the memory.
+            if !text.is_empty() && text.len() <= FILE_MAX_LINE_BYTES {
                 out.push((key, text, words));
             }
         }
@@ -2864,7 +2866,8 @@ mod tests {
         assert_eq!(lrc_file_name("a\nb?", ""), "a b.lrc");
         assert_eq!(lrc_file_name(" ", ""), "lyrics.lrc");
         assert_eq!(lrc_file_name("...Again", ""), "Again.lrc", "not a hidden file");
-        assert_eq!(lrc_file_name("con", ""), "con lyrics.lrc", "a device on Windows");
+        assert_eq!(lrc_file_name("con", ""), "_con.lrc", "a device on Windows");
+        assert_eq!(lrc_file_name("Con. Air", ""), "_Con. Air.lrc", "whatever follows its dot");
         assert_eq!(lrc_file_name("Con", "The Band"), "The Band - Con.lrc");
         let long = lrc_file_name(&"😀".repeat(100), "");
         assert!(long.len() <= 255 && long.trim_end_matches(".lrc").chars().all(|c| c == '😀'));
@@ -2879,6 +2882,9 @@ mod tests {
         assert_eq!(l.lines[0].text, "paper boats", "the mark ahead of the first row is no text");
         assert_eq!(l.lines[0].words.as_ref().unwrap().len(), 2);
         assert_eq!(l.offset_ms, 500, "a minus in the file is later, a plus here");
+        let first = "\u{feff}[offset:-500]\n[00:01.00]paper boats\n[00:03.00]down the gutter";
+        let first = from_file("boats.lrc", first).unwrap();
+        assert_eq!(first.offset_ms, 500, "with the mark right ahead of it");
 
         let dir = std::env::temp_dir().join(format!("limusic-lrc-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
