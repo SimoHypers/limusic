@@ -1239,12 +1239,12 @@ impl AppState {
         if let Some(expect) = expect_account {
             let live = self.it.cookie().unwrap_or_default();
             if innertube::cookie_sapisid(&live) != Some(expect) {
-                return Err("The active account changed — skipping this sign-in.".into());
+                return Err("The active account changed, so this sign-in was skipped.".into());
             }
         }
         let cookie = cookie.trim().to_owned();
         if innertube::cookie_sapisid(&cookie).is_none() {
-            return Err("Sign-in didn't complete — try signing in again.".into());
+            return Err("Sign-in didn't complete. Try signing in again.".into());
         }
         let previous_cookie = self.it.cookie();
         let previous_data_sync_id = self.it.data_sync_id();
@@ -1263,7 +1263,7 @@ impl AppState {
             Ok(i) if i.name.is_some() => i,
             Ok(_) => {
                 self.restore_auth_transport(previous_cookie, previous_data_sync_id);
-                return Err("That session didn't authenticate — sign in again.".into());
+                return Err("That session didn't authenticate. Sign in again.".into());
             }
             // Auth didn't take (network) — roll back so we're not half-logged-in.
             Err(e) => {
@@ -5048,7 +5048,7 @@ impl AppState {
     fn emit_guest_hint(&self) {
         let _ = self.app.emit(
             "playback-notice",
-            serde_json::json!({ "message": "The host controls playback — click a song to add it to the session queue" }),
+            serde_json::json!({ "message": "The host controls playback. Click a song to add it to the session queue." }),
         );
     }
 

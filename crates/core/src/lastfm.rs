@@ -991,7 +991,7 @@ pub async fn connect(state: Arc<AppState>) -> Result<(), String> {
                 }
             }
         }
-        emit_state(&state.app, false, None, Some("Last.fm authorization timed out — try again"));
+        emit_state(&state.app, false, None, Some("Last.fm authorization timed out. Try again."));
     });
     Ok(())
 }

@@ -788,8 +788,7 @@ impl Render for Channels {
         let list = match &self.identities {
             Identities::Loading => note(t("common.loading")).into_any_element(),
             Identities::Failed(e) => {
-                let msg =
-                    if toast::is_unreachable(e) { t("errors.unreachable") } else { e.clone() };
+                let msg = toast::words(e);
                 div()
                     .px_3()
                     .py_6()
@@ -901,7 +900,7 @@ impl CookieForm {
                         window.close_dialog(cx);
                         signed_in(Ok(outcome), window, cx);
                     }
-                    Ok(Err(e)) => this.error = Some(e),
+                    Ok(Err(e)) => this.error = Some(toast::words(&e)),
                     Err(_) => {}
                 }
             });

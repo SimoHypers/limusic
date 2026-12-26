@@ -3586,3 +3586,13 @@ makes room.
 **Known limit:** a listener's own 5.1 file played while karaoke is on has its back channels at the vocals' level.
 **Binds:** nothing may hand mpv a prepared song before `Player::set_vocals`: without the filter its vocals play in full. The filter's text
 never holds the level (D150's rule).
+
+### D169. The engine writes English, and the sentence itself is its key (2026-12-27)
+**Decision:** a message from the engine or the Listen Together server stays the English sentence it is. The window looks it up in
+en.json's `engine` section (`i18n::engine`), where the same sentence stands with `{name}` for what changes, and shows the listener's
+language. A sentence that is not there is shown in English, as before. `toast::words` and `toast::notice` do it, so every toast and
+error page has it.
+**Why:** the engine hands its messages on as plain text (`Err(String)`, an event's `message`) in some 70 places, and the server sends
+sentences, so a key beside each would have meant another type through all of them and a change of the server's contract.
+**Binds:** a new sentence the listener can see goes into `engine` too. A test fails when one of the two is changed and the other is not.
+Text shown outside a toast or an error page goes through `toast::words`.

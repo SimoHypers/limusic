@@ -171,33 +171,6 @@ pub enum ToggleError {
     Other(String),
 }
 
-impl ToggleError {
-    /// The Tauri app's English wording, which its notification shows.
-    pub fn english(&self) -> (String, String) {
-        match self {
-            ToggleError::NoTarget => (
-                "No target playlist selected".into(),
-                "Pick a playlist in Settings \u{203a} Global Hotkeys.".into(),
-            ),
-            ToggleError::NothingPlaying => {
-                ("Nothing is playing".into(), "Start a song to add it to a playlist.".into())
-            }
-            ToggleError::LocalFile => (
-                "Playlist update failed".into(),
-                "Local files can only be added to local playlists.".into(),
-            ),
-            ToggleError::NotEditable(title) => {
-                ("Playlist update failed".into(), format!("{title} can't be edited."))
-            }
-            ToggleError::NotFound(title) => (
-                "Playlist update failed".into(),
-                format!("Could not locate track in {title} to remove it."),
-            ),
-            ToggleError::Other(e) => ("Playlist update failed".into(), e.clone()),
-        }
-    }
-}
-
 pub fn track_label(song: &SongItem) -> String {
     if song.artists.is_empty() {
         song.title.clone()
