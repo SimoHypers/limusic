@@ -911,7 +911,6 @@
 			"player_album": "Álbum e ano por baixo do título",
 			"player_album_hint": "Mostra o álbum e o ano de lançamento da música depois dos artistas. Clicar no álbum abre-o. Apenas na nova disposição.",
 			"match": "Igualar os meus outros dispositivos",
-			"match_hint": "Usa o tema do teu telemóvel ligado e segue as suas alterações. Ativa-o também lá para que as alterações feitas aqui passem para o telemóvel.",
 			"zoom_screen_limit": "Tamanhos maiores precisam de um ecrã maior",
 			"load_font_file_hint_native": "Carrega um ficheiro .ttf ou .otf de qualquer local deste computador. O Limusic guarda a sua própria cópia, por isso podes mover ou eliminar o ficheiro depois. Aparece nas duas listas pendentes acima. Os ficheiros da mesma família, como Medium e Bold, partilham uma entrada: o texto usa o ficheiro mais próximo do seu peso.",
 			"hide_liked": "Ocultar Músicas com gosto",

@@ -512,8 +512,7 @@
 			"player_album": "Başlık altında albüm ve yıl",
 			"match": "Diğer cihazlarım ile eşleştir",
 			"cover_lyric_hint": "Sözleri senkronize edilmiş şarkılarda, kapak görseli ile şarkı başlığının arasında söylenen şarkı sözü satırını gösterir. Üzerine tıklandığında şarkı sözleri açılır. Yalnızca yeni düzen için geçerlidir.",
-			"player_album_hint": "Sanatçı adlarının yanında şarkının yer aldığı albümü ve yayınlanma yılını gösterir. Tıklandığında albüm açılır. Yalnızca yeni düzen için geçerlidir.",
-			"match_hint": "Bağlı telefonunuzun temasını seçin ve değişiklikleri takip edin. Telefonunuzda da bu özelliği etkinleştirin; böylece buradaki değişiklikler telefona yansıtılır."
+			"player_album_hint": "Sanatçı adlarının yanında şarkının yer aldığı albümü ve yayınlanma yılını gösterir. Tıklandığında albüm açılır. Yalnızca yeni düzen için geçerlidir."
 		},
 		"playback": {
 			"audio_quality": "Ses kalitesi",

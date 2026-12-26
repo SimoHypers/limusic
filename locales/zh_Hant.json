@@ -530,8 +530,7 @@
 			"theater_clock_format_auto": "自動",
 			"theater_clock_format_12": "12 小時制",
 			"theater_clock_format_24": "24 小時制",
-			"match": "與我的其他裝置一致",
-			"match_hint": "套用已連接手機的佈景主題，並跟隨其變更。若也在手機上開啟此選項，這裡的變更也會同步到手機。"
+			"match": "與我的其他裝置一致"
 		},
 		"playback": {
 			"audio_quality": "音訊品質",
