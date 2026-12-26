@@ -3537,3 +3537,14 @@ whole queue and emptied it (#561).
 **Binds:** `Orchestrator::resolve` tells the two apart (`StreamSilent`, `StreamsUnreachable`), so a caller only asks
 `affects_every_track()`. Dropping a row ahead of time also needs an answer for the song after it
 (`streams_answer_after`). A local file, a cached URL or a playlist (its host is not the segments') is no answer.
+
+### D165. Turning shuffle on partway shuffles the whole playlist (2026-12-26, maintainer's call)
+**Decision:** shuffle turned on while a playlist plays also takes in its songs before the playing one, unless this queue has
+played them. A playlist started at song 55 and then shuffled covers songs 1 to 54 too. What was played stays in front
+as history, and so do a song added by hand and autoplay's. Turning shuffle off puts the playlist back in its order.
+**Why:** starting a playlist with shuffle already on covered all of it, and turning it on a moment later only what was left
+below the clicked song, so the same two clicks in another order gave another result (asked for twice on Discord).
+**Known limits:** what was played is remembered for as long as the queue and the app live, not across a restart: after one,
+every song before the playing one counts as unplayed. A radio is left alone, nothing in it was skipped by accident.
+**Binds:** `QueueState::seek_to` is the one place the pointer moves within a queue, and notes the row it leaves; a new way to
+move it goes through there.
