@@ -168,12 +168,14 @@ pub(super) fn video_w(window: &Window, p: &Panels) -> f32 {
 /// The view as the shell lays it out. A click on its empty space closes it, the way a dialog's
 /// backdrop does (#302), while `appearance.emptyClickTogglesPlayer` is on; the regions that own
 /// their clicks hold their presses (`keep`), at both ends, so a drag that starts or ends on one
-/// closes nothing.
+/// closes nothing. `under` is how much of its right side runs on under the side panels: only its
+/// light goes there.
 pub(super) fn view(
     now: &Entity<NowPlaying>,
     column: &Entity<NpColumn>,
     room: &Entity<room::Room>,
     panels: &Entity<Panels>,
+    under: f32,
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
@@ -247,7 +249,7 @@ pub(super) fn view(
         let wide = video::videos(cx).read(cx).on_stage(pb.now.as_ref());
         // The player bar's card floats over the view's foot: the room runs under it, the picture
         // and the words stop above it (D72).
-        root.justify_center().px(px(x)).pt(px(y)).pb(px(y + BAR_H)).child(
+        root.justify_center().pl(px(x)).pr(px(x + under)).pt(px(y)).pb(px(y + BAR_H)).child(
             div()
                 .relative()
                 .flex()
@@ -257,7 +259,7 @@ pub(super) fn view(
                 .children(kids),
         )
     } else {
-        root.children(kids)
+        root.pr(px(under)).children(kids)
     }
 }
 

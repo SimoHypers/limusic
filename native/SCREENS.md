@@ -528,6 +528,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A layer over the whole window ends at the window's frame, not at `viewport_size()`.** On a Wayland
   desktop that lets the app draw its own frame (GNOME) the surface has a clear margin around the window for
   the shadow, so a dim over the surface grays the desktop beside the window (#1048). Inset it by
+- **What sits beside a panel with round corners runs on under it.** Ending where the panel starts leaves the
+  page's plain colour in each corner: the player's light goes a corner's width under Material You's side
+  panel and only its content stops before it (`np_under`, #1001).
   `gpui_component::window_paddings`, round it by `window_corner_radii`. Hyprland, X11, Windows and macOS have
   no such margin and never show the mistake.
 - **To leave a span of a `StyledText` blank, highlight it with `fade_out: Some(1.)`, never a
