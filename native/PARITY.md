@@ -714,8 +714,9 @@ Windows and macOS are under [Platforms](#platforms).
 - [ ] While the bar shows another device, its song has no album, year or artist links: the link
       sends an id, a title, the artist line, a cover and a length. A song a phone starts on this
       computer has them, from YouTube's own row
-- [ ] Recent searches and the look shared with linked devices (`link-sync-searches`,
-      `link-sync-theme`, Appearance's Match switch)
+- [x] Recent searches and the look shared with linked devices, with Appearance's Match switch; beyond
+      1.6, a face of this computer's stays when a look names none, and searches come over with their
+      removals (D158, 35de2de4)
 - [x] Updater: preview releases on a channel of their own, signed, swapped in beside the binary
       and restarted (D86, 5d3a7e2b)
 - [x] Packaging: a macOS `.app` with libmpv inside (no Homebrew), a Windows per-user setup, a Linux
