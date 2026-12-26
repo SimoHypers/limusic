@@ -800,7 +800,7 @@ fn split_title(title: &str) -> Option<(String, String)> {
 /// them. "feat." needs no handling, YouTube Music puts features in the track title, which is also
 /// where Last.fm wants them.
 // ponytail: separator scan. A real credit parser only if users report bylines it gets wrong.
-fn primary_artist(artists: &str, strict: bool, runs: &[ArtistRun]) -> String {
+pub(crate) fn primary_artist(artists: &str, strict: bool, runs: &[ArtistRun]) -> String {
     let mut cuts = vec![","];
     if strict {
         cuts.push("&");

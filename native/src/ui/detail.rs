@@ -2478,7 +2478,7 @@ impl DetailPage {
             let this = cx.entity().downgrade();
             let opts = RowOpts {
                 index: Some(i),
-                active: self.now.as_deref() == Some(song.video_id.as_str()),
+                active: self.is_now(song, cx),
                 plays: true,
                 album: true,
                 ..Default::default()
@@ -2677,7 +2677,7 @@ impl DetailPage {
                                 RowOpts {
                                     index: Some(n),
                                     hide_thumb: album,
-                                    active: self.now.as_deref() == Some(song.video_id.as_str()),
+                                    active: self.is_now(song, cx),
                                     wide: window.viewport_size().width >= px(1024.),
                                     select: pick,
                                     columns: cells,

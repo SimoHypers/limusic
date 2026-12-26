@@ -3596,3 +3596,15 @@ error page has it.
 sentences, so a key beside each would have meant another type through all of them and a change of the server's contract.
 **Binds:** a new sentence the listener can see goes into `engine` too. A test fails when one of the two is changed and the other is not.
 Text shown outside a toast or an error page goes through `toast::words`.
+
+### D170. A list YouTube made plays the song, not the music video it holds (2026-12-27)
+**Decision:** in a queue started from a mix or a playlist YouTube made (`RD…`), a row that holds a music video becomes the song it
+is of just before it is played or lined up. The song is found by a search and taken only on a sure match; the video stays as
+the row's other version. Nothing changes with "Play the video first" on, for a row the listener added, or in a playlist a person made: a
+video there was put there.
+**Why:** those lists hold the video wherever a song has one (46 of 52 rows in the list looked at), so they played intros, sketches and
+other cuts. YouTube's own pairing of the two reaches only some accounts, so it cannot be asked.
+**Cost:** one search per song, kept in `import_matches` under `video:<id>`, so a list played again asks nothing. The song on its way waits up
+to 2 seconds for it, then the video plays.
+**Binds:** never look a whole list up at once: 100 searches in a row are what gets an address flagged. The playing row of a page is found
+with `DetailPage::is_now`, which knows both versions.
