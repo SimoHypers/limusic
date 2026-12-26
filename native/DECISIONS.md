@@ -3573,7 +3573,8 @@ move it goes through there.
   and turning "Other" to another server drops its key.
 - **It lights up with the singing** in songs timed by the word, a switch of its own, on by default. Nobody timed it, and which
   word means which is not known: a word as far into the line by length as one the singer is on lights with that one, so it
-  waits and runs where the singer does (`spread`, which untimed readings use too).
+  waits and runs where the singer does (`spread`, which untimed readings use too). Only the light moves: a held note's letters
+  cresting and glowing at 14 px read as a flicker, and nobody sings the letters of a translation.
 - **One tile a service, with its maker's own logo**: a logo is a name here, not one of the app's icons, so it is the one place
   that takes no HugeIcon and, for Google and Gemini, no theme colour. A service's models are read from the service, never listed in the
   app: they change every few months.

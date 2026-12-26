@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     div, point, prelude::*, px, relative, AnyElement, AnyView, App, Context, ElementId, Entity,
-    ExternalPaths, FontWeight, Global, Hsla, MouseButton, Rgba, ScrollEvent, ScrollHandle,
-    SharedString, Task, Window,
+    ExternalPaths, FontWeight, Global, Hsla, MouseButton, Rgba, ScrollEvent, ScrollHandle, Task,
+    Window,
 };
 use gpui_base::{Easing, Interpolate, Transition};
 use gpui_component::button::ButtonVariants as _;
@@ -422,8 +422,8 @@ pub(super) struct Run {
     weight: FontWeight,
     /// Whole words, lighting over this many ms ([`Ink::fade`]).
     fade: Option<f64>,
-    /// In italics, which the bundled outlines a held letter grows from are not: its own glyph does.
-    italic: bool,
+    /// A translation: the light runs through it, and nothing in it moves or glows.
+    calm: bool,
     /// What the display panel asks for, so a pick while paused still redraws the run.
     prefs: Prefs,
     clock: Clock,
@@ -438,8 +438,8 @@ impl Run {
 impl Render for Run {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut ink = Ink { fade: self.fade, ..ink(window, cx) };
-        if self.italic {
-            ink.family = SharedString::default();
+        if self.calm {
+            (ink.held, ink.anim, ink.glow) = (false, Anim::None, 0.);
         }
         let ms = self.ms(cx);
         let pb = self.playback.read(cx);
@@ -547,7 +547,7 @@ impl LyricsView {
                     glow,
                     weight,
                     fade,
-                    italic: key.1 == TRANSLATION,
+                    calm: key.1 == TRANSLATION,
                     prefs,
                     clock: Clock::default(),
                 }

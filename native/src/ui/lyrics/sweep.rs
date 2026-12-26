@@ -69,6 +69,9 @@ pub struct Ink {
     /// Whole words: each lights over this many ms from when it is reached, on `ease_out`, in place
     /// of the sweep, and no held note crests or glows ("Word" highlight, and guessed timings).
     pub fade: Option<f64>,
+    /// A long word is a held note, whose letters crest and glow. Not in a translation: nobody sings
+    /// its letters, and so small they blink and shake.
+    pub held: bool,
     /// The sweep's soft edge, in em: none on "Crisp".
     pub feather: f32,
     /// How a word that is no held note moves as it is sung, and how far (1 is its own reach).
@@ -92,6 +95,7 @@ impl Ink {
             in_out: curve(0.42, 0., 0.58, 1.),
             family: theme::heading(),
             fade: None,
+            held: true,
             feather: FEATHER,
             anim: Anim::None,
             strength: 1.,
@@ -116,7 +120,7 @@ impl Ink {
     /// How long `w` looks different from frame to frame, from when it is reached.
     pub fn lasts(&self, w: &LyricWord) -> f64 {
         let sung = length(w);
-        let held = self.fade.is_none() && letters(w).is_some();
+        let held = self.held && self.fade.is_none() && letters(w).is_some();
         let lit = self.fade.unwrap_or(sung) + 50.;
         let glows = if held || self.glow > 0. { sung + HALO_HOLD_MS + HALO_OUT_MS } else { 0. };
         let moves = if held || self.still { 0. } else { self.anim.lasts(sung) };
@@ -381,7 +385,8 @@ fn spans(
     let mut under = Vec::new();
     for (w, r) in words.iter().zip(&ranges) {
         let rtl = gpui::reads_right_to_left(&w.text);
-        let held = if (sung || glow) && ink.fade.is_none() { letters(w) } else { None };
+        let held = (sung || glow) && ink.held && ink.fade.is_none();
+        let held = if held { letters(w) } else { None };
         let Some(held) = held else {
             let moves = if sung || glow { ink.moves(w, ms) } else { None };
             if glow && ink.glow > 0. {
@@ -1206,6 +1211,17 @@ mod tests {
 
     /// A held note is one span a letter: the sweep lights it letter by letter, and each letter is
     /// left clear for its own outline to be painted over (`lyric-held`).
+    #[test]
+    fn a_long_word_of_a_translation_only_sweeps() {
+        let ink = Ink { held: false, ..ink() };
+        let word = LyricWord { text: "mirror".into(), start_ms: 1000, end_ms: 3000, bg: false };
+        let (_, spans, under) = spans(&[&word], 2000., true, true, &ink);
+        assert_eq!(spans.len(), 1, "in one piece");
+        assert_eq!(spans[0].show, Show::Sweep(0.5));
+        assert!(spans[0].moves.is_none() && under.is_empty(), "nothing moves or glows");
+        assert_eq!(ink.lasts(&word), 2050.);
+    }
+
     #[test]
     fn a_held_note_is_a_span_a_letter_and_each_one_is_painted() {
         let ink = ink();
