@@ -3570,7 +3570,7 @@ build). A new thing the controls should show goes to them only when it changes.
 **Decision:** when Home comes back with nothing, or no client will play a song, the engine opens YouTube Music's front page, at most once
 a minute. Visitors from a country without it, or behind a VPN that ends in one, are sent to `/coming-soon`, and only then
 does the app say that the country or a VPN is the likely reason. No connection, a bot check and a sign-in keep their own words.
-**Why:** a listener's Home stayed empty with no reason given, and the reason was where his VPN came out. The replies themselves do
+**Why:** a listener's Home stayed empty with no reason given, and the reason was where their VPN came out. The replies themselves do
 not say: a refused song reads "Video unavailable", the same as a deleted one (#564).
 **Binds:** `InnerTube::music_offered`. The words say "most likely": the redirect is a fact, why it happened is not. Songs are
 still skipped one by one there, since the clients that are not YouTube Music's own play most of them.
