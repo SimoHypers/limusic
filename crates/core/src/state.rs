@@ -564,6 +564,7 @@ struct PrevContext {
     source_name: Option<String>,
     source_id: Option<String>,
     radio: bool,
+    played: HashSet<String>,
     /// Where mpv had got to, so the track resumes instead of starting over.
     position: f64,
 }
@@ -764,6 +765,7 @@ impl QueueState {
         // Clamped, so `restore_context` can index with it: a queue whose tail was trimmed under a
         // pointer sitting on it would otherwise be a panic hours later, in an unrelated press.
         let current = self.current.min(self.items.len() - 1);
+        let (epoch, played) = std::mem::take(&mut self.played);
         self.prev_context = Some(PrevContext {
             items: std::mem::take(&mut self.items),
             current,
@@ -773,6 +775,7 @@ impl QueueState {
             source_name: self.source_name.take(),
             source_id: self.source_id.take(),
             radio: self.radio,
+            played: if epoch == self.epoch { played } else { HashSet::new() },
             position,
         });
     }
@@ -805,6 +808,7 @@ impl QueueState {
         let video_id = prev.items[prev.current].video_id.clone();
         self.items = prev.items;
         self.epoch += 1;
+        self.played = (self.epoch, prev.played);
         self.current = prev.current;
         self.shuffle_orig = prev.shuffle_orig;
         self.dynamic = prev.dynamic;
@@ -855,12 +859,16 @@ impl QueueState {
         }
         let none = HashSet::new();
         let played = if self.played.0 == self.epoch { &self.played.1 } else { &none };
+        // By either version: the music video setting may have swapped a row since it played.
+        let heard = |i: &SongItem| {
+            played.contains(&i.video_id)
+                || i.counterpart.as_ref().is_some_and(|other| played.contains(other))
+        };
         let playing = self.items[self.current].video_id.clone();
         let rest = self.items.split_off(self.current);
-        let (back, kept): (Vec<_>, Vec<_>) =
-            std::mem::take(&mut self.items).into_iter().partition(|i| {
-                takes_suggestion(i, whole) && i.video_id != playing && !played.contains(&i.video_id)
-            });
+        let (back, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.items)
+            .into_iter()
+            .partition(|i| takes_suggestion(i, whole) && i.video_id != playing && !heard(i));
         self.current = kept.len();
         self.items = kept;
         self.items.extend(rest);
@@ -868,8 +876,8 @@ impl QueueState {
     }
 
     /// Move shuffle to `next`. Turning it on snapshots the order and shuffles what's still to
-    /// play, the playlist's rows that were passed over included; on to dynamic only marks the queue, the suggestions arrive with their fetch
-    /// ([`AppState::top_up_suggestions`]). Turning it off restores the snapshot, which never holds
+    /// play, the playlist's rows that were passed over included; on to dynamic only marks the
+    /// queue, the suggestions arrive with their fetch ([`AppState::top_up_suggestions`]). Turning it off restores the snapshot, which never holds
     /// a suggestion, so they all go with it. Returns whether anything changed.
     fn set_shuffle(&mut self, next: Shuffle, whole: bool) -> bool {
         let cur = self.shuffle_mode();
@@ -9684,6 +9692,17 @@ mod tests {
         assert!(q.set_shuffle(Shuffle::Off, false));
         assert_eq!(q.items[q.current].video_id, "p5");
         assert_eq!(joined(&q.items), "p0,mine,p1,p2,p3,p4,p5,p6,p7");
+
+        // Gone to another queue and Back to this one: still played, under its other version too.
+        q.keep_context(0.0);
+        q.epoch += 1;
+        let prev = q.prev_context.take().unwrap();
+        q.restore_context(prev);
+        let p4 = q.items.iter_mut().find(|i| i.video_id == "p4").unwrap();
+        (p4.video_id, p4.counterpart) = ("p4-video".into(), Some("p4".into()));
+        assert!(q.set_shuffle(Shuffle::On, false));
+        assert_eq!(joined(&q.items[..=q.current]), "mine,p4-video,p5");
+        assert!(q.set_shuffle(Shuffle::Off, false));
 
         // Another queue starts with a clean slate, and a radio has nothing to go back for.
         q.epoch += 1;
