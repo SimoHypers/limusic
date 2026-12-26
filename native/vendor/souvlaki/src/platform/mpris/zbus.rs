@@ -10,7 +10,8 @@ use zbus::{dbus_interface, ConnectionBuilder, SignalContext};
 use zvariant::{ObjectPath, Value};
 
 use crate::{
-    MediaControlEvent, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig, SeekDirection,
+    MediaControlEvent, MediaMetadata, MediaPlayback, MediaPosition, MediaRepeat, PlatformConfig,
+    SeekDirection,
 };
 
 use super::Error;
@@ -32,6 +33,7 @@ enum InternalEvent {
     ChangeMetadata(OwnedMetadata),
     ChangePlayback(MediaPlayback),
     ChangeVolume(f64),
+    ChangeModes(bool, MediaRepeat),
     Kill,
 }
 
@@ -42,6 +44,8 @@ struct ServiceState {
     /// LIMUSIC: when `playback_status` was set, for `position`.
     since: Instant,
     volume: f64,
+    shuffle: bool,
+    repeat: MediaRepeat,
 }
 
 impl ServiceState {
@@ -149,6 +153,11 @@ impl MediaControls {
     pub fn set_volume(&mut self, volume: f64) -> Result<(), Error> {
         self.send_internal_event(InternalEvent::ChangeVolume(volume))?;
         Ok(())
+    }
+
+    /// LIMUSIC: what the shuffle and repeat buttons show.
+    pub fn set_modes(&mut self, shuffle: bool, repeat: MediaRepeat) -> Result<(), Error> {
+        self.send_internal_event(InternalEvent::ChangeModes(shuffle, repeat))
     }
 
     fn send_internal_event(&mut self, event: InternalEvent) -> Result<(), Error> {
@@ -344,6 +353,38 @@ impl PlayerInterface {
         self.send_event(MediaControlEvent::SetVolume(volume));
     }
 
+    // LIMUSIC: shuffle and repeat, both optional in the spec: a client shows the buttons when the
+    // properties are there.
+    #[dbus_interface(property)]
+    fn shuffle(&self) -> bool {
+        self.state.shuffle
+    }
+
+    #[dbus_interface(property)]
+    fn set_shuffle(&self, shuffle: bool) {
+        self.send_event(MediaControlEvent::SetShuffle(shuffle));
+    }
+
+    #[dbus_interface(property)]
+    fn loop_status(&self) -> &'static str {
+        match self.state.repeat {
+            MediaRepeat::None => "None",
+            MediaRepeat::Track => "Track",
+            MediaRepeat::Playlist => "Playlist",
+        }
+    }
+
+    #[dbus_interface(property)]
+    fn set_loop_status(&self, status: String) {
+        let repeat = match status.as_str() {
+            "None" => MediaRepeat::None,
+            "Track" => MediaRepeat::Track,
+            "Playlist" => MediaRepeat::Playlist,
+            _ => return,
+        };
+        self.send_event(MediaControlEvent::SetRepeat(repeat));
+    }
+
     #[dbus_interface(property)]
     fn position(&self) -> i64 {
         self.state.position().as_micros().try_into().unwrap_or(0)
@@ -411,6 +452,8 @@ async fn run_service(
             playback_status: MediaPlayback::Stopped,
             since: Instant::now(),
             volume: 1.0,
+            shuffle: false,
+            repeat: MediaRepeat::None,
         },
         event_handler,
     };
@@ -456,6 +499,12 @@ async fn run_service(
             InternalEvent::ChangeVolume(volume) => {
                 interface.state.volume = volume;
                 interface.volume_changed(&ctxt).await?;
+            }
+            InternalEvent::ChangeModes(shuffle, repeat) => {
+                interface.state.shuffle = shuffle;
+                interface.state.repeat = repeat;
+                interface.shuffle_changed(&ctxt).await?;
+                interface.loop_status_changed(&ctxt).await?;
             }
             InternalEvent::Kill => (),
         }

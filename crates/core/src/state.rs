@@ -4962,6 +4962,9 @@ impl AppState {
             })
         };
         self.emit_own(if unchanged { "queue-index" } else { "queue-changed" }, payload);
+        if let Some(m) = self.media.as_ref().filter(|_| !self.showing_remote()) {
+            m.set_modes(q.shows_shuffle(), q.repeat);
+        }
         if self.link.linked() {
             self.link.publish_status(link_status(&q, self.autoplay_enabled()));
         }
@@ -6282,6 +6285,24 @@ impl AppState {
         .await;
     }
 
+    /// Shuffle on or off from the system's media controls (#871), for the device they show.
+    pub async fn system_shuffle(self: &std::sync::Arc<Self>, on: bool) {
+        if !self.link_route(|_| Some(RemoteAction::SetShuffle { on })) {
+            self.switch_shuffle(on).await;
+        }
+    }
+
+    /// Shuffle on or off for this desktop's own queue, asked from outside the app, whose button
+    /// has two states: on leaves dynamic as it is, off ends both.
+    async fn switch_shuffle(self: &std::sync::Arc<Self>, on: bool) {
+        self.change_shuffle(|cur, _| match (on, cur) {
+            (false, _) => Shuffle::Off,
+            (true, Shuffle::Off) => Shuffle::On,
+            (true, cur) => cur,
+        })
+        .await;
+    }
+
     /// Set shuffle to what `next` picks from the current mode, read and written under one queue
     /// lock (a held hotkey fires several of these at once, same as `update_repeat`). Off restores
     /// the snapshot, keeping the playing track, minus anything the shuffle already played (see
@@ -6959,15 +6980,7 @@ impl AppState {
                     self.add_to_queue(linkable_songs(&tracks, None).0, from, None).await
                 }
                 RemoteAction::ClearQueued => self.clear_queued().await,
-                // The phone's button has two states: on leaves dynamic as it is, off ends both.
-                RemoteAction::SetShuffle { on } => {
-                    self.change_shuffle(|cur, _| match (on, cur) {
-                        (false, _) => Shuffle::Off,
-                        (true, Shuffle::Off) => Shuffle::On,
-                        (true, cur) => cur,
-                    })
-                    .await
-                }
+                RemoteAction::SetShuffle { on } => self.switch_shuffle(on).await,
                 RemoteAction::SetRepeat { mode } => {
                     if let Ok(mode) = serde_json::from_value(serde_json::Value::String(mode)) {
                         self.set_repeat(mode).await;
@@ -7081,6 +7094,10 @@ impl AppState {
             sent.0 = key;
         }
         if all || sent.1 != sig {
+            if let Some(m) = &self.media {
+                let repeat = serde_json::from_value(queue["repeat"].clone()).unwrap_or_default();
+                m.set_modes(queue["shuffle"].as_bool().unwrap_or_default(), repeat);
+            }
             let _ = self.app.emit("queue-changed", queue);
             sent.1 = sig;
         }

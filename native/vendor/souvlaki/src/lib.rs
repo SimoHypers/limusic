@@ -33,6 +33,15 @@ pub struct MediaMetadata<'a> {
     pub duration: Option<Duration>,
 }
 
+/// LIMUSIC: what plays when the song ends, for `MediaControls::set_modes` (Linux and Windows).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum MediaRepeat {
+    #[default]
+    None,
+    Track,
+    Playlist,
+}
+
 /// Events sent by the OS media controls.
 #[derive(Clone, PartialEq, Debug)]
 pub enum MediaControlEvent {
@@ -56,6 +65,10 @@ pub enum MediaControlEvent {
     /// the user must call [`MediaControls::set_volume`]. Note that
     /// this must be done only with the MPRIS backend.
     SetVolume(f64),
+    /// LIMUSIC: shuffle on or off. Answer with `MediaControls::set_modes`, like `SetVolume`.
+    SetShuffle(bool),
+    /// LIMUSIC: the repeat mode. Answered the same way.
+    SetRepeat(MediaRepeat),
     /// Open the URI in the media player.
     OpenUri(String),
 

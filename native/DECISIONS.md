@@ -3551,3 +3551,17 @@ below the clicked song, so the same two clicks in another order gave another res
 every song before the playing one counts as unplayed. A radio is left alone, nothing in it was skipped by accident.
 **Binds:** `QueueState::seek_to` is the one place the pointer moves within a queue, and notes the row it leaves; a new way to
 move it goes through there.
+
+### D166. The system's media controls count the song on by themselves, and carry shuffle and repeat (2026-12-27, maintainer's call on the vendored crate)
+Refines D144.
+**Decision:** our copy of souvlaki answers a D-Bus question for the position with where the song is at that moment, counted
+from the last update, and says so (`Seeked`) when it jumps. The engine sends a position only when that count would be wrong: play,
+pause, a seek, a stall, a new song (`MediaPush::due`). The same copy carries shuffle and repeat both ways, on Linux and
+Windows (#871).
+**Why:** as published it answered with the last update and never announced a seek. GNOME's seek bar stood still for 2 to 3 seconds
+at a time, and for as long as a linked phone played, which sends an update only when something changes (#1002). Every update wakes each
+media widget on the desktop, so sending more of them was the wrong way out: playing now sends none.
+**Known limits:** Windows and macOS still hear the position every 3 seconds, nobody has checked what their controls count to
+alone. macOS shows no shuffle or repeat. The system has one shuffle: on keeps dynamic shuffle as it is, off ends both.
+**Binds:** both workspaces patch souvlaki to `native/vendor/souvlaki` (root `Cargo.toml` too, or the engine's own tests do not
+build). A new thing the controls should show goes to them only when it changes.
