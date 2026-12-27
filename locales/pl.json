@@ -2178,6 +2178,26 @@
 		"sort_library": "Układ biblioteki",
 		"sort_recent": "Ostatnio odtwarzane",
 		"sort_az": "od A do Z",
-		"customize": "Personalizuj pasek boczny"
+		"customize": "Personalizuj pasek boczny",
+		"customize_hint": "Zmiany pokazują się w pasku bocznym podczas gdy je robisz. Przeciągnij wiersz, aby go przenieść. Co kolwiek wyłączysz zostaje w twojej bibliotece, i Znajdź nadal to znajduje.",
+		"links": "Linki",
+		"buttons": "Przyciski",
+		"light_dark": "Jasny lub ciemny",
+		"filters": "Filtry biblioteki",
+		"settings_stays": "Zawsze widoczne, żeby można było tu wrócić",
+		"hidden_cards": "Ukryte",
+		"hidden_cards_hint": "Aby ukryć jedną playliste, album lub artyste, naciśnij na nią w pasku bocznym. Znajduje się tutaj dopóki jej spowrotem nie odkryjesz.",
+		"show": "Pokaż",
+		"show_named": "Pokazuje {name} w pasku bocznym",
+		"hide_named": "Ukryj {name}",
+		"hide_card": "Ukryj z pasku bocznego",
+		"show_card": "Pokaż w pasku bocznym",
+		"hidden_toast": "{name} jest ukryty. \"Personalizuj pasek boczny\" może je przywrócić."
+	},
+	"customize": {
+		"title": "Personalizuj układ",
+		"sidebar": "Pasek boczny",
+		"topbar": "Pasek górny",
+		"topbar_menu": "Personalizuj pasek górny"
 	}
 }
