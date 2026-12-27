@@ -2296,6 +2296,6 @@
 		"downloading": "Téléchargement du nouveau Limusic, {percent}%",
 		"installing": "Installation du nouveau Limusic",
 		"self_check_failed": "La nouvelle version de Limusic n'est pas encore compatible avec ce système, donc rien n'a été modifié. Ça dit : {error}",
-		"failed": "Impossible de passer à la nouvelle version de Limusic : {erreur}"
+		"failed": "Impossible de passer à la nouvelle version de Limusic : {error}"
 	}
 }
