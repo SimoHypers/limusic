@@ -447,6 +447,8 @@ Theater mode opens from the titlebar, as in the Tauri app.
       (d2118ecd; merged 21aa7d7e)
 - [x] Footer: source picker, timing offset, search by title, translation, romanized and size
       switches, Find lyrics on a song with none (2463eace, ca886e48; merged 75777ac7)
+- [x] Timing for every song at once, for headphones and speakers that lag, in the display panel and
+      Settings; a step is a tenth of a second, and both timings can be typed (#974, D187)
 - [x] Footer: the karaoke switch, its preparing ring and the panel under its chevron (86ec94f2)
 - [x] Footer: the picker's lyric editor row, knowing about a draft (5ca4c572)
 - [ ] Footer: decimal mark, percent and the credited names' "and" in the app's language (a point,
@@ -462,9 +464,13 @@ Theater mode opens from the titlebar, as in the Tauri app.
 - [x] Lyric styling, past the Tauri app's Enhanced Lyrics card (D114, D115): the footer's display
       popover with text size, Highlight (Sweep, Word, Line), accent colour and guessed word timing
       for line-synced lyrics (db3b8302)
+- [x] Translated into the listener's language, past the Tauri app (D185, #849, #1031): by Google or the
+      listener's own AI, off until switched on, lit along with the words sung, in the side panel, the now
+      playing view, theater and the mini player
 - [x] Word animations, glow, intensity, colours and a Crisp highlight, with a sample line, in the
       footer's popover and in Settings › Playback; the Tauri app's own picks come over (D151)
-- [ ] Changing the Highlight cross-fades the line being sung (it changes at once)
+- [x] Changing the Highlight or guessed word timing turns the line being sung from one look into the
+      other, in every layout (D186)
 
 ### Music videos
 
@@ -488,7 +494,7 @@ Windows and macOS are under [Platforms](#platforms).
 - [ ] Hidden pointer in calm on Linux (GPUI's Linux backends hide it on typing only)
 - [x] Ambient light: theater's room takes the video's colours as the player view's does
 - [x] Episode speed and skips, the same chip and lengths as the bar (4519587d)
-- [ ] The wave scrubber
+- [x] The wave scrubber, under Material You (05c307ce)
 - [x] Karaoke dot, on the lyrics button while the column is closed (86ec94f2)
 
 ### Mini player
@@ -505,8 +511,10 @@ Windows and macOS are under [Platforms](#platforms).
 - [ ] No Windows 11 border around the card (51340c96, built, not yet checked on Windows)
 - [ ] Dragged on Windows: GPUI's window move does nothing there, so the card asks Windows itself
       (built, not yet checked on Windows)
-- [ ] Lyrics: word sweep, romanization, translation, text size
-- [ ] Long titles scroll (`Marquee`), and the wave scrubber
+- [x] Lyrics are the app's own view: word by word, readings, translations, text size, colours and
+      animations, moving on a line together (D186)
+- [x] A long title or artist scrolls, in the full and the compact card; the wave scrubber, under
+      Material You (05c307ce)
 
 ### Comments
 
@@ -619,6 +627,10 @@ Windows and macOS are under [Platforms](#platforms).
       notes at once (it asks 90 s after launch and every six hours)
 - [x] Editor: the reviewer's "Fix before approving": the editor opens on the submission, keeps
       no draft, and approves under the author's name (D93; 4ea6d3cc)
+- [x] Editor: the wheel over the line goes through the lines (#1013); a dash on its own is no word
+      to tap (#831); a singer's name has room for the role they sing (#909)
+- [x] Two people send the same new song: the queue counts the versions waiting, and the one whose
+      version was closed because another went live is told and can send theirs on top (D188)
 - [x] Editor studio pass: the stage, timeline, dock and line sheet; a held word keeps its track's
       scale and snaps to its neighbours; a dragged word pushes the ones it meets; a preview that
       fills the page; a start screen of one aligned column; fits the window minimum; the lead and

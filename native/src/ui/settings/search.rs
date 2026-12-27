@@ -366,6 +366,25 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
                 Some("settings.playback.lyrics_prefer_words_hint"),
                 None,
             ),
+            ("lyrics.delay", Some("lyrics.delay_hint"), None),
+        ],
+    ),
+    (
+        Tab::Playback,
+        Some("settings.sections.translation"),
+        &[
+            ("settings.playback.translate", Some("settings.playback.translate_hint"), None),
+            (
+                "settings.playback.translate_with",
+                Some("settings.playback.translate_with_hint"),
+                Some("settings.playback.translate"),
+            ),
+            ("settings.playback.translate_to", None, Some("settings.playback.translate")),
+            (
+                "settings.playback.translate_words",
+                Some("settings.playback.translate_words_hint"),
+                None,
+            ),
         ],
     ),
     (

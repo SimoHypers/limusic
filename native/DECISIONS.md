@@ -3278,7 +3278,7 @@ sweep instead of in place of it. Everything is off by default.
   text would glow as a smudge, so the accent glows there.
 - **Color:** the theme's text, its accent, or one of the eight accent picks, each brought to the
   brightness the light or dark mode needs. It reuses `native_lyrics_accent` ("0", "1", "#rrggbb").
-  The mini player's column, which lights whole lines, takes the color and nothing else.
+  (The mini player drew whole lines in this color and nothing else until D186.)
 - **One panel, two places** (`lyrics/look.rs`): the lyrics footer's popover and Settings › Playback ›
   Lyrics display. A sample line at its top sings each pick, so Settings is no longer tuned blind, and a
   reset appears once anything is off its default.
@@ -3663,3 +3663,81 @@ a play within 5 minutes of one already counted is the same one. The page is not 
 account's language.
 **Binds:** `Db::save_received_listens` is the one way in for plays from elsewhere, in batches, so the window never waits on
 the database. The words around a title ("Watched ...") are read off the file, never listed per language.
+
+### D185. Lyrics are translated by Google or by the listener's own AI, off until switched on (2026-12-27, maintainer's pick, #849, #1031)
+**Decision:** when the source brings no translation in the listener's language, the engine gets one
+(`limusic_core::lyrics::translate`).
+- **Two translators, one switch.** Google's free endpoint, which needs no account, or any service that speaks OpenAI's chat
+  API with the listener's own address, model and key: OpenAI, Gemini, OpenRouter, a model on their own computer.
+- **Off until switched on**, because the lines leave the computer. The Translation pill in the footer then opens a card that says
+  what goes to whom, with the button that turns it on. Once on, the pill only shows and hides translations; hidden, nothing
+  is sent.
+- **One request a song, for a song whose lyrics are on screen**: a view asks (`NowLyrics::untranslated`), after 800 ms, so a song
+  skipped past is never sent. Plain English is not sent for a reader of English. After Google says "too many", songs wait 15
+  minutes; Try again does not.
+- **Kept by its words, not by its song**: the key is a hash of the lines, the language and the translator, so another source or
+  another upload with the same lyrics costs nothing, and corrected lyrics are translated again.
+- **A source's own translation wins when it is in the language** (Netease, simplified Chinese only), else ours replaces it.
+- **The lyrics never wait for it.** They show at once, the translation fades in under them, and a failure is one line over their
+  foot that moves nothing.
+- **The key and everything about where it goes stay on this computer** (`NATIVE_INTERNAL_KEYS`): a backup that could change the
+  address would have the key sent somewhere else. Each service keeps its own key and model, so trying another loses nothing,
+  and turning "Other" to another server drops its key.
+- **It lights up with the singing** in songs timed by the word, a switch of its own, on by default. Nobody timed it, and which
+  word means which is not known: a word as far into the line by length as one the singer is on lights with that one, so it
+  waits and runs where the singer does (`spread`, which untimed readings use too). Only the light moves: a held note's letters
+  cresting and glowing at 14 px read as a flicker, and nobody sings the letters of a translation.
+- **One tile a service, with its maker's own logo**: a logo is a name here, not one of the app's icons, so it is the one place
+  that takes no HugeIcon and, for Google Translate and Gemini, no theme colour. Google Translate is named in full, under its own
+  logo: "Google" with the G reads as the Google account the listener signs in with. A service's models are read from the service, never listed in the
+  app: they change every few months.
+
+**Why:** #849 asked for the listener's own AI key, which few people have; Google answers for everyone, and the key is there for
+better words and for the day Google closes that door, which it may without notice: the endpoint is not a public API. A model
+shipped with the app (Firefox's) was turned down: 15 to 85 MB for each language and an engine to build on three systems.
+**Layouts:** the side panel, the now playing view and theater mode draw the same view and footer, so all three have it. The mini
+player draws the translations without the footer (D186).
+**Binds:** a new view of the lyrics draws `LyricLine::translation` and never asks for one itself. A new setting that says where
+lyrics are sent goes in `NATIVE_INTERNAL_KEYS`.
+
+### D186. One lyrics view for every place, and a new highlight turns into place (2026-12-27)
+**Decision:** the mini player's column is `LyricsView` too, instead of a smaller copy that lit whole lines. A view is made for
+one of three places (`Place`): the player's (`new`: the tab, the side panel, theater), a page's preview (`preview`: the lyric
+editor, the review page) and the mini player (`mini`). A place only says what comes around the lines and how big they start:
+the footer with its source picker and display popover, a menu, a scrollbar, padding. How a line lights, moves, glows, reads and
+translates is the same code for all, and the listener's text size scales each from its own start (20 px in a panel, 30 px
+enlarged, 14 px in the mini player).
+- **The mini player has no footer and no menu:** its window has no kit root to open either in, and the card is 180 px tall. What
+  the footer switches in the app holds there. A failed translation says so in the app only.
+- **A pick that changes how words light up** (Highlight, guessed word timing) turns one look into the other over `normal`, on the
+  lines being sung (`Looks`, `sweep::blend`). It mixes the two looks' colours inside one drawing. Two drawings over each other
+  were tried first: letters both light alike came out bolder at every soft edge, a flash at the moment of the click.
+
+**Why:** the column had its own copy of the line search, the scrolling and the glide, and was missing word timing, readings,
+translations and the text size, each of which would have been written a second time.
+**Layouts:** the side panel, the now playing view, theater, the line under the cover, the mini player, the lyric editor's preview
+and the review page's player.
+**Binds:** a new thing the lyrics can show goes in `LyricsView` and reaches every place at once; ask `Place` only for what is
+around the lines. A new way for words to light up gets a `sweep::Show` for each moment, so `blend` can mix it.
+
+### D187. Lateness is the song's own, plus this computer's (2026-12-27)
+**Decision:** lyrics show later or earlier by two amounts added up: the nudge saved with a song's lyrics, which is about those
+lyrics, and one for every song, which is about how far the headphones or speakers lag (#974). `late` in `ui/lyrics.rs` is the
+sum and the only place a view asks. The one for every song grows with the playback speed, since a lag is real time.
+- **It stays on this computer** (`NATIVE_INTERNAL_KEYS`): another one has other speakers. Resetting the look leaves it.
+- **A click on a line plays from where the line is sung**, so only the song's own nudge counts there. A saved lyric file, the
+  lyric editor's taps (which have their own tap offset) and karaoke's mix know nothing of it either.
+- **One control for both** (`lyrics/timing.rs`): a tenth of a second a step, and the value is a field for anything finer.
+**Layouts:** every one that shows lyrics; set from the footer's display popover and Settings, Playback.
+**Binds:** anything new that follows the singing takes its time from `late`, never from `offset_ms` alone, and keeps it in what it
+compares before a redraw: it moves when only the speed does.
+
+### D188. The first of two versions to go live wins, and the other's author is told (2026-12-27)
+**Decision:** when two people send the same new song, approving one still closes the other, with no penalty. What changed is that
+nobody finds out by accident: the reviewer sees "2 versions waiting" on both rows and a line above the lyrics before deciding,
+and the author whose version was closed is told in the editor, with their own version one click away, to send as an edit of the
+live one. The service names it (`my_stale` in a song's state, `stale` in the account's list, `versions` in the queue).
+- **Every field may be missing:** an older service sends none of them, and the app then counts what it has in the queue and says
+  nothing it does not know.
+- **Nothing merges two versions by itself:** whose timing is right is a reviewer's call, and an edit is how to improve a live one.
+**Binds:** a closed revision is "turned down" only when a reviewer turned it down. Ask `stale` first, in any new list of them.

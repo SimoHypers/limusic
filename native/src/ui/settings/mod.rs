@@ -18,6 +18,7 @@ mod scrobble_import;
 mod scrobbling;
 mod search;
 mod sources;
+pub(super) mod translate;
 mod vocals;
 
 pub(super) use about::DISCORD_URL;
@@ -213,6 +214,8 @@ pub(super) struct Settings {
     open_select: Option<&'static str>,
     /// Scrobbling: the config being edited, its fields, the profiles, the track editor.
     scrob: scrobbling::Scrobbling,
+    /// Playback: the fields of the listener's own AI, for translated lyrics.
+    translator: translate::Form,
     /// Contributing: the account and lists, kept while the dialog is open.
     contrib: Option<Entity<contributing::Contributing>>,
     /// Devices: the link's page, kept while the dialog is open.
@@ -277,6 +280,8 @@ impl Settings {
         subs.extend(look.subscriptions(window, cx));
         let (scrob, scrob_subs) = scrobbling::Scrobbling::new(&state, window, cx);
         subs.extend(scrob_subs);
+        let (translator, translator_subs) = translate::Form::new(&state.db, window, cx);
+        subs.extend(translator_subs);
         let mut this = Settings {
             state,
             redraw,
@@ -305,6 +310,7 @@ impl Settings {
             rpc_gen: 0,
             open_select: None,
             scrob,
+            translator,
             contrib: None,
             devices: None,
             _subs: subs,
@@ -408,6 +414,7 @@ impl Settings {
             .any(|s| gpui::Focusable::focus_handle(s.read(cx), cx).is_focused(window))
             || self.look.typing(window, cx)
             || self.scrob.typing(window, cx)
+            || self.translator.typing(window, cx)
     }
 
     fn searching(&self, cx: &App) -> bool {

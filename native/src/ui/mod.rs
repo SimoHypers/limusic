@@ -165,6 +165,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
         playback: playback.clone(),
         queue: queue.clone(),
         library: library.clone(),
+        lyrics: lyrics.clone(),
         nav,
         panels,
         hover,
@@ -1337,7 +1338,7 @@ impl Shell {
             Page::Review => match &self.review {
                 Some(p) => p.update(cx, |p, cx| p.shown(cx)),
                 None => {
-                    let (st, panels) = (self.state.clone(), self.panels.clone());
+                    let st = self.state.clone();
                     let models = Models {
                         playback: self.models.playback.clone(),
                         queue: self.models.queue.clone(),
@@ -1345,7 +1346,7 @@ impl Shell {
                         library: self.models.library.clone(),
                     };
                     self.review =
-                        Some(cx.new(|cx| review::ReviewPage::new(st, &models, panels, window, cx)));
+                        Some(cx.new(|cx| review::ReviewPage::new(st, &models, window, cx)));
                 }
             },
             Page::Team => match &self.team {

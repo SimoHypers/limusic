@@ -197,7 +197,7 @@ impl Render for ReviewPage {
                         .child(self.queue_column(cx)),
                 )
                 .child(div().flex_1().min_w_0().h_full().child(match self.open {
-                    Some(_) => self.detail(true, window, cx),
+                    Some(_) => self.detail(true, cx),
                     None => self.pick(cx),
                 }))
                 .into_any_element()
@@ -207,7 +207,7 @@ impl Render for ReviewPage {
                 .min_h_0()
                 .border_t_1()
                 .border_color(theme.border)
-                .child(self.detail(false, window, cx))
+                .child(self.detail(false, cx))
                 .into_any_element()
         } else {
             div()
@@ -486,7 +486,8 @@ impl ReviewPage {
                 )
                 .into_any_element();
         };
-        let item = self.items[i].clone();
+        let mut item = self.items[i].clone();
+        item.versions = model::versions(&item, &self.items);
         let on = self.open.as_ref().is_some_and(|o| o.revision == item.revision);
         let dates = self.dates();
         let now = chrono::Utc::now().timestamp();
@@ -597,7 +598,7 @@ impl ReviewPage {
 
     // --- One submission -----------------------------------------------------------------------
 
-    fn detail(&mut self, wide: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn detail(&mut self, wide: bool, cx: &mut Context<Self>) -> AnyElement {
         let Some(open) = self.open.clone() else { return div().into_any_element() };
         let theme = cx.theme().clone();
         let muted = theme.muted_foreground;
@@ -782,7 +783,7 @@ impl ReviewPage {
                     .border_1()
                     .border_color(theme.border)
                     .bg(theme::extra(cx).card)
-                    .child(self.content(window, cx)),
+                    .child(self.content(cx)),
             )
             .into_any_element()
     }
@@ -869,6 +870,17 @@ impl ReviewPage {
                 theme.primary,
                 "ViewIcon",
                 tf("review.taken", &[("name", &c.by), ("when", &when)]),
+                cx,
+            )));
+        }
+        // By the queue's own row: the one opened keeps the count it was opened with.
+        let row = self.items.iter().find(|i| i.revision == open.revision).unwrap_or(open);
+        let versions = model::versions(row, &self.items);
+        if versions > 1 {
+            out.push(wrap(notice(
+                theme.warning,
+                "Copy01Icon",
+                tf("review.versions_hint", &[("count", &versions.to_string())]),
                 cx,
             )));
         }
@@ -1041,7 +1053,7 @@ impl ReviewPage {
             .into_any_element()
     }
 
-    fn content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn content(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let muted = theme.muted_foreground;
         let say =
@@ -1081,9 +1093,8 @@ impl ReviewPage {
                         lyrics: self.player_lyrics.clone(),
                         library: self.models.library.clone(),
                     };
-                    let (st, panels) = (self.state.clone(), self.panels.clone());
-                    self.player =
-                        Some(cx.new(|cx| LyricsView::new(st, &models, panels, window, cx).bare()));
+                    let st = self.state.clone();
+                    self.player = Some(cx.new(|cx| LyricsView::preview(st, &models, cx)));
                 }
                 match self.player.clone() {
                     Some(p) => div().flex_1().min_h_0().pt_2().child(p).into_any_element(),
@@ -1604,6 +1615,24 @@ fn queue_face(
                         .child(kind_pill(item, cx))
                         .child(div().min_w_0().truncate().child(byline)),
                 )
+                .when(item.versions > 1, |d| {
+                    // The row's own line, like the one naming who has it open.
+                    d.child(
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.warning)
+                            .child(icon("Copy01Icon").size(px(13.)).text_color(theme.warning))
+                            .child(div().min_w_0().truncate().child(tf(
+                                "review.versions",
+                                &[("count", &item.versions.to_string())],
+                            ))),
+                    )
+                })
                 .children(item.reviewing.clone().map(|by| {
                     div()
                         .min_w_0()

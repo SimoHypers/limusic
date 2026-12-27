@@ -41,10 +41,11 @@ impl Settings {
                     .below(self.blocked_list(cx))],
             ),
             self.lyrics_look(window, cx),
-            Section::new(
-                "settings.sections.lyrics",
+            Section::new("settings.sections.lyrics", {
+                let delay = self.lyrics_panel(window, cx).update(cx, |l, cx| l.delay(window, cx));
                 vec![
                     self.sources_row(window, cx),
+                    Row::new("lyrics.delay").hint("lyrics.delay_hint").control(delay),
                     Row::new("settings.playback.lyrics_prefer_words")
                         .hint("settings.playback.lyrics_prefer_words_hint")
                         .tall()
@@ -52,8 +53,9 @@ impl Settings {
                             // Cached lyrics outlive the order that produced them.
                             st.db.clear_lyrics_cache()
                         })),
-                ],
-            ),
+                ]
+            }),
+            Section::new("settings.sections.translation", self.translate_rows(window, cx)),
             self.karaoke(window, cx),
             Section::new(
                 "settings.sections.advanced",
@@ -65,11 +67,7 @@ impl Settings {
     /// How lyrics look: the panel behind the lyrics footer's button, here too because a button in a
     /// footer is easy to miss (D151).
     fn lyrics_look(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Section {
-        let state = self.state.clone();
-        let look = self
-            .lyrics_look
-            .get_or_insert_with(|| cx.new(|cx| Look::new(state, false, window, cx)))
-            .clone();
+        let look = self.lyrics_panel(window, cx);
         Section::bare(rows::place(
             "lyrics.display".into(),
             div()
@@ -78,6 +76,13 @@ impl Settings {
             &self.places,
             &self.scroll,
         ))
+    }
+
+    fn lyrics_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<Look> {
+        let state = self.state.clone();
+        self.lyrics_look
+            .get_or_insert_with(|| cx.new(|cx| Look::new(state, false, window, cx)))
+            .clone()
     }
 
     // shortcut: no "paused in a Listen Together room" or "while you edit lyrics" crossfade hints:
@@ -473,7 +478,7 @@ fn switch_row(
 }
 
 /// A small ghost button in a row's block (`variant="ghost" size="sm" class="h-7 px-2 text-xs"`).
-fn small_ghost(
+pub(super) fn small_ghost(
     id: &'static str,
     label: String,
     icon: Option<&'static str>,

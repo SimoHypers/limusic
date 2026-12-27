@@ -216,7 +216,7 @@ New feature ideas go to [Ideas](https://github.com/SimoHypers/limusic/discussion
 | `vendor/gpui-component` | GPUI Kit 0.9.1 with the tab patches (D37) |
 | `vendor/gpui-fast` | GPUI 0.1.15 with the zoom (D103) and glyphs the GPU moves (D151) |
 | `vendor/cosmic-text` | GPUI's text library on Linux with the font list kept on disk (D149) |
-| `assets/` | Fonts (OFL, licences beside them) and HugeIcons exported to SVG (MIT, `LICENSE-HugeIcons.md`) |
+| `assets/` | Fonts (OFL, licences beside them), HugeIcons exported to SVG (MIT, `LICENSE-HugeIcons.md`), and the translation services' logos (`logos/` and `icons/*Logo.svg`, from Simple Icons, CC0, and Wikimedia Commons, public domain; the marks belong to their makers) |
 | `fonts.py`, `icons.mjs` | Regenerate the fonts and icons from their npm packages (`package.json`, needs Node and pnpm) |
 | `libmpv-windows.ps1` | Fetches libmpv for a Windows build |
 | `packaging/` | The installers (D87): the AppImage and .deb/.rpm scripts (D129), the Windows setup (NSIS) and the macOS bundle scripts, run by `native.yml` and `native-macos.yml` |

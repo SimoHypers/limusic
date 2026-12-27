@@ -97,7 +97,7 @@ pub const UI_SETTINGS: [&str; 34] = [
 /// carried as `SettingsPart::native`. An allow list like the rest, so a row it adds later is
 /// neither carried nor deleted until it is named here; `native/` has a test that fails on any
 /// `native_` key named in neither this list nor `NATIVE_INTERNAL_KEYS`.
-pub const NATIVE_KEYS: [&str; 77] = [
+pub const NATIVE_KEYS: [&str; 80] = [
     "native_ai_filter",
     "native_ai_marked",
     "native_ai_allowed",
@@ -123,6 +123,9 @@ pub const NATIVE_KEYS: [&str; 77] = [
     "native_lyrics_size",
     "native_lyrics_romanized",
     "native_lyrics_translated",
+    "native_translate",
+    "native_translate_to",
+    "native_lyrics_translation_words",
     "native_lyrics_fill",
     "native_lyrics_accent",
     "native_lyrics_guess",
@@ -184,7 +187,10 @@ pub const NATIVE_KEYS: [&str; 77] = [
 /// whether it ran well enough here to retire the classic app (Windows), when it took over the
 /// Tauri app's look on this profile (D120), when the AI filter last checked its lists, and which
 /// picked app icon this computer's shortcuts were given.
-pub const NATIVE_INTERNAL_KEYS: [&str; 15] = [
+pub const NATIVE_INTERNAL_KEYS: [&str; 18] = [
+    // The keys for the listener's own AI and where they are sent: never in a copy.
+    "native_translate_with",
+    "native_translate_ai",
     "native_ai_checked_at",
     "native_front",
     "native_exe",
@@ -197,6 +203,8 @@ pub const NATIVE_INTERNAL_KEYS: [&str; 15] = [
     "native_mood_art",
     "native_last_version",
     "native_audio_device",
+    // How far these speakers lag.
+    "native_lyrics_delay",
     "native_classic_carried",
     "native_classic_lyrics_carried",
     "native_app_icon_worn",

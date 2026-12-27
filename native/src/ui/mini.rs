@@ -31,18 +31,18 @@ use std::time::{Duration, Instant};
 use gpui::{
     div, linear_color_stop, linear_gradient, point, prelude::*, px, relative, size, svg,
     AnyElement, AnyWindowHandle, App, Bounds, Context, DisplayId, ElementId, Entity, FontWeight,
-    Global, Hsla, MouseButton, Pixels, Point, ScrollEvent, ScrollHandle, Size, Subscription,
-    TitlebarOptions, Transformation, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowDecorations, WindowHandle, WindowKind, WindowOptions,
+    Global, Hsla, MouseButton, Pixels, Point, ScrollEvent, Size, Subscription, TitlebarOptions,
+    Transformation, Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
+    WindowHandle, WindowKind, WindowOptions,
 };
 use gpui_base::Easing;
 use gpui_component::slider::{SliderEvent, SliderState};
 use gpui_component::ActiveTheme as _;
 use innertube::{Rating, SongItem};
-use limusic_core::lyrics::LyricLine;
 use limusic_core::state::AppState;
 
-use super::widgets::{cover, cover_src, icon, placeholder, range_in};
+use super::lyrics::LyricsView;
+use super::widgets::{cover, cover_src, icon, placeholder, range_in, Scroll};
 use super::{bar, engine, motion, nav, rating, toast, BoxFuture, Models};
 use crate::i18n::t;
 use crate::model::Playback;
@@ -62,8 +62,6 @@ const POS_KEY: &str = "native_mini_position";
 const MARGIN: f32 = 24.;
 /// The Tauri app's title, untranslated on purpose: a compositor rule matches it (#362).
 const TITLE: &str = "Limusic Mini Player";
-/// How long the lyrics take to glide to the next line.
-const LYRIC_GLIDE: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
 struct Mini(Option<Open>);
@@ -305,19 +303,6 @@ fn on_a_display(p: Point<Pixels>, sz: Size<Pixels>, cx: &App) -> bool {
     cx.displays().iter().any(|d| d.bounds().contains(&mid))
 }
 
-/// The last line whose cue has passed by `ms`, or -1 (`line_at` in lyrics.rs).
-fn line_at(lines: &[LyricLine], ms: f64) -> isize {
-    let mut at = -1;
-    for (i, l) in lines.iter().enumerate() {
-        let Some(t) = l.time_ms else { continue };
-        if t as f64 > ms {
-            break;
-        }
-        at = i as isize;
-    }
-    at
-}
-
 fn fraction(p: &Playback) -> f32 {
     if p.duration > 0. {
         (p.position / p.duration).clamp(0., 1.) as f32
@@ -495,18 +480,10 @@ pub struct MiniPlayer {
     volume_hover: bool,
     /// Wheel travel over the volume not yet turned into a step.
     wheel: Pixels,
-    /// The right column shows the lyrics, not the queue. Not saved, as in the web widget: the queue
-    /// is the cheaper view, and lyrics are only fetched for this.
-    lyrics: bool,
-    scroll: ScrollHandle,
-    /// The song the lyrics were laid out for, and the line the column last moved to.
-    laid_out: Option<String>,
-    scrolled: Option<isize>,
-    /// From, to, since: the column gliding to a line.
-    glide: Option<(f32, f32, Instant)>,
-    glide_ease: Easing,
-    /// The user scrolled the lyrics: they stay where they were put until then.
-    hands_off_until: Instant,
+    names: Entity<Names>,
+    /// The right column's lyrics, `None` while it shows the queue. Not saved, as in the web widget:
+    /// the queue is the cheaper view, and lyrics are only fetched for this.
+    lyrics: Option<Entity<LyricsView>>,
 }
 
 impl MiniPlayer {
@@ -546,12 +523,6 @@ impl MiniPlayer {
         )
         .detach();
         cx.observe(&models.queue, |_, _, cx| cx.notify()).detach();
-        cx.observe(&models.lyrics, |this, _, cx| {
-            if this.lyrics {
-                cx.notify()
-            }
-        })
-        .detach();
         // As the player bar's: heard while dragged, sent on release.
         cx.subscribe(&seek, |this, _, ev: &SliderEvent, cx| match ev {
             SliderEvent::Change(_) => this.seeking = true,
@@ -595,6 +566,7 @@ impl MiniPlayer {
                 cx,
             )
         });
+        let names = cx.new(|cx| Names::new(models.playback.clone(), cx));
         MiniPlayer {
             state: nav::state(cx),
             models,
@@ -605,192 +577,36 @@ impl MiniPlayer {
             volume_held: false,
             volume_hover: false,
             wheel: px(0.),
-            lyrics: false,
-            scroll: ScrollHandle::new(),
-            laid_out: None,
-            scrolled: None,
-            glide: None,
-            // `SCROLL_EASE`, the lyrics view's.
-            glide_ease: Easing::cubic_bezier(0.86, 0., 0.2, 1.).expect("a valid curve"),
-            hands_off_until: Instant::now(),
+            names,
+            lyrics: None,
         }
     }
 
     /// The playing song's lyrics, while the column shows them.
     fn want_lyrics(&self, song: Option<&SongItem>, cx: &mut Context<Self>) {
-        if let (true, Some(song)) = (self.lyrics, song) {
+        if let (true, Some(song)) = (self.lyrics.is_some(), song) {
             let st = self.state.clone();
             self.models.lyrics.update(cx, |l, cx| l.want(&st, song, cx));
         }
     }
 
     fn toggle_lyrics(&mut self, cx: &mut Context<Self>) {
-        self.lyrics = !self.lyrics;
-        (self.laid_out, self.scrolled, self.glide) = (None, None, None);
+        self.lyrics = match self.lyrics.take() {
+            Some(_) => None,
+            None => {
+                let (state, models) = (self.state.clone(), self.models.clone());
+                Some(cx.new(|cx| LyricsView::mini(state, &models, cx)))
+            }
+        };
         let song = self.models.playback.read(cx).now.clone();
         self.want_lyrics(song.as_ref(), cx);
         cx.notify();
     }
 
-    /// Bring line `to` to 37% of the column, as the lyrics view does: at once on new lyrics, a glide
-    /// after that. Waits for a layout of these lyrics first: until then a line's bounds are the
-    /// last song's.
-    fn follow(&mut self, key: &str, to: isize, window: &mut Window, cx: &App) {
-        if self.laid_out.as_deref() != Some(key) {
-            self.laid_out = Some(key.to_owned());
-            self.scroll.set_offset(point(px(0.), px(0.)));
-            (self.scrolled, self.glide) = (None, None);
-            window.request_animation_frame();
-            return;
-        }
-        if let Some((from, target, at)) = self.glide {
-            let p = at.elapsed().as_secs_f32() / LYRIC_GLIDE.as_secs_f32();
-            let y =
-                if p >= 1. { target } else { from + (target - from) * self.glide_ease.sample(p) };
-            self.scroll.set_offset(point(px(0.), px(y)));
-            if p >= 1. {
-                self.glide = None;
-            } else {
-                window.request_animation_frame();
-            }
-        }
-        if to < 0 || self.scrolled == Some(to) || Instant::now() < self.hands_off_until {
-            return;
-        }
-        let view = self.scroll.bounds();
-        let Some(line) = self.scroll.bounds_for_item(to as usize) else { return };
-        if view.size.height <= px(0.) {
-            window.request_animation_frame();
-            return;
-        }
-        // Bounds of a scroller's child leave its offset out: this is where the line rests at 0.
-        let top = f32::from(line.top() - view.top());
-        let max = f32::from(self.scroll.max_offset().y);
-        let target = (0.37 * f32::from(view.size.height) - f32::from(line.size.height) / 2. - top)
-            .clamp(-max, 0.);
-        let first = self.scrolled.is_none();
-        self.scrolled = Some(to);
-        if first || motion::still(cx) {
-            self.scroll.set_offset(point(px(0.), px(target)));
-        } else {
-            self.glide = Some((f32::from(self.scroll.offset().y), target, Instant::now()));
-            window.request_animation_frame();
-        }
-    }
-
-    /// The lyrics column (`<LyricsView compact />`): the line being sung lit and kept a bit above
-    /// the middle, faded top and bottom. shortcut: no word sweep, romanization, translation or text
-    /// size here; this becomes the lyrics view's own compact mode once that view's rework is in.
-    fn lyrics_column(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let (fg, muted, skeleton, dark) =
-            (theme.foreground, theme.muted_foreground, theme.muted, theme.is_dark());
+    /// The lyrics column: the lyrics view itself, faded at both ends. The line being sung is a bit
+    /// above the middle, so both edges dissolve.
+    fn lyrics_column(&self, lyrics: Entity<LyricsView>, cx: &App) -> AnyElement {
         let card = theme::extra(cx).card;
-        let pb = self.models.playback.read(cx);
-        let (ms_now, now_id) =
-            (pb.song_secs() * 1000., pb.now.as_ref().map(|n| n.video_id.clone()));
-        let l = self.models.lyrics.read(cx);
-        let loading = l.loading;
-        let lyrics = l.lyrics.clone().filter(|_| now_id.as_deref() == Some(l.id.as_str()));
-        let note = |text: String| {
-            div().py_8().text_center().text_sm().text_color(muted).child(text).into_any_element()
-        };
-        let scroller = div()
-            .id("mini-lyrics")
-            .size_full()
-            .px_2()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .on_scroll(cx.listener(|this, _: &ScrollEvent, _, _| {
-                this.hands_off_until = Instant::now() + Duration::from_secs(3);
-                this.glide = None;
-            }));
-        let body = match lyrics {
-            _ if loading => scroller
-                .flex()
-                .flex_col()
-                .gap_3()
-                .children((0..8).map(|i| {
-                    div()
-                        .flex_none()
-                        .h_5()
-                        .w(relative((55 + (i * 17) % 40) as f32 / 100.))
-                        .rounded(theme::radius_md())
-                        .bg(skeleton)
-                }))
-                .into_any_element(),
-            None => scroller.child(note(t("lyrics.none_found"))).into_any_element(),
-            Some(ly) if ly.instrumental => {
-                scroller.child(note(format!("{} ♪", t("lyrics.instrumental")))).into_any_element()
-            }
-            Some(ly) if ly.synced => {
-                let ms = ms_now - ly.offset_ms as f64;
-                let active = line_at(&ly.lines, ms);
-                self.follow(&l_id(&now_id), line_at(&ly.lines, ms + 500.), window, cx);
-                // Dark themes dim further: 70% on white is too faint to read.
-                let (past, next) = if dark { (0.4, 0.7) } else { (0.55, 0.9) };
-                let mut lines = Vec::with_capacity(ly.lines.len() + 1);
-                for (ix, line) in ly.lines.iter().enumerate() {
-                    let i = ix as isize;
-                    let on = motion::follow(
-                        ("mini-line", ix),
-                        i == active,
-                        motion::LINE_HOVER,
-                        motion::line_curve(),
-                        false,
-                        window,
-                        cx,
-                    );
-                    let rest = if i < active { past } else { next };
-                    let (time, offset) = (line.time_ms, ly.offset_ms);
-                    let st = self.state.clone();
-                    lines.push(
-                        div()
-                            .id(("mini-line-row", ix))
-                            .flex_none()
-                            .w_full()
-                            .py_1()
-                            .font_family(theme::heading())
-                            .font_weight(FontWeight::BOLD)
-                            .text_size(px(14.))
-                            .line_height(relative(1.375))
-                            .text_color(super::lyrics::line_ink(muted, on, &self.state.db, cx))
-                            .opacity(motion::lerp(rest, 1., on))
-                            .cursor_pointer()
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(move |_, _, _| {
-                                let Some(t) = time else { return };
-                                let secs = ((t as i64 + offset) as f64 / 1000.).max(0.);
-                                engine(&st, move |st| {
-                                    Box::pin(async move {
-                                        let _ = st.user_seek(secs).await;
-                                    })
-                                });
-                            })
-                            .child(line.text.trim().to_owned())
-                            .into_any_element(),
-                    );
-                }
-                // Room under the last line (`pb-[55vh]`), so it too comes up to where the eye is.
-                lines.push(
-                    div().flex_none().h(window.viewport_size().height * 0.55).into_any_element(),
-                );
-                scroller.flex().flex_col().children(lines).into_any_element()
-            }
-            Some(ly) => scroller
-                .flex()
-                .flex_col()
-                .gap_2()
-                .text_xs()
-                .line_height(relative(1.625))
-                .text_color(fg.opacity(0.9))
-                .children(ly.lines.iter().map(|line| match line.text.trim() {
-                    "" => div().flex_none().h_4(),
-                    text => div().flex_none().child(text.to_owned()),
-                }))
-                .into_any_element(),
-        };
-        // Faded at both ends: the line being sung is in the middle, so both edges dissolve.
         let fade = |top: bool| {
             let (a, b) = if top { (card, card.opacity(0.)) } else { (card.opacity(0.), card) };
             div()
@@ -807,7 +623,7 @@ impl MiniPlayer {
             .flex_1()
             .min_h_0()
             .pl_2()
-            .child(body)
+            .child(gpui::AnyView::from(lyrics).cached(gpui::StyleRefinement::default().size_full()))
             .child(fade(true))
             .child(fade(false))
             .into_any_element()
@@ -885,9 +701,81 @@ impl MiniPlayer {
     }
 }
 
-/// The lyrics' song, for [`MiniPlayer::follow`].
-fn l_id(id: &Option<String>) -> String {
-    id.clone().unwrap_or_default()
+/// The title over the artists, each scrolling by itself while it is too long for its box. A view of
+/// its own: a step of a scroll draws these two lines again, not the card.
+struct Names {
+    playback: Entity<Playback>,
+    title: Scroll,
+    artists: Scroll,
+}
+
+impl Names {
+    fn new(playback: Entity<Playback>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&playback, |_, _, cx| cx.notify()).detach();
+        Names { playback, title: Scroll::heading(), artists: Scroll::default() }
+    }
+}
+
+impl Render for Names {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let compact = window.viewport_size().width < px(COMPACT_BELOW);
+        let now = self.playback.read(cx).now.clone();
+        let title = now.as_ref().map_or_else(|| t("player.not_playing"), |n| n.title.clone());
+        let artists = now.as_ref().map(|n| n.artists.clone()).unwrap_or_default();
+        // Not on the full card's line over the picture: the chip's ink is not made for a photo.
+        let ai = compact && now.as_ref().is_some_and(|n| super::ai::song_is(n, cx));
+        // The sizes the card's rem gives `text_sm` and `text_xs`: a line measures itself in px.
+        let rem = f32::from(window.rem_size());
+        let (big, small) = (if compact { rem * 0.875 } else { 15.2 }, rem * 0.75);
+        // A new track starts its scrolls over, and its words fade in as the player bar's do.
+        let track = motion::hash(now.as_ref().map(|s| s.video_id.as_str()));
+        let ease = motion::enter(cx);
+        let shown = motion::arrive("mini-names", track, motion::normal(cx), &ease, window, cx);
+        let line = |scroll: &Scroll, text: &str, size, weight, window: &mut Window, cx: &App| {
+            let (fit, copy) = (text.to_owned(), text.to_owned());
+            scroll.line(
+                text,
+                track,
+                size,
+                weight,
+                window,
+                cx,
+                move || div().min_w_0().truncate().child(fit).into_any_element(),
+                move |_| div().whitespace_nowrap().child(copy.clone()).into_any_element(),
+            )
+        };
+        let bold = FontWeight::SEMIBOLD;
+        let title = line(&self.title, &title, big, bold, window, cx);
+        let artists = line(&self.artists, &artists, small, FontWeight::NORMAL, window, cx);
+        let ink = if compact { cx.theme().muted_foreground } else { gpui::white().opacity(0.75) };
+        div()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .opacity(shown)
+            .child(
+                title
+                    // Clear of the button that opens the full card.
+                    .when(compact, |d| d.mr_6())
+                    .when(!compact, |d| d.text_color(gpui::white()))
+                    .font_family(theme::heading())
+                    .text_size(px(big))
+                    .font_weight(bold)
+                    .line_height(relative(1.25)),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_size(px(small))
+                    .line_height(relative(1.375))
+                    .text_color(ink)
+                    .when(ai, |d| d.child(super::ai::badge(cx)))
+                    .child(artists),
+            )
+    }
 }
 
 impl Render for MiniPlayer {
@@ -917,10 +805,6 @@ impl Render for MiniPlayer {
         let progress = fraction(pb);
         let (shuffle, repeat) = (q.shuffle, q.repeat.clone());
         let dynamic = shuffle && q.dynamic;
-        let title = now.as_ref().map_or_else(|| t("player.not_playing"), |n| n.title.clone());
-        let artists = now.as_ref().map(|n| n.artists.clone()).unwrap_or_default();
-        // Not on the cover layout's line over the picture: the chip's ink is not made for a photo.
-        let ai = now.as_ref().is_some_and(|n| super::ai::song_is(n, cx));
 
         let theme = cx.theme();
         let (fg, muted, primary, border, wash) =
@@ -1043,29 +927,7 @@ impl Render for MiniPlayer {
                 .py_2()
                 .pl(px(96.))
                 .pr(px(10.))
-                // A margin keeps the title clear of the expand button.
-                .child(
-                    div()
-                        .mr_6()
-                        .truncate()
-                        .font_family(theme::heading())
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .line_height(relative(1.25))
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .text_xs()
-                        .line_height(relative(1.375))
-                        .text_color(muted)
-                        .when(ai, |d| d.child(super::ai::badge(cx)))
-                        .child(div().min_w_0().truncate().child(artists)),
-                )
+                .child(self.names.clone())
                 .child(
                     div()
                         .mt_1()
@@ -1216,28 +1078,6 @@ impl Render for MiniPlayer {
                     |window, cx| set_compact(true, window, cx),
                 ))
                 .when(likeable, |d| d.children(rate_buttons(24., art_tint)));
-            let title_block = div()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .truncate()
-                        .font_family(theme::heading())
-                        .text_size(px(15.2))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .line_height(relative(1.25))
-                        .text_color(gpui::white())
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .text_xs()
-                        .line_height(relative(1.375))
-                        .text_color(gpui::white().opacity(0.75))
-                        .child(artists),
-                );
             let seek_row = div()
                 .flex()
                 .items_center()
@@ -1285,7 +1125,7 @@ impl Render for MiniPlayer {
                 .p(px(14.))
                 .pl_4()
                 .child(top_row)
-                .child(title_block)
+                .child(self.names.clone())
                 .child(seek_row);
 
             // A podcast episode: shuffle and repeat become the skips (#500), as far as the bar's
@@ -1334,7 +1174,7 @@ impl Render for MiniPlayer {
                 .into_any_element()
             };
             let me = cx.entity().downgrade();
-            let lyrics_on = self.lyrics;
+            let lyrics_on = self.lyrics.is_some();
             // The lyrics toggle rides the transport row: at 180px a row of its own would cost the
             // queue a song and a half.
             let controls = div()
@@ -1359,7 +1199,10 @@ impl Render for MiniPlayer {
                         },
                     ),
                 ));
-            let list = if self.lyrics { self.lyrics_column(window, cx) } else { self.upcoming(cx) };
+            let list = match self.lyrics.clone() {
+                Some(lyrics) => self.lyrics_column(lyrics, cx),
+                None => self.upcoming(cx),
+            };
             let right = div()
                 .relative()
                 .w(px(256.))

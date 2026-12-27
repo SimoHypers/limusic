@@ -62,6 +62,16 @@ pub(super) fn is_gone(code: &str) -> bool {
     matches!(code, "not_found" | "not_reviewable" | "stale")
 }
 
+/// How many versions of `row`'s song wait, counted by the service, or from the rows at hand when it
+/// is one from before it counted them. 1 for a reported one, which is live.
+pub(super) fn versions(row: &QueueItem, items: &[QueueItem]) -> i64 {
+    if row.kind == "reported" {
+        return 1;
+    }
+    let here = items.iter().filter(|i| i.video_id == row.video_id && i.kind != "reported").count();
+    row.versions.max(here as i64)
+}
+
 /// Still one to decide as the service sent it: pending, or for a reported one, still live. By the
 /// queue's row: the revision itself is never "reported", it keeps the kind it was sent as.
 pub(super) fn reviewable(row: &QueueItem, status: &str) -> bool {
@@ -75,10 +85,9 @@ pub(super) fn left_queue(q: &Queue, revision: i64) -> bool {
 
 /// A refusal or a failure, as a translation key.
 pub(super) fn error_key(code: &str) -> &'static str {
-    if is_gone(code) {
-        return "review.err_gone";
-    }
     match code {
+        "stale" => "review.err_stale",
+        code if is_gone(code) => "review.err_gone",
         "unauthorized" => "review.err_signed_out",
         "forbidden" => "review.err_forbidden",
         "banned" => "review.err_banned",
@@ -384,6 +393,7 @@ mod tests {
             created_at: 0,
             reports: 0,
             reviewing: None,
+            versions: 0,
         }
     }
 
@@ -433,7 +443,14 @@ mod tests {
         assert!(left_queue(&q, 4), "within the first page and not listed");
         assert!(!left_queue(&q, 3), "still listed");
         assert!(!left_queue(&q, 11), "past the first page: unknown");
-        assert_eq!(error_key("stale"), "review.err_gone");
+        assert_eq!(error_key("stale"), "review.err_stale");
+        assert_eq!(error_key("not_reviewable"), "review.err_gone");
+        // Two people sent the same song: told by the service, or counted here.
+        let other = QueueItem { revision: 9, ..item(1) };
+        assert_eq!(versions(&item(1), &[item(1), other.clone()]), 2);
+        assert_eq!(versions(&QueueItem { versions: 3, ..item(1) }, &[item(1)]), 3);
+        assert_eq!(versions(&item(1), &[item(1)]), 1);
+        assert_eq!(versions(&reported, &[reported.clone(), other]), 1, "a live one has no rival");
         assert_eq!(error_key("boom"), "review.err_unavailable");
     }
 
