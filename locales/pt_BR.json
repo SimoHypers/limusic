@@ -778,7 +778,7 @@
 			"description_native": "Um reprodutor de música bonito, rápido e leve para computadores, renderizado nativamente na GPU.",
 			"downloading": "Baixando {percent}%",
 			"back_classic": "Voltar ao aplicativo clássico",
-			"back_classic_hint": "O aplicativo que você usava antes desta versão beta, com sua conta, biblioteca e configurações intactas. Você pode experimentar a versão beta novamente pelas configurações.",
+			"back_classic_hint": "O aplicativo que você usava antes da versão 2.0, com sua conta, biblioteca e configurações intactas. Você pode experimentar a versão 2.0 novamente pelas configurações.",
 			"back_classic_button": "Voltar",
 			"back_classic_confirm": "Voltar ao aplicativo clássico?",
 			"back_classic_confirm_desc": "O Limusic fecha e o aplicativo clássico abre em seu lugar. Nada do seu perfil é perdido.",
