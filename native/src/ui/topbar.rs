@@ -299,7 +299,7 @@ fn place(room: (f32, f32), window_w: f32) -> Option<(f32, f32)> {
 const PANEL_MIN: f32 = 400.;
 
 /// A key as a keycap: a raised edge at the bottom, the label centred on it.
-fn keycap(label: &str, fg: Hsla, muted: Hsla) -> gpui::Div {
+pub(super) fn keycap(label: &str, fg: Hsla, muted: Hsla) -> gpui::Div {
     div()
         .h(px(18.))
         .min_w(px(18.))
@@ -455,8 +455,8 @@ impl Render for TopSearch {
             .into_any_element()
         } else {
             // Ctrl+K (Cmd+K): the palette, which searches from anywhere.
-            let keys: &[&str] =
-                if cfg!(target_os = "macos") { &["⌘", "K"] } else { &["Ctrl", "K"] };
+            let keys = super::keys::current("secondary-k", cx).map(|k| super::keys::caps(&k));
+            let keys = keys.unwrap_or_default();
             motion::hovered("title-palette-key", move |h, _, _| {
                 let el = div()
                     .id("title-palette-key")

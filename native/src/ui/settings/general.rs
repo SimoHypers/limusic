@@ -104,7 +104,7 @@ impl Settings {
         }
         vec![
             // The shortcuts list has no other way in from the chrome but its key.
-            Section::bare(keys::settings_chip()),
+            Section::bare(keys::settings_chip(cx)),
             Section::new("settings.sections.language", vec![language]),
             Section::new(
                 "settings.sections.activity",

@@ -54,6 +54,7 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
                 Some("settings.hotkeys.osd_hint"),
                 Some("settings.hotkeys.enable"),
             ),
+            ("settings.hotkeys.in_app", Some("settings.hotkeys.in_app_hint"), None),
         ],
     ),
     (

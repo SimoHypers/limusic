@@ -7,8 +7,7 @@ use std::sync::Arc;
 
 use gpui::{
     div, prelude::*, px, relative, size, Anchor, AnyView, ClickEvent, Context, ElementId, Entity,
-    FontWeight, Hsla, Keystroke, MouseButton, Pixels, ScrollEvent, ScrollSource, Task,
-    Transformation, Window,
+    FontWeight, Hsla, MouseButton, Pixels, ScrollEvent, ScrollSource, Task, Transformation, Window,
 };
 use gpui_base::Easing;
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -366,7 +365,8 @@ fn bare(
 
 /// `el` with a tooltip saying what it does and, beside the words, the key that does it from
 /// anywhere (`keys` in GPUI's form, `secondary` being ⌘ on macOS and Ctrl elsewhere), drawn as the
-/// kit's key chip: the shortcuts are found where they are used (D72).
+/// kit's key chip: the shortcuts are found where they are used (D72). `keys` names the shortcut by
+/// the keys it comes with; the chip shows the ones the user gave it (`keys::current`).
 pub(super) fn hint(
     id: &'static str,
     label: String,
@@ -375,7 +375,7 @@ pub(super) fn hint(
 ) -> gpui::Stateful<gpui::Div> {
     div().id(id).flex_none().child(el).tooltip(move |window, cx| {
         Tooltip::new(label.clone())
-            .key_binding(keys.and_then(|k| Keystroke::parse(k).ok()).map(Kbd::new))
+            .key_binding(keys.and_then(|k| super::keys::current(k, cx)).map(Kbd::new))
             .build(window, cx)
     })
 }

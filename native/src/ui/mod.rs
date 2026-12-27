@@ -182,6 +182,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     shortcuts::init(&state, cx);
     folders::init(&state, cx);
     hotkeys::init(&state, cx);
+    keys::load(&state, cx);
     zoom::init(cx);
 
     let bounds = Bounds::centered(None, zoom::first_size(cx), cx);

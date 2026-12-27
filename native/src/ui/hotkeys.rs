@@ -395,7 +395,7 @@ pub fn combo_of(k: &gpui::Keystroke) -> Option<String> {
     out.parse::<global_hotkey::hotkey::HotKey>().ok().map(|_| out)
 }
 
-fn capital(s: &str) -> String {
+pub(super) fn capital(s: &str) -> String {
     let mut c = s.chars();
     c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }
@@ -462,6 +462,10 @@ pub(super) fn on_news(news: News, cx: &mut App) {
 /// Run `a`, as the in-app shortcut for it does, then say so: the settings row lights while Settings
 /// is open, and the card shows it while no Limusic window has focus.
 pub fn fire(a: Action, cx: &mut App) {
+    // The shortcuts' list waits for keys, and the system took these before the window saw them.
+    if keys::heard_global(a, cx) {
+        return;
+    }
     let e = entity(cx);
     // A key held in Settings' recorder is a new combination, not a press.
     if e.read(cx).recording.is_some() {

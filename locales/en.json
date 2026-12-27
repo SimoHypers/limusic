@@ -1251,7 +1251,9 @@
 			"altgr_clash": "On some keyboards Ctrl+Alt with a letter types a character. Add Shift, or use another key, if it stops typing in other apps.",
 			"copy_all": "Copy all for hyprland.lua",
 			"cancel_hint": "Esc cancels, Backspace takes the key off.",
-			"try_it": "Press any hotkey: its row lights up here."
+			"try_it": "Press any hotkey: its row lights up here.",
+			"in_app": "Keys inside Limusic",
+			"in_app_hint": "The arrows, Space and the other keys that work in the Limusic window. You can change those too."
 		},
 		"data": {
 			"backup_export": "Back up your data",
@@ -1548,6 +1550,9 @@
 		"shortcuts": {
 			"title": "Keyboard shortcuts",
 			"reopen_hint": "{key} brings this back at any time.",
+			"change_hint": "Click a shortcut to change it.",
+			"press_key": "Press the new keys…",
+			"is_global": "Those keys are your global hotkey for \"{action}\". Change that one in Settings › Global Hotkeys, or pick other keys.",
 			"group_playback": "Playback",
 			"group_general": "General",
 			"play_pause": "Play or pause",
