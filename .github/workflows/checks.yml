@@ -46,6 +46,10 @@ jobs:
       - name: cargo fmt --all --check
         run: cargo fmt --all --check
 
+      - name: The bots' scripts
+        if: always()
+        run: node --test .github/scripts/*.test.cjs
+
       - name: How to fix
         if: failure()
         run: |

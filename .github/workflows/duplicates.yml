@@ -1,0 +1,66 @@
+name: Similar reports
+
+# Points a new bug report or idea at earlier ones like it, so people upvote or add to those instead
+# of splitting the talk. It only comments: closing as a duplicate stays a person's call.
+
+on:
+  issues:
+    types: [opened]
+  discussion:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: write
+  discussions: write
+
+jobs:
+  look:
+    # The maintainer opens issues for ideas on purpose.
+    if: >-
+      (github.event.issue || github.event.discussion).author_association != 'OWNER'
+      && (github.event_name == 'issues' || github.event.discussion.category.slug == 'ideas')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const { similar } = require('./.github/scripts/duplicates.cjs');
+            const item = context.payload.issue || context.payload.discussion;
+
+            // Open ones, and what was fixed or built in the last two months.
+            const since = new Date(Date.now() - 60 * 864e5).toISOString();
+            const issues = (await github.paginate(github.rest.issues.listForRepo, { ...context.repo, state: 'all', per_page: 100 }))
+              .filter(i => !i.pull_request && (i.state === 'open' || (i.state_reason === 'completed' && i.closed_at > since)));
+            const ideas = [];
+            for (let after = null, more = true; more;) {
+              const { repository: { discussions: page } } = await github.graphql(
+                `query($owner: String!, $repo: String!, $after: String) { repository(owner: $owner, name: $repo) {
+                  discussions(first: 100, after: $after) { pageInfo { hasNextPage endCursor }
+                    nodes { number title body closed closedAt stateReason category { slug } } } } }`,
+                { ...context.repo, after });
+              ideas.push(...page.nodes.filter(d => d.category.slug !== 'announcements'
+                && (!d.closed || (d.stateReason === 'RESOLVED' && d.closedAt > since))));
+              ({ hasNextPage: more, endCursor: after } = page.pageInfo);
+            }
+
+            const found = similar(item, [...issues, ...ideas]);
+            core.info(found.map(f => `#${f.item.number} ${f.score.toFixed(2)}`).join('\n') || 'nothing like it');
+            if (!found.length) return;
+
+            const one = found.length === 1;
+            const body = [
+              one ? 'This one looks similar:' : 'These look similar:',
+              found.map(f => `- #${f.item.number}`).join('\n'),
+              `If ${one ? "it's" : "one of them is"} the same thing, an upvote or a comment there helps more than a second post. If not, ignore this, someone will read yours either way.`,
+            ].join('\n\n');
+            if (context.payload.issue) {
+              await github.rest.issues.createComment({ ...context.repo, issue_number: item.number, body });
+            } else {
+              await github.graphql('mutation($id: ID!, $body: String!) { addDiscussionComment(input: { discussionId: $id, body: $body }) { comment { id } } }',
+                { id: item.node_id, body });
+            }
