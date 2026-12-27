@@ -3625,7 +3625,7 @@ times a second on any screen, and at 120 Hz every other frame showed nothing new
 steps on the frame). Elsewhere an 8 ms clock beside a 60, 144 or 165 Hz screen gives one frame two steps and the next one none.
 **At a list's end** nothing is drawn, and a glide still has to run out. `on_next_frame` asks the system for a frame by itself, drawn or
 not, so the timer that was there for this is not needed.
-**A window that closes** takes its callbacks along: state kept outside it (the wheel's `GLIDE`) starts over when another window's comes.
+**A window that closes** takes its callbacks along: state kept outside it (the wheel's `GLIDE`) starts over when another window's comes, under a new number, so a callback still waiting in the first window stops instead of stepping twice.
 **Still on timers:** what is slower than a frame on purpose (the seek fill, Home's light, the wave, the marquee: D58, D102).
 
 ### D199. What moves while a song plays shares the seek bar's frames (2026-12-27, #1056)

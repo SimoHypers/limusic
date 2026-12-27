@@ -680,7 +680,7 @@ fn push(
     let start = GLIDE.with_borrow_mut(|g| {
         // The other window may have closed with its glide still running.
         if g.win != win {
-            *g = Glide { win, ..Default::default() };
+            *g = Glide { win, run: g.run + 1, ..Default::default() };
         }
         // A turn of the wheel the other way drops what was still to come.
         if g.left.y.signum() != by.y.signum() {
@@ -691,10 +691,10 @@ fn push(
         g.at = at;
         g.modifiers = modifiers;
         g.snap = snap;
-        !std::mem::replace(&mut g.running, true)
+        (!std::mem::replace(&mut g.running, true)).then_some(g.run)
     });
-    if start {
-        glide(window);
+    if let Some(run) = start {
+        glide(run, window);
     }
 }
 
@@ -706,6 +706,8 @@ struct Glide {
     at: gpui::Point<Pixels>,
     modifiers: gpui::Modifiers,
     win: Option<AnyWindowHandle>,
+    /// Bumped when another window takes over, so the steps left in the last one stop.
+    run: u64,
     /// All of it in the next step (reduced motion).
     snap: bool,
     running: bool,
@@ -726,11 +728,11 @@ const GLIDE_TAU: f32 = 0.045;
 const COAST_TAU: f32 = 0.25;
 
 /// Steps what the wheel asked for out as pixel scrolls, one a frame.
-fn glide(window: &Window) {
-    each_frame(window, |dt, window, cx| {
+fn glide(run: u64, window: &Window) {
+    each_frame(window, move |dt, window, cx| {
         let step = GLIDE.with_borrow_mut(|g| {
             // The wheel has turned over another window since, and what is left is that one's.
-            if g.win != Some(window.window_handle()) {
+            if g.run != run {
                 return None;
             }
             let mut take = g.step(dt);
