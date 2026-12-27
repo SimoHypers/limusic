@@ -1398,7 +1398,7 @@ impl Render for HomePage {
         // Room under the last row for the player bar's card, which floats over the page (D72).
         list(self.list.clone(), cx.processor(|this, ix, window, cx| this.row(ix, window, cx)))
             .size_full()
-            .pb(px(super::BAR_H))
+            .pb(px(super::bar_h()))
     }
 }
 

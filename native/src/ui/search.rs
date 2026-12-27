@@ -1160,7 +1160,7 @@ impl Render for SearchPage {
                     cx.processor(|this, ix, window, cx| this.row(ix, window, cx)),
                 )
                 .size_full()
-                .pb(px(super::BAR_H + select::BAR_ROOM * self.boxes)),
+                .pb(px(super::bar_h() + select::BAR_ROOM * self.boxes)),
             )
             .child(
                 div()

@@ -1984,7 +1984,7 @@ impl Render for Sidebar {
             list(self.list.clone(), cx.processor(|this, ix, window, cx| this.row(ix, window, cx)))
                 .size_full()
                 // On a narrow window the player bar's card spans the sidebar's foot (D72).
-                .pb(px(super::BAR_H));
+                .pb(px(super::bar_h()));
         let foot =
             if self.now.0 { super::bar::under_card(0., width(window), window, cx) } else { 0. };
         let root = div().id("sidebar").size_full().bg(bg).border_color(border);

@@ -49,7 +49,33 @@ pub struct PlayerBar {
     karaoke_dot: super::karaoke::Dot,
 }
 
-/// The card: its height, the air left above it in [`super::BAR_H`], and its margin from the
+thread_local! {
+    /// The bar sits in its own row at the window's foot instead of floating over the page (D201).
+    /// Whole pages and panels leave room for it, so it is read where the layout is, like the
+    /// folded sidebar.
+    static DOCKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+pub(super) const DOCKED_KEY: &str = "native_bar_docked";
+
+pub(super) fn docked() -> bool {
+    DOCKED.get()
+}
+
+pub(super) fn dock(on: bool) {
+    DOCKED.set(on);
+}
+
+/// What the docked bar's row takes off the window's height, for what is measured against the
+/// window rather than the page.
+pub(super) fn docked_h() -> f32 {
+    if docked() {
+        CARD_H
+    } else {
+        0.
+    }
+}
+
+/// The card: its height, the air left above it in [`super::bar_h`], and its margin from the
 /// window's foot (and from its sides when it spans the window).
 pub(super) const CARD_H: f32 = 68.;
 pub(super) const CARD_TOP: f32 = 8.;
@@ -100,8 +126,11 @@ pub(super) fn card_box(w: f32, beside: f32) -> (f32, f32, bool) {
     (((w - width) / 2.).round(), width, false)
 }
 
-/// [`card_box`] for the window and the columns now open.
+/// [`card_box`] for the window and the columns now open; docked, the window's whole width.
 pub(super) fn card_now(window: &Window, cx: &gpui::App) -> (f32, f32, bool) {
+    if docked() {
+        return (0., f32::from(window.viewport_size().width), true);
+    }
     let beside = super::now::beside(cx.global::<nav::Ui>().panels.read(cx), window);
     card_box(f32::from(window.viewport_size().width), beside)
 }
@@ -136,12 +165,15 @@ fn episode_keeps(card_w: f32) -> (bool, bool) {
 }
 
 /// The room a panel or column from `x0` to `x1` leaves at its foot so nothing in it ends under
-/// the card: [`super::BAR_H`] where the card is over it, else none. Its background still runs to
-/// the window's foot, under the card.
+/// the card: [`super::bar_h`] where the card is over it, else none. Its background still runs to
+/// the window's foot, under the card. Docked, the bar is over nothing.
 pub(super) fn under_card(x0: f32, x1: f32, window: &Window, cx: &gpui::App) -> f32 {
+    if docked() {
+        return 0.;
+    }
     let (x, w, _) = card_now(window, cx);
     if x < x1 && x + w > x0 {
-        super::BAR_H
+        super::bar_h()
     } else {
         0.
     }
@@ -646,6 +678,7 @@ impl Render for PlayerBar {
         let (fg, muted, danger) = (theme.foreground, theme.muted_foreground, theme.danger);
         let (primary, on_primary, wash) =
             (theme.primary, theme.primary_foreground, theme.muted.opacity(0.6));
+        let border = theme.border;
         let card = Hsla { a: 1., ..theme::extra(cx).card };
         let pb = self.playback.read(cx);
         let q = self.queue.read(cx);
@@ -1289,30 +1322,37 @@ impl Render for PlayerBar {
             .items_center()
             .gap_4()
             .px_3()
-            // Material You's bar (`[data-player-bar]`, D130): 24px round, no edge.
-            .map(|d| match theme::extra(cx).material {
-                true => d.rounded(px(24.)).border_1().border_color(gpui::transparent_black()),
-                false => {
+            // Docked, it is a row of the window with a rule over it. Material You's bar
+            // (`[data-player-bar]`, D130): 24px round, no edge.
+            .map(|d| match (docked(), theme::extra(cx).material) {
+                (true, true) => d,
+                (true, false) => d.border_t_1().border_color(border),
+                (false, true) => {
+                    d.rounded(px(24.)).border_1().border_color(gpui::transparent_black())
+                }
+                (false, false) => {
                     d.rounded(theme::radius_2xl()).border_1().border_color(primary.opacity(EDGE))
                 }
             })
             .bg(card)
-            .shadow(vec![
-                gpui::BoxShadow {
-                    color: gpui::black().opacity(0.16),
-                    offset: gpui::point(px(0.), px(2.)),
-                    blur_radius: px(4.),
-                    spread_radius: px(0.),
-                    inset: false,
-                },
-                gpui::BoxShadow {
-                    color: gpui::black().opacity(0.4),
-                    offset: gpui::point(px(0.), px(12.)),
-                    blur_radius: px(32.),
-                    spread_radius: px(0.),
-                    inset: false,
-                },
-            ])
+            .when(!docked(), |d| {
+                d.shadow(vec![
+                    gpui::BoxShadow {
+                        color: gpui::black().opacity(0.16),
+                        offset: gpui::point(px(0.), px(2.)),
+                        blur_radius: px(4.),
+                        spread_radius: px(0.),
+                        inset: false,
+                    },
+                    gpui::BoxShadow {
+                        color: gpui::black().opacity(0.4),
+                        offset: gpui::point(px(0.), px(12.)),
+                        blur_radius: px(32.),
+                        spread_radius: px(0.),
+                        inset: false,
+                    },
+                ])
+            })
             .when(empty_click, |d| d.on_click(self.panels(|p| p.set_player(!p.player))))
             .child(track)
             .child(center)

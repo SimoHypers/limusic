@@ -313,7 +313,7 @@ impl Render for TeamPage {
             .mx_auto()
             .px_8()
             .pt_6()
-            .pb(px(super::BAR_H + 24.))
+            .pb(px(super::bar_h() + 24.))
             .flex()
             .flex_col()
             .gap_6()

@@ -1146,6 +1146,8 @@
 			"hide_liked_hint": "Keeps Liked Music out of the sidebar, Library and Home. Liking a song still saves it there.",
 			"hide_on_repeat": "Hide On Repeat",
 			"hide_on_repeat_hint": "Keeps On Repeat out of the sidebar, Library and Home.",
+			"docked_bar": "Docked player bar",
+			"docked_bar_hint": "Fixes the player bar to the bottom of the window, across its whole width. Off, it floats over the page.",
 			"bars": "Sidebar and top bar",
 			"bars_hint": "Choose the links, icons and library sections they show, and in what order.",
 			"sidebar_customize": "Customize",

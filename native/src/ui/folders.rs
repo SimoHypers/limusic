@@ -1490,7 +1490,7 @@ impl Render for FolderPage {
         }
         list(self.list.clone(), cx.processor(|this, ix, window, cx| this.row(ix, window, cx)))
             .size_full()
-            .pb(px(super::BAR_H))
+            .pb(px(super::bar_h()))
     }
 }
 

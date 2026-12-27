@@ -3953,7 +3953,7 @@ impl Render for DetailPage {
                     }),
                 )
                 .size_full()
-                .pb(px(super::BAR_H)),
+                .pb(px(super::bar_h())),
             )
             .children(pinned)
             .children(self.watch_picks(cx))

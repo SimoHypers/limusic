@@ -34,7 +34,7 @@ use super::widgets::*;
 use super::{
     bar, engine, motion, room, video, CoverLyric, LyricsView, Models, Panels, QueueList, Tab,
 };
-use super::{BAR_H, PANEL_W};
+use super::{bar_h, PANEL_W};
 use crate::i18n::t;
 use crate::model::{Playback, Queue};
 use crate::theme;
@@ -142,7 +142,7 @@ pub(super) fn art_side(window: &Window, p: &Panels) -> f32 {
     }
     let width = view - column - 2. * stage_pad(window);
     // The titlebar, the bar, the stage's `pt-4 pb-6`, and the 40px row with the way out.
-    let height = h - TITLE_H - BAR_H - 16. - 24. - 40.;
+    let height = h - TITLE_H - super::bar::docked_h() - bar_h() - 16. - 24. - 40.;
     width.min(height - 176.).min(704.).max(120.)
 }
 
@@ -161,7 +161,7 @@ pub(super) fn video_w(window: &Window, p: &Panels) -> f32 {
         return room.min((h - 176.) * 0.85 * 16. / 9.).max(160.);
     }
     let width = view - column - 2. * stage_pad(window);
-    let height = h - TITLE_H - BAR_H - 16. - 24. - 40.;
+    let height = h - TITLE_H - super::bar::docked_h() - bar_h() - 16. - 24. - 40.;
     width.min((height - 176.) * 16. / 9.).clamp(160., 1280.)
 }
 
@@ -200,7 +200,7 @@ pub(super) fn view(
                 .flex_1()
                 .flex()
                 .flex_col()
-                .pb(px(BAR_H))
+                .pb(px(bar_h()))
                 .child(stage.cached(StyleRefinement::default().flex_1().min_h_0().w_full()))
                 .into_any_element()
         });
@@ -249,7 +249,7 @@ pub(super) fn view(
         let wide = video::videos(cx).read(cx).on_stage(pb.now.as_ref());
         // The player bar's card floats over the view's foot: the room runs under it, the picture
         // and the words stop above it (D72).
-        root.justify_center().pl(px(x)).pr(px(x + under)).pt(px(y)).pb(px(y + BAR_H)).child(
+        root.justify_center().pl(px(x)).pr(px(x + under)).pt(px(y)).pb(px(y + bar_h())).child(
             div()
                 .relative()
                 .flex()

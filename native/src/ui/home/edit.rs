@@ -412,7 +412,7 @@ impl HomePage {
         let Some((y, top, at)) = self.edit.as_ref().and_then(|e| e.held) else { return };
         let view = self.list.viewport_bounds();
         let (upper, lower) =
-            (f32::from(view.top()), f32::from(view.bottom()) - super::super::BAR_H);
+            (f32::from(view.top()), f32::from(view.bottom()) - super::super::bar_h());
         let step = if y < upper + EDGE {
             -MOST_STEP * ((upper + EDGE - y) / EDGE).min(1.)
         } else if y > lower - EDGE {
