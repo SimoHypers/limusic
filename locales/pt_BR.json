@@ -834,7 +834,7 @@
 			"button_app": "Obter Limusic",
 			"button_off": "Nada",
 			"preview": "Prévia",
-			"preview_live": "Está tocando",
+			"preview_live": "Tocando agora",
 			"preview_sample": "Música de exemplo",
 			"preview_paused": "Pausado, por isso não aparece no seu perfil no momento. Ative \"Mostrar quando pausado\" para mantê-lo visível.",
 			"reset": "Redefinir para o padrão",
@@ -1706,7 +1706,9 @@
 		"offline_title": "Sem conexão",
 		"offline_body": "O Limusic não consegue acessar o YouTube Music. Verifique sua conexão com a internet e tente novamente.",
 		"generic_title": "Algo deu errado",
-		"streams_unreachable": "Os servidores de áudio do YouTube não responderam. Verifique sua conexão, VPN ou firewall e, em seguida, clique em Tocar."
+		"streams_unreachable": "Os servidores de áudio do YouTube não responderam. Verifique sua conexão, VPN ou firewall e, em seguida, clique em Tocar.",
+		"not_offered": "O YouTube Music parece estar indisponível no local de onde você está se conectando, provavelmente devido ao seu país ou ao uso de uma VPN.",
+		"not_offered_skip": "O YouTube Music parece não estar disponível aqui, provavelmente devido ao seu país ou ao uso de uma VPN. {title} foi pulado."
 	},
 	"search": {
 		"recent": "Buscas recentes",
@@ -1867,7 +1869,7 @@
 		"show_more": "Mostrar mais",
 		"show_less": "Mostrar menos",
 		"vote": "Seu voto",
-		"like": "Curtir",
+		"like": "Gostei",
 		"remove_like": "Remover curtida",
 		"dislike": "Não gostei",
 		"remove_dislike": "Remover \"Não gostei\"",
@@ -2577,7 +2579,7 @@
 		"title": "Recap {year}",
 		"close": "Fechar Recap",
 		"previous": "Anterior",
-		"next": "Próximo",
+		"next": "Próxima",
 		"go_to": "Slide {n}",
 		"sound_on": "Tocar a trilha sonora",
 		"sound_off": "Silenciar a trilha sonora",
