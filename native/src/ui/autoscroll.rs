@@ -6,8 +6,6 @@
 //! It scrolls by sending pixel wheel steps where the pointer is, the way `motion::smooth_wheel`
 //! hands out a wheel notch, so every scroller in the window works without knowing about it.
 
-use std::time::{Duration, Instant};
-
 use gpui::{
     anchored, canvas, deferred, div, point, px, Context, CursorStyle, DispatchPhase, Hsla,
     IntoElement, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
@@ -26,7 +24,7 @@ const MARK: f32 = 32.;
 #[derive(Default)]
 pub struct AutoScroll {
     on: Option<On>,
-    /// Bumped on every start, so a clock left from an earlier run stops on its next tick.
+    /// Bumped on every start, so the steps of an earlier run stop at the next frame.
     run: u64,
 }
 
@@ -75,62 +73,47 @@ impl AutoScroll {
         }
     }
 
-    /// Steps the scroll on a 120 Hz clock of its own, like `motion::smooth_wheel`: frames stop
-    /// coming once a list hits its end, and the pointer may rest while it scrolls.
-    fn clock(&self, run: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let win = window.window_handle();
-        cx.spawn(async move |this, cx| {
-            let mut last = Instant::now();
-            loop {
-                cx.background_executor().timer(Duration::from_millis(8)).await;
-                let dt = last.elapsed().as_secs_f32();
-                last = Instant::now();
-                let going = win.update(cx, |_, window, cx| {
-                    let Some(on) =
-                        this.read_with(cx, |s, _| s.on.filter(|_| s.run == run)).ok().flatten()
-                    else {
-                        return false;
-                    };
-                    if !window.is_window_active() {
-                        let _ = this.update(cx, |s, cx| s.stop(cx));
-                        return false;
-                    }
-                    let at = window.mouse_position();
-                    let d = at - on.origin;
-                    let (vx, vy) = (speed(d.x.into()), speed(d.y.into()));
-                    let cursor = cursor(vx, vy);
-                    if cursor != on.cursor {
-                        let _ = this.update(cx, |s, cx| {
-                            if let Some(on) = &mut s.on {
-                                on.cursor = cursor;
-                                cx.notify();
-                            }
-                        });
-                    }
-                    if vx != 0. || vy != 0. {
-                        // shortcut: a step with no vertical part is read as a vertical one by a
-                        // scroller that only goes up and down, so a sideways drag would scroll the
-                        // page; a hair of vertical keeps it on its own axis.
-                        let vy = if vy == 0. { 1e-4 } else { vy };
-                        window.dispatch_event(
-                            gpui::PlatformInput::Scroll(ScrollEvent {
-                                position: at,
-                                delta: ScrollDelta::Pixels(point(px(-vx * dt), px(-vy * dt))),
-                                modifiers: window.modifiers(),
-                                touch_phase: TouchPhase::Moved,
-                                source: gpui::ScrollSource::Pointer,
-                            }),
-                            cx,
-                        );
-                    }
-                    true
-                });
-                if !going.unwrap_or(false) {
-                    break;
-                }
+    /// Steps the scroll once a frame, like `motion::smooth_wheel`, for as long as this run lasts:
+    /// the pointer may rest while it scrolls.
+    fn clock(&self, run: u64, window: &Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        motion::each_frame(window, move |dt, window, cx| {
+            let on = this.read_with(cx, |s, _| s.on.filter(|_| s.run == run)).ok().flatten();
+            let Some(on) = on else { return false };
+            if !window.is_window_active() {
+                let _ = this.update(cx, |s, cx| s.stop(cx));
+                return false;
             }
-        })
-        .detach();
+            let at = window.mouse_position();
+            let d = at - on.origin;
+            let (vx, vy) = (speed(d.x.into()), speed(d.y.into()));
+            let cursor = cursor(vx, vy);
+            if cursor != on.cursor {
+                let _ = this.update(cx, |s, cx| {
+                    if let Some(on) = &mut s.on {
+                        on.cursor = cursor;
+                        cx.notify();
+                    }
+                });
+            }
+            if vx != 0. || vy != 0. {
+                // shortcut: a step with no vertical part is read as a vertical one by a scroller
+                // that only goes up and down, so a sideways drag would scroll the page; a hair of
+                // vertical keeps it on its own axis.
+                let vy = if vy == 0. { 1e-4 } else { vy };
+                window.dispatch_event(
+                    gpui::PlatformInput::Scroll(ScrollEvent {
+                        position: at,
+                        delta: ScrollDelta::Pixels(point(px(-vx * dt), px(-vy * dt))),
+                        modifiers: window.modifiers(),
+                        touch_phase: TouchPhase::Moved,
+                        source: gpui::ScrollSource::Pointer,
+                    }),
+                    cx,
+                );
+            }
+            true
+        });
     }
 }
 

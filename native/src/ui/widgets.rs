@@ -388,7 +388,8 @@ impl Scroll {
     /// title scrolls its passes once a track, not each time the window comes back. Every frame
     /// repaints the whole window on the GPU (a tester's integrated graphics sat at 70% while a
     /// title scrolled at the refresh rate), so the line lands on whole screen pixels and asks for
-    /// its next frame when it has moved one.
+    /// its next frame when it has moved one of the layout's: at 2x a screen pixel is half of that,
+    /// and asked for twice the frames, each four times the size (D199).
     fn advance(&self, key: u64, text_w: f32, window: &mut Window, cx: &App) -> f32 {
         let pass = (text_w + MARQUEE_GAP) / MARQUEE_SPEED;
         let now = Instant::now();
@@ -409,7 +410,7 @@ impl Scroll {
         let scale = window.scale_factor();
         if window.is_visible() && !self.queued.replace(true) {
             let (view, queued) = (window.current_view(), self.queued.clone());
-            let step = Duration::from_secs_f32(1. / (MARQUEE_SPEED * scale));
+            let step = Duration::from_secs_f32(1. / MARQUEE_SPEED);
             window
                 .spawn(cx, async move |cx| {
                     cx.background_executor().timer(step).await;

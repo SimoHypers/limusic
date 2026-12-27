@@ -64,6 +64,13 @@ pub struct Tick;
 
 impl gpui::EventEmitter<Tick> for Playback {}
 
+/// The seek bar moves with the song: its clock's step, about ten a second (Material You's wave has
+/// a quicker one). Every frame repaints the window, so what else moves slowly while music plays
+/// (Home's light) steps on this, not on a clock of its own that asks for frames in between (D199).
+pub struct Beat;
+
+impl gpui::EventEmitter<Beat> for Playback {}
+
 /// `f` on each position tick of `pb`, for the life of the view.
 pub fn on_tick<V: 'static>(
     pb: &gpui::Entity<Playback>,

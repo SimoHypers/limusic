@@ -165,7 +165,9 @@ the pinned crate.
    pointer, and anything that animates continuously is its own small view the shell draws beside
    or above the page, never inside it (D30, D44). Every frame repaints the whole window on the
    GPU, so a slow, long motion (a marquee, a drift) asks for its next frame when it has moved a
-   screen pixel or at a fixed tick, never `request_animation_frame` for as long as it runs (D102).
+   layout pixel or at a fixed tick, never `request_animation_frame` for as long as it runs (D102).
+   What moves while a song plays steps on `model::Beat`, in the seek bar's frames, with no timer of
+   its own (D199).
 3. **Card and row hovers go through the hover layer** (D24, D25): the surface calls
    `hover::report(el, key, draw)` and draws its face at rest from the same function that draws the
    lit copy. The resting surface holds no kit control and no `.hover()` style. Its margin goes on
@@ -365,6 +367,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **`window.refresh()` makes every view draw again next frame, `AnyView::cached` ones too**, and an
   `on_next_frame` callback runs at the start of the next frame, before it draws. A callback
   registered inside another one therefore runs after that frame has drawn (the cover sweep, D51).
+- **What scrolls or slides by itself steps in `motion::each_frame`, never on a timer of a few ms**
+  (D198): Windows rounds timers up to 15.6 ms, so an 8 ms loop runs at 64 a second there whatever the
+  screen does.
 - **After freeing big buffers (frames, GL contexts), call `malloc_trim(0)` on glibc.** Without it
   the process grew about 40 MB per video and never shrank (D44).
 - **A menu entry with an icon never draws its tick on the left**, the kit's default side: the icon

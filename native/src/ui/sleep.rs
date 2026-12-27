@@ -301,7 +301,8 @@ pub struct Panel {
     slider: Entity<SliderState>,
     /// The slider is held: the head reads where it would land.
     held: bool,
-    _glide: Option<Task<()>>,
+    /// The glide under way, by when it began.
+    glide: Option<Instant>,
     _tick: Task<()>,
     _subs: [Subscription; 2],
 }
@@ -316,7 +317,7 @@ impl Panel {
             cx.subscribe_in(&slider, window, |this, _, ev: &SliderEvent, window, cx| match ev {
                 SliderEvent::Change(_) => {
                     this.held = true;
-                    this._glide = None;
+                    this.glide = None;
                     cx.notify();
                 }
                 SliderEvent::Release(v) => {
@@ -332,7 +333,7 @@ impl Panel {
                 return;
             }
         });
-        Panel { slider, held: false, _glide: None, _tick: tick, _subs: subs }
+        Panel { slider, held: false, glide: None, _tick: tick, _subs: subs }
     }
 
     /// Where the slider rests: the minutes left, or its start with none counted.
@@ -351,23 +352,27 @@ impl Panel {
         }
         let (from, to) = (self.slider.read(cx).value().start(), Self::rest(cx));
         if (to - from).abs() < 0.5 || motion::still(cx) {
-            self._glide = None;
+            self.glide = None;
             self.slider.update(cx, |s, cx| s.set_value(to, window, cx));
             return;
         }
         let (since, dur, easing) = (Instant::now(), motion::slow(cx), motion::moving(cx));
-        self._glide = Some(cx.spawn_in(window, async move |this, cx| loop {
+        self.glide = Some(since);
+        let this = cx.weak_entity();
+        motion::each_frame(window, move |_, window, cx| {
             let p = (since.elapsed().as_secs_f32() / dur.as_secs_f32()).min(1.);
             let at = motion::lerp(from, to, easing.sample(p));
-            let moved = this.update_in(cx, |this, window, cx| {
+            let moved = this.update(cx, |this, cx| {
+                // Held, or on its way somewhere else since.
+                if this.glide != Some(since) {
+                    return false;
+                }
                 this.slider.update(cx, |s, cx| s.set_value(at, window, cx));
                 cx.notify();
+                true
             });
-            if moved.is_err() || p >= 1. {
-                return;
-            }
-            cx.background_executor().timer(Duration::from_millis(8)).await;
-        }));
+            moved.unwrap_or(false) && p < 1.
+        });
     }
 
     /// The time left in big type and when that is, over the playing cover's light, and the slider.

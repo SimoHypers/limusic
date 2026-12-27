@@ -508,7 +508,6 @@ impl SeekRow {
         // seek made elsewhere while paused moves the fill only through them.
         let follow = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             this.steer(window, cx);
-            this.coast(window, cx);
             cx.notify();
         };
         cx.observe_in(&playback, window, move |this, _, window, cx| follow(this, window, cx))
@@ -545,26 +544,42 @@ impl SeekRow {
         SeekRow { state, playback, seek, seeking: false, hovered: false, coast: None, wave }
     }
 
-    /// Runs the fill's clock while the song plays and has a length, and stops it otherwise: a
-    /// paused bar asks for no frames.
+    /// Puts the seek where the song is and runs the fill's clock on from here while it plays: a
+    /// position tick takes a step's place, not a frame between two. A paused bar asks for none.
+    /// A live station has no fill to move, only its [`Beat`](crate::model::Beat) to give.
     fn steer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        const LIVE: std::time::Duration = std::time::Duration::from_millis(100);
         let pb = self.playback.read(cx);
-        if !(pb.playing && pb.duration > 0. && !pb.live) || theme::extra(cx).material {
-            self.coast = None;
-        } else if self.coast.is_none() {
-            self.coast = Some(cx.spawn_in(window, async move |this, cx| loop {
-                let Ok(wait) = this.update_in(cx, |this, window, cx| this.coast(window, cx)) else {
-                    break;
-                };
-                cx.background_executor().timer(wait).await;
-            }));
+        let fills = pb.duration > 0. && !pb.live;
+        let runs = pb.playing && !theme::extra(cx).material;
+        let mut wait = self.coast(window, cx);
+        if !fills {
+            wait = LIVE;
         }
+        self.coast = runs.then(|| {
+            cx.spawn_in(window, async move |this, cx| loop {
+                cx.background_executor().timer(wait).await;
+                let step = this.update_in(cx, |this, window, cx| {
+                    this.playback.update(cx, |_, cx| cx.emit(crate::model::Beat));
+                    if fills {
+                        this.coast(window, cx)
+                    } else {
+                        LIVE
+                    }
+                });
+                match step {
+                    Ok(next) => wait = next,
+                    Err(_) => break,
+                }
+            })
+        });
     }
 
     /// Puts the seek where the song is now (not while its thumb is held), and says how soon the
     /// fill moves by a quarter of a pixel (the range paints part pixels), and at least ten times a
     /// second: on a long song in the narrow bar a quarter pixel took 0.2 s, and the part pixel
-    /// visibly stepped. Never more than 30 times a second.
+    /// visibly stepped. Never more than 30 times a second. A pixel of the layout, not of the
+    /// screen: at 2x the same bar asked for twice the frames, each four times the size (#1056).
     fn coast(&mut self, window: &mut Window, cx: &mut Context<Self>) -> std::time::Duration {
         let pb = self.playback.read(cx);
         let (secs, dur, speed) = (coasted(pb), pb.duration, pb.speed.max(0.01));
@@ -576,8 +591,7 @@ impl SeekRow {
                 }
             });
         }
-        let quarters =
-            f32::from(self.seek.read(cx).bounds().size.width).max(1.) * window.scale_factor() * 4.;
+        let quarters = f32::from(self.seek.read(cx).bounds().size.width).max(1.) * 4.;
         std::time::Duration::from_secs_f64((dur / speed / quarters as f64).clamp(1. / 30., 0.1))
     }
 }

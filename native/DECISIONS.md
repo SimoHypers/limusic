@@ -272,7 +272,7 @@ slow 320 ms, `cubicOut` (0.33, 1, 0.68, 1) for enter and exit both (Svelte runs 
 `ui/motion.rs` holds the app's transitions: `Hover` / `hovered` (150 ms, Tailwind's 0.4-0-0.2-1),
 `follow` (0..1 toward a bool, CSS-like reversal), `arrive` (0..1 since a key changed; the first
 sample is done), `crossfade` (starts once the next cover has decoded), `smooth_wheel` (one capture
-listener for the window: a wheel notch becomes pixel steps on a 120 Hz timer, about 180 ms,
+listener for the window: a wheel notch becomes pixel steps, one a frame (D198), about 180 ms,
 touchpads untouched), `mix` for colour fades, `reveal` for things that show on hover. The maintainer
 took every recommendation: page switch = fade plus 8px rise, the card cover zoom comes back, kit
 buttons keep their instant hover.
@@ -3782,3 +3782,38 @@ window opened with a `display_id`, so pass one only for a spot the user picked (
 once it is up: X11 passes over the first one. The spot is asked of the server when it reports a change itself: that one counts from the frame's corner.
 **Machine-local:** a backup leaves it out (`NATIVE_INTERNAL_KEYS`). The Tauri app's `.window-state.json` is not read: its numbers are in other units, and it
 is one drag to set again.
+
+### D198. What moves by itself steps once a frame, never on a short timer (2026-12-27, #1057)
+**Decision:** the wheel's glide, a touchpad's flick on Linux, middle-click autoscroll, a dragged row pulling the list at its edge and the
+sleep timer's slider all step in `motion::each_frame`: a callback at the start of every frame of their window, before it draws, with the
+seconds since the last one.
+**Why:** they ran on timers of 8 and 16 ms. Windows rounds a timer up to its own tick of 15.6 ms, so there the wheel moved the page 64
+times a second on any screen, and at 120 Hz every other frame showed nothing new (a user measured it: 16 ms between moves, 8.3 ms with
+steps on the frame). Elsewhere an 8 ms clock beside a 60, 144 or 165 Hz screen gives one frame two steps and the next one none.
+**At a list's end** nothing is drawn, and a glide still has to run out. `on_next_frame` asks the system for a frame by itself, drawn or
+not, so the timer that was there for this is not needed.
+**A window that closes** takes its callbacks along: state kept outside it (the wheel's `GLIDE`) starts over when another window's comes, under a new number, so a callback still waiting in the first window stops instead of stepping twice.
+**Still on timers:** what is slower than a frame on purpose (the seek fill, Home's light, the wave, the marquee: D58, D102).
+
+### D199. What moves while a song plays shares the seek bar's frames (2026-12-27, #1056)
+**Decision:** the seek bar's clock is the only one that asks for frames while a song plays and nothing is touched. At each step it emits
+`model::Beat`; Home's light moves on that, and mpv's position tick takes a step's place where it used to add a frame. Material You's wave
+does the same with its own 24 a second. Distances that decide when the next frame is due (the seek fill, the scrolling title) count in the
+layout's pixels, not the screen's. The window's background is painted once: the shell paints its own only where it differs from the kit's root.
+**Why:** every frame repaints the whole window on the GPU. Three clocks that knew nothing of each other (the fill 10 a second, the light 10, the
+ticks 4) drew at different moments. A user's Intel HD 620 at 2x sat at 65% busy, one frame taking it about 26 ms. At 2x a quarter of a *screen*
+pixel also came twice as soon, for frames four times the size. Measured offline on the window's own commits, playing on Home, nothing touched:
+
+| Frames a second | 2.0.1 | Now |
+|---|---|---|
+| Default theme, 1x and 2x | 23.0 | 11.1 |
+| Material You, 2x | 36.9 | 24.6 |
+| Player view, 2x, a long title scrolling in the bar | 39.8 | 26.3 |
+| Nothing playing | 0 | 0 |
+
+One of those frames took the GPU 3.8 ms at 2800x1920 and takes 3.0 with the second background gone, which was 1.0 of the 3.6 windows' worth of
+pixels it painted.
+**Refines** D72 (the fill's step), D58 (the light's own tick) and D102 (a marquee steps by a layout pixel).
+**Binds:** something new that moves slowly while music plays subscribes to `Beat` and starts no timer of its own. A page or panel that covers the
+window paints no background the root has already painted.
+**Left:** a frame still repaints everything. Redrawing only what changed would take a change to the renderer.
