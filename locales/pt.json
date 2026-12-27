@@ -225,19 +225,25 @@
 		"unlisted": "Não listado",
 		"played_once": "Reproduzida uma vez",
 		"played_times": "Reproduzida {count} vezes",
-		"updated_on": "Atualizado em {date}"
+		"updated_on": "Atualizado em {date}",
+		"cut": "Cortar",
+		"paste": "Colar"
 	},
 	"search": {
 		"recent": "Pesquisas recentes",
 		"clear_recent": "Limpar",
 		"forget": "Remover «{query}» das pesquisas recentes",
-		"filters": "Tipos de resultado"
+		"filters": "Tipos de resultado",
+		"no_results_hint": "Verifica a ortografia ou tenta com menos palavras."
 	},
 	"errors": {
 		"unreachable": "Não é possível contactar o YouTube Music. Verifica a tua ligação.",
 		"offline_title": "Sem ligação",
 		"offline_body": "O Limusic não consegue contactar o YouTube Music. Verifica a tua ligação à Internet e tenta novamente.",
-		"generic_title": "Ocorreu um erro"
+		"generic_title": "Ocorreu um erro",
+		"streams_unreachable": "Os servidores de áudio do YouTube não responderam. Verifica a tua ligação, VPN ou firewall e depois carrega em Reproduzir.",
+		"not_offered": "O YouTube Music parece indisponível a partir de onde te estás a ligar, provavelmente devido ao teu país ou a uma VPN.",
+		"not_offered_skip": "O YouTube Music parece indisponível aqui, provavelmente devido ao teu país ou a uma VPN. {title} foi ignorada."
 	},
 	"nav": {
 		"home": "Início",
@@ -390,7 +396,8 @@
 		"devices_manage": "Gerir dispositivos",
 		"devices_link": "Ligar um dispositivo",
 		"devices_link_hint": "Um telemóvel ou outro computador",
-		"devices_unlinked": "Liga um telemóvel ou outro computador para reproduzir aí e controlá-lo a partir daqui."
+		"devices_unlinked": "Liga um telemóvel ou outro computador para reproduzir aí e controlá-lo a partir daqui.",
+		"copy_name": "Copiar nome"
 	},
 	"home": {
 		"good_morning": "Bom dia",
@@ -652,7 +659,10 @@
 		"import_file_missing": "Não foi possível encontrar {count} neste computador.",
 		"import_file_empty": "Nada desse ficheiro funciona aqui: não tem ligações do YouTube e nenhuma das suas músicas está nas tuas pastas locais.",
 		"import_file_too_big": "Esse ficheiro é demasiado grande para ser uma lista de reprodução.",
-		"reorder_needs_default": "Ordena por Predefinição, ascendente, para colocares as músicas na tua própria ordem."
+		"reorder_needs_default": "Ordena por Predefinição, ascendente, para colocares as músicas na tua própria ordem.",
+		"your_songs": "As tuas músicas",
+		"your_uploads": "Os teus envios",
+		"local_music": "Música local"
 	},
 	"local": {
 		"scanning": "A analisar a pasta…",
@@ -911,18 +921,18 @@
 			"player_album": "Álbum e ano por baixo do título",
 			"player_album_hint": "Mostra o álbum e o ano de lançamento da música depois dos artistas. Clicar no álbum abre-o. Apenas na nova disposição.",
 			"match": "Igualar os meus outros dispositivos",
-			"match_hint": "Usa o tema do teu telemóvel ligado e segue as suas alterações. Ativa-o também lá para que as alterações feitas aqui passem para o telemóvel.",
 			"zoom_screen_limit": "Tamanhos maiores precisam de um ecrã maior",
 			"load_font_file_hint_native": "Carrega um ficheiro .ttf ou .otf de qualquer local deste computador. O Limusic guarda a sua própria cópia, por isso podes mover ou eliminar o ficheiro depois. Aparece nas duas listas pendentes acima. Os ficheiros da mesma família, como Medium e Bold, partilham uma entrada: o texto usa o ficheiro mais próximo do seu peso.",
 			"hide_liked": "Ocultar Músicas com gosto",
 			"hide_liked_hint": "Mantém as Músicas com gosto fora da barra lateral, da Biblioteca e de Início. Dar gosto a uma música continua a guardá-la aí.",
 			"hide_on_repeat": "Ocultar Em repetição",
 			"hide_on_repeat_hint": "Mantém Em repetição fora da barra lateral, da Biblioteca e de Início.",
-			"sidebar": "Barra lateral",
-			"sidebar_hint": "Personaliza as ligações, os botões e as secções da biblioteca que mostra, e em que ordem.",
 			"sidebar_customize": "Personalizar",
 			"app_icon_hint_native": "A tua própria imagem em vez do ícone do Limusic: na aplicação, na área de notificação, na barra de tarefas e onde quer que abras o Limusic.",
-			"app_icon_hint_mac": "A tua própria imagem em vez do ícone do Limusic: na aplicação, na barra de menus e, enquanto o Limusic estiver aberto, no Dock."
+			"app_icon_hint_mac": "A tua própria imagem em vez do ícone do Limusic: na aplicação, na barra de menus e, enquanto o Limusic estiver aberto, no Dock.",
+			"bars": "Barra lateral e barra superior",
+			"bars_hint": "Escolhe as ligações, os ícones e as secções da biblioteca que mostram, e em que ordem.",
+			"match_hint_any": "Adota o aspeto do dispositivo ligado que o alterou por último: tema, cores, arredondamento e tipos de letra. O modo claro ou escuro continua a ser o de cada dispositivo. Ativa-o também lá para que receba as alterações feitas aqui."
 		},
 		"playback": {
 			"audio_quality": "Qualidade do áudio",
@@ -991,7 +1001,9 @@
 			"ai_licence_soundproof": "Lista de artistas por SoundProof, ODbL 1.0, incluindo Soul Over AI em CC BY 4.0",
 			"ai_marked": "Assinalado como IA",
 			"ai_not_ai": "Não é IA",
-			"ai_forget": "Retirar {name} das tuas correções"
+			"ai_forget": "Retirar {name} das tuas correções",
+			"equalizer_hint": "Deslizadores, predefinições e correções para 6000 auscultadores",
+			"equalizer_open": "Abrir"
 		},
 		"hotkeys": {
 			"title": "Atalhos globais",
@@ -1297,7 +1309,37 @@
 			"lb_problem_rejected": "O ListenBrainz já não aceita este token. Liga-te novamente com um token novo.",
 			"lb_verify_email": "Verificar e-mail",
 			"lb_custom_instance": "Instância personalizada do ListenBrainz",
-			"lb_url_label": "Endereço da API da instância"
+			"lb_url_label": "Endereço da API da instância",
+			"import_empty": "Esse ficheiro está vazio.",
+			"import_too_big": "Esse ficheiro é demasiado grande para ser uma exportação de um scrobbler.",
+			"import_broken": "Não é possível ler esse ficheiro. Pode estar danificado ou incompleto: exporta-o novamente.",
+			"import_nothing": "Essa exportação não tem regras nem edições.",
+			"import_pick": "Escolhe uma exportação do Pano Scrobbler ou do Web Scrobbler",
+			"import_title": "Importar de {app}",
+			"import_desc": "Adicionados depois das regras e edições que já tens. Não é enviado nada para o Last.fm nem para o ListenBrainz.",
+			"import_new_rules": "Novas regras",
+			"import_new_edits": "Novas edições de faixas",
+			"import_known": "Já aqui estão",
+			"import_differ": "Diferente da tua própria edição",
+			"import_replace": "Usar as do ficheiro em vez das tuas",
+			"import_replace_hint": "Desativado, as tuas próprias edições destas músicas ficam como estão. Ativado, são substituídas.",
+			"import_left": "Não podem ser importadas",
+			"import_all_known": "Tudo o que está neste ficheiro já está aqui.",
+			"import_none_fit": "Nada deste ficheiro funciona aqui.",
+			"import_replaced": "Edições substituídas: {count}.",
+			"import_why_fields": "Analisa ou altera vários campos ao mesmo tempo",
+			"import_why_album_artist": "Usa o artista do álbum, que o Limusic não envia",
+			"import_why_block": "Bloqueia scrobbles por padrão",
+			"import_why_stops": "Impede a aplicação das regras seguintes",
+			"import_why_apps": "Apenas para outras aplicações",
+			"import_why_pattern": "O padrão não funciona aqui",
+			"import_why_preset": "Integrada no Pano Scrobbler. Adicionar regra tem opções prontas",
+			"import_why_no_album": "Remove o álbum",
+			"import_why_site": "Criada noutro site, sem forma de identificar a música",
+			"import_why_twice": "Há outra entrada no ficheiro para a mesma música",
+			"import_why_many": "Mais do que o Limusic aceita",
+			"import_why_broken": "Incompleta no ficheiro",
+			"edits_show_more": "Mostrar mais {count}"
 		},
 		"search": {
 			"placeholder": "Pesquisar definições",
@@ -1444,7 +1486,11 @@
 			"open_copied": "Abrir a ligação copiada",
 			"room": "Sala de Ouvir em conjunto",
 			"command_menu": "Menu de comandos",
-			"clear": "Limpar pesquisa"
+			"clear": "Limpar pesquisa",
+			"play_now": "Reproduzir agora",
+			"keeps_queue": "Mantém a tua fila",
+			"replaces_queue": "Substitui a tua fila",
+			"song_failed": "Não foi possível carregar essa música"
 		},
 		"listen_together": {
 			"title": "Ouvir em conjunto",
@@ -1518,6 +1564,57 @@
 			"view_only": "Só ver",
 			"join": "Entrar e colaborar",
 			"joining": "A entrar…"
+		},
+		"equalizer": {
+			"title": "Equalizador",
+			"desc": "Modela o som de tudo o que reproduzes. As alterações ouvem-se de imediato e ficam até as mudares.",
+			"sliders": "Deslizadores",
+			"points": "Pontos",
+			"sliders_hint": "Arrasta um deslizador ou desenha uma linha ao longo deles. Faz duplo clique num para o repor em 0.",
+			"points_hint": "Faz duplo clique no gráfico para adicionar um ponto. Arrasta-o para onde quiseres e usa a roda do rato por cima dele para o tornar mais largo ou mais estreito.",
+			"add_point": "Adicionar um ponto",
+			"remove_point": "Remover este ponto",
+			"low_shelf": "Shelf grave",
+			"peak": "Pico",
+			"high_shelf": "Shelf agudo",
+			"frequency": "Frequência",
+			"gain": "Ganho",
+			"width": "Q",
+			"preamp": "Pré-amplificação",
+			"preamp_hint": "Baixa a música tanto quanto o teu maior reforço, para que nada distorça",
+			"auto": "Automático",
+			"may_distort": "As partes mais altas podem distorcer com este nível",
+			"original": "Ouvir o original",
+			"original_hint": "A música sem o equalizador, ao mesmo volume. Mantém premido ou clica para o manteres ativado.",
+			"unavailable": "O equalizador não funciona neste computador.",
+			"headphones": "Auscultadores",
+			"headphones_hint": "Uniformiza o som dos teus auscultadores. As tuas próprias alterações aplicam-se por cima.",
+			"headphones_search": "Pesquisar 6000 auscultadores",
+			"headphones_none": "Nenhuns auscultadores com esse nome. Se tiveres um ficheiro de filtro para os teus, importa-o.",
+			"headphones_remove": "Parar de corrigir estes auscultadores",
+			"headphones_credit": "Correções de {name}",
+			"connected": "Ligado",
+			"import": "Importar um ficheiro",
+			"import_bad": "Não há filtros de equalizador nesse ficheiro.",
+			"presets": {
+				"flat": "Plano",
+				"bass_boost": "Mais graves",
+				"less_bass": "Menos graves",
+				"treble_boost": "Mais agudos",
+				"less_treble": "Menos agudos",
+				"vocals": "Vozes",
+				"warm": "Quente",
+				"quiet": "Volume baixo",
+				"small_speakers": "Colunas pequenas",
+				"rock": "Rock",
+				"pop": "Pop",
+				"electronic": "Eletrónica",
+				"hip_hop": "Hip-hop",
+				"jazz": "Jazz",
+				"classical": "Clássica",
+				"acoustic": "Acústica",
+				"speech": "Fala"
+			}
 		}
 	},
 	"integrations": {
@@ -1537,7 +1634,9 @@
 		"discord_live": "A mostrar o que reproduzes",
 		"discord_waiting": "À espera que a aplicação Discord abra",
 		"discord_settings": "Definições do Discord",
-		"discord_turn_off": "Desativar presença"
+		"discord_turn_off": "Desativar presença",
+		"discord_turn_on": "Ativar presença",
+		"not_connected": "Não ligado"
 	},
 	"a11y": {
 		"close": "Fechar",
@@ -1684,7 +1783,21 @@
 		"accent": "Cor de destaque",
 		"guess_timing": "Adivinhar tempos das palavras",
 		"guess_timing_hint": "As letras com sincronização apenas por linha acendem-se palavra a palavra, a um ritmo estimado",
-		"draft_ready": "Todas as linhas estão sincronizadas. Pronta a enviar."
+		"draft_ready": "Todas as linhas estão sincronizadas. Pronta a enviar.",
+		"copy_line": "Copiar linha",
+		"copy_all": "Copiar toda a letra",
+		"display_hint": "Tamanho do texto, realce, animação das palavras, brilho e cor",
+		"preview": "Cada palavra no seu tempo",
+		"highlight_crisp": "Nítido",
+		"highlight_crisp_hint": "As palavras preenchem-se com um limite nítido, como nos ecrãs de karaoke",
+		"color": "Cor",
+		"color_text": "Cor do texto",
+		"file": "De um ficheiro",
+		"file_hint": "LRC ou TTML, ou larga um ficheiro sobre a letra",
+		"file_loaded": "Letra carregada para {title}",
+		"file_not_utf8": "Esse ficheiro não está guardado como texto UTF-8. Guarda-o como UTF-8 e tenta novamente.",
+		"file_untimed": "Esse ficheiro não contém letra sincronizada.",
+		"file_failed": "Não foi possível ler esse ficheiro."
 	},
 	"lyrics_editor": {
 		"step_text": "Texto",
@@ -2292,7 +2405,9 @@
 		"marked_ai": "{name} assinalado como IA",
 		"not_ai": "{name} volta a aparecer",
 		"removed_from_shortcuts": "Removida dos atalhos",
-		"shortcuts_full": "Os atalhos estão cheios. Remove um para abrir espaço."
+		"shortcuts_full": "Os atalhos estão cheios. Remove um para abrir espaço.",
+		"copied": "Copiado",
+		"could_not_copy": "Não foi possível copiar"
 	},
 	"import": {
 		"button": "Importar",
@@ -2634,7 +2749,6 @@
 		"hidden_cards_hint": "Para ocultar uma lista de reprodução, um álbum ou um artista, clica com o botão direito na barra lateral. Aparece aqui até o voltares a mostrar.",
 		"show": "Mostrar",
 		"show_named": "Mostrar {name} na barra lateral",
-		"reset_hint": "Repor as ligações, as secções e os botões tal como vêm",
 		"hide_named": "Ocultar {name}",
 		"hide_card": "Ocultar da barra lateral",
 		"show_card": "Mostrar na barra lateral",
@@ -2739,5 +2853,33 @@
 		"in_folder": "Em {name}",
 		"added": "Adicionadas {count} a {name}",
 		"all_here": "Tudo o que está na tua biblioteca já está nesta pasta."
+	},
+	"customize": {
+		"title": "Personalizar disposição",
+		"sidebar": "Barra lateral",
+		"topbar": "Barra superior",
+		"topbar_menu": "Personalizar barra superior",
+		"topbar_hint": "As alterações aparecem na barra superior à medida que as fazes. Arrasta um ícone ao longo da barra para o mover, ou para fora dela para o retirar.",
+		"pick": "Clica num ícone acima para ver as respetivas opções",
+		"add": "Adicionar à barra",
+		"add_named": "Adicionar {name}",
+		"move_left": "Mover para a esquerda",
+		"move_right": "Mover para a direita",
+		"take_off": "Retirar da barra",
+		"always": "Mostrar sempre",
+		"when_discord": "Aparece enquanto a presença no Discord estiver ativada",
+		"when_connected": "Aparece enquanto a tua conta estiver ligada",
+		"always_on": "Aparece mesmo quando está desativado",
+		"account_stays": "Está sempre na barra, para poderes iniciar e terminar sessão",
+		"search_stays": "Está sempre no meio. Numa janela estreita, fica reduzido a um botão.",
+		"divider_between": "Aparece apenas entre dois ícones",
+		"narrow": "Numa janela estreita, os ícones mais próximos do meio são ocultados primeiro.",
+		"logo": "Logótipo do Limusic",
+		"search_field": "Campo de pesquisa",
+		"mini_player": "Leitor mini",
+		"divider": "Divisor",
+		"hidden_toast": "{name} está fora da barra superior. Personalizar disposição volta a mostrá-lo.",
+		"reset_sidebar": "Repor as ligações, as secções e os botões tal como vêm",
+		"reset_topbar": "Repor a barra superior tal como vem"
 	}
 }

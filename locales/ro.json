@@ -506,8 +506,7 @@
 			"theater_clock_format_auto": "Automat",
 			"theater_clock_format_12": "12 ore",
 			"theater_clock_format_24": "24 de ore",
-			"match": "Sincronizează tema cu celelalte dispozitive",
-			"match_hint": "Preia tema telefonului conectat și sincronizează modificările acesteia. Activează opțiunea și pe telefon pentru ca modificările făcute aici să fie aplicate și acolo."
+			"match": "Sincronizează tema cu celelalte dispozitive"
 		},
 		"playback": {
 			"audio_quality": "Calitate audio",

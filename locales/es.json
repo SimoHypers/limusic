@@ -497,8 +497,7 @@
 			"cover_lyric_hint": "Muestra la linea cantada entre la carátula y el título de la canción, para canciones con letras sincronizadas. Cliquearla abre las letras. Solo en el nuevo diseño.",
 			"player_album": "Álbum y año bajo el título",
 			"player_album_hint": "Muestra el álbum y fecha de lanzamiento de la canción después de los artistas. Cliquear el álbum lo abre. Solo en el nuevo diseño.",
-			"match": "Coincidir con mis otros dispositivos",
-			"match_hint": "Toma el tema de tu teléfono enlazado y sigue sus cambios. Actívalo ahí también y los cambios aquí irán a tu teléfono."
+			"match": "Coincidir con mis otros dispositivos"
 		},
 		"playback": {
 			"audio_quality": "Calidad de audio",
