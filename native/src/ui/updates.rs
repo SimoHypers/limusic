@@ -355,7 +355,7 @@ impl Render for Banner {
             window,
             cx,
         );
-        let row = div().absolute().left_0().right_0().bottom(px(super::foot(cx) + AIR));
+        let row = div().absolute().left_0().right_0().bottom(px(super::window_foot(cx) + AIR));
         let Some(up) = self.last.clone().filter(|_| shown > 0.) else { return row };
         let theme = cx.theme();
         let muted = theme.muted_foreground;

@@ -3237,13 +3237,20 @@ impl AppState {
         // the song plays twice, a second apart. Matched in place: a `player::Error` held in a
         // binding makes this future !Send.
         let gain = self.track_gain(data.loudness_db);
-        let in_place = seek.is_some()
-            && self.queue.lock().await.starved.as_ref().is_some_and(|(id, _)| *id == item.video_id);
+        let (in_place, again) = {
+            let q = self.queue.lock().await;
+            let starved = q.starved.as_ref().is_some_and(|(id, _)| *id == item.video_id);
+            (
+                seek.is_some() && starved,
+                // Skipped to itself (a queue of one), or played again from a list.
+                q.karaoke_cur.as_ref().is_some_and(|r| r.video_id == item.video_id),
+            )
+        };
         // The reload is the same play: a pause pressed while its link resolved stays a pause. So
         // does the sleep timer's, on whatever was on its way.
         let slept = self.slept.load(Ordering::SeqCst) == gen;
         let resume = !((in_place || slept) && self.player.is_paused());
-        let faded = match if in_place {
+        let faded = match if in_place || again || !fades_picked(&self.db) {
             self.player.load(&play_u, &data.headers, gain, seek, data.live).map(|()| false)
         } else {
             self.player.load_fading(&play_u, &data.headers, gain, seek, data.live)
@@ -3602,7 +3609,11 @@ impl AppState {
         if self.player.current_path().as_deref() == Some(&url) {
             return;
         }
-        if let Err(e) = self.player.enqueue(&url) {
+        // A queue of one on repeat, or the same song twice in a row.
+        let again = q.items.get(q.current).is_some_and(|i| i.video_id == next_video);
+        let primed =
+            if again { self.player.enqueue_again(&url) } else { self.player.enqueue(&url) };
+        if let Err(e) = primed {
             tracing::warn!(error = %e, "enqueue lookahead failed");
             return;
         }
@@ -4733,8 +4744,21 @@ impl AppState {
     /// presence and closes the socket; turning it on re-pushes the current track.
     pub fn set_discord_enabled(&self, on: bool) {
         if let Some(d) = &self.discord {
-            d.set_enabled(on);
+            d.set_enabled(on && !self.db.private_session());
         }
+    }
+
+    /// Private session on or off (D202). While it is on nothing that plays reaches YouTube's
+    /// history, the listens on this computer (stats, On Repeat), Last.fm, ListenBrainz or Discord.
+    /// The track playing as it starts or ends stays out too: part of it was private.
+    pub fn set_private(&self, on: bool) {
+        self.db.set_setting(crate::db::PRIVATE_KEY, if on { "true" } else { "false" });
+        self.history_pinged.store(true, Ordering::Relaxed);
+        self.end_listen();
+        // A watch of no play: what is left of this one is never reported, not even its end.
+        *self.watch.lock().unwrap() = Watch::new(String::new(), std::time::Instant::now());
+        self.lastfm.set_private(on);
+        self.set_discord_enabled(self.db.get_setting("discord_rpc").as_deref() == Some("true"));
     }
 
     /// Whether presence is live right now: switched on, and the Discord app running.
@@ -5224,6 +5248,9 @@ impl AppState {
             }
         };
         let Some((ping, cpn, played)) = crossed else { return };
+        if self.db.private_session() {
+            return;
+        }
         let video_id = played.as_ref().map(|i| i.video_id.clone());
 
         // Local play count (On Repeat, the stats page), on the same threshold. Deliberately not
@@ -5277,6 +5304,10 @@ impl AppState {
             }
             None => self.orchestrator.fresh_ping(video_id, &self.disabled_clients()).await,
         };
+        // Started while that was fetched.
+        if self.db.private_session() {
+            return;
+        }
         // Say so when there's nothing to ping. This used to be a silent `return`, which is why
         // issue #83 could only be diagnosed by reading the source: the play was dropped with no
         // trace anywhere. Anything above `debug` is noise on a working install, but the line
@@ -8445,6 +8476,12 @@ pub fn saved_crossfade(db: &Db) -> Option<f64> {
     }
     let secs = db.get_setting("crossfade_secs").and_then(|s| s.parse::<f64>().ok());
     Some(secs.filter(|s| s.is_finite()).unwrap_or(5.0).clamp(1.0, 10.0))
+}
+
+/// Whether a song the user picks or skips to fades in too. Off, only a song that reaches its own
+/// end fades into the next.
+fn fades_picked(db: &Db) -> bool {
+    db.get_setting("crossfade_manual").as_deref() != Some("false")
 }
 
 /// Karaoke cache size limit in megabytes (default 2048, valid range 512..=20480).

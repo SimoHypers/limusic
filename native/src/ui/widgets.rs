@@ -939,6 +939,57 @@ pub(super) fn range_cut(
     .into_any_element()
 }
 
+/// [`range`] standing up, as tall as its box: the volume where the bar has no room for a flat one.
+/// Its thumb always shows, for it only comes up to be used.
+pub(super) fn range_tall(state: &Entity<SliderState>, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let material = theme::extra(cx).material;
+    let (fill, card) = (theme.primary, Hsla { a: 1., ..theme::extra(cx).card });
+    let (track, rest) = if material { (6., theme.secondary) } else { (4., theme.muted) };
+    let (w, h) = if material { (22., 8.) } else { (12., 12.) };
+    let pct = state.read(cx).percentage().end;
+    let tall = gpui::Axis::Vertical;
+    let thumb = SliderThumb::new(state)
+        .axis(tall)
+        .absolute()
+        .left(px((track - w) / 2.))
+        .bottom(relative(pct))
+        .mb(px(-h / 2.))
+        .w(px(w))
+        .h(px(h))
+        .rounded_full()
+        .when(material, |d| d.border_2().border_color(card))
+        .bg(fill);
+    div()
+        .h_full()
+        .w(px(24.))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            Slider::new(state).axis(tall).size_full().cursor_pointer().child(
+                SliderTrack::new(state).axis(tall).size_full().flex().justify_center().child(
+                    SliderIndicator::new(state)
+                        .relative()
+                        .h_full()
+                        .w(px(track))
+                        .rounded_full()
+                        .bg(rest)
+                        .child(
+                            div()
+                                .absolute()
+                                .bottom_0()
+                                .left_0()
+                                .w_full()
+                                .h(relative(pct))
+                                .rounded_full()
+                                .bg(fill),
+                        )
+                        .child(thumb),
+                ),
+            ),
+        )
+        .into_any_element()
+}
+
 /// shadcn's `<Slider>` (Settings, the sound effects): [`range`], but Material You's (D130) is a
 /// 12px secondary track filled in primary, its thumb a 6x22 primary pill bordered in the card's
 /// colour.

@@ -22,6 +22,7 @@ use gpui_component::slider::{SliderEvent, SliderState};
 use gpui_component::{oklch, ActiveTheme as _, Disableable as _, Icon, WindowExt as _};
 use limusic_core::state::AppState;
 
+use super::super::bar::{self, DOCKED_KEY};
 use super::super::detail::{BLUR_HEADER_KEY, NOW_PILL_KEY};
 use super::super::now::{
     ALBUM_KEY, ARTWORK_BG_KEY, CLASSIC_KEY, COVER_KEY, EMPTY_CLICK_KEY, OPEN_ON_PLAY_KEY,
@@ -446,6 +447,13 @@ impl Settings {
                 "now_playing_pill",
                 |p| p.now_pill,
                 |p, on| p.now_pill = on,
+                cx,
+            ),
+            self.layout_switch(
+                DOCKED_KEY,
+                "docked_bar",
+                |_| bar::docked(),
+                |_, on| bar::dock(on),
                 cx,
             ),
             Row::new("settings.themes.bars").hint("settings.themes.bars_hint").wide_desc().control(

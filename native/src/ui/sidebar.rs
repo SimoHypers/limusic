@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 use crate::theme;
 use gpui::{
     canvas, div, list, point, prelude::*, px, radians, size, Anchor, AnyElement, App, Bounds,
-    ClickEvent, Context, Corners, ElementId, Entity, FontWeight, ListAlignment, ListState,
-    MouseButton, Pixels, Point, SharedString, Subscription, Transformation, WeakEntity, Window,
+    ClickEvent, Context, Corners, DragMoveEvent, ElementId, Entity, FontWeight, ListAlignment,
+    ListState, MouseButton, Pixels, Point, SharedString, Subscription, Transformation, WeakEntity,
+    Window,
 };
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{Enter, Escape, Input, InputEvent, InputState};
@@ -38,6 +39,7 @@ use crate::model::{hidden, Library, Queue};
 
 pub(super) mod customize;
 pub(super) mod layout;
+mod own;
 mod tree;
 
 use layout::{Layout, Link};
@@ -168,16 +170,19 @@ enum Sort {
     /// What plays last started from first (Jump back in's list), the rest after in library order.
     Recent,
     Az,
+    /// As the listener dragged them (`own.rs`).
+    Own,
 }
 
 impl Sort {
-    const ALL: [Sort; 3] = [Sort::Library, Sort::Recent, Sort::Az];
+    const ALL: [Sort; 4] = [Sort::Library, Sort::Recent, Sort::Az, Sort::Own];
 
     fn key(self) -> &'static str {
         match self {
             Sort::Library => "library",
             Sort::Recent => "recent",
             Sort::Az => "az",
+            Sort::Own => "own",
         }
     }
 
@@ -186,13 +191,20 @@ impl Sort {
             Sort::Library => "sidebar.sort_library",
             Sort::Recent => "sidebar.sort_recent",
             Sort::Az => "sidebar.sort_az",
+            Sort::Own => "sidebar.sort_own",
         })
     }
 }
 
 /// `all` in `sort`, On Repeat and Liked Music leading in the two sorts of our own, as a library
-/// keeps its own lists on top. `recent`: Jump back in's list, newest first.
-fn order(all: &[BrowseItem], sort: Sort, recent: &[BrowseItem]) -> Vec<BrowseItem> {
+/// keeps its own lists on top. `recent`: Jump back in's list, newest first. `own`: the ids as the
+/// listener put them.
+fn order(
+    all: &[BrowseItem],
+    sort: Sort,
+    recent: &[BrowseItem],
+    own: Option<&Vec<String>>,
+) -> Vec<BrowseItem> {
     let mut out = all.to_vec();
     let rest = |i: &BrowseItem| i.id != ON_REPEAT_ID && i.id != LIKED_MUSIC_ID;
     match sort {
@@ -202,6 +214,7 @@ fn order(all: &[BrowseItem], sort: Sort, recent: &[BrowseItem]) -> Vec<BrowseIte
             out.sort_by_key(|i| (rest(i), rank(i).unwrap_or(usize::MAX)));
         }
         Sort::Az => out.sort_by_cached_key(|i| (rest(i), i.title.to_lowercase())),
+        Sort::Own => own::arrange(&mut out, own, |i| &i.id),
     }
     out
 }
@@ -294,6 +307,10 @@ pub struct Sidebar {
     from: Option<(Option<String>, Option<String>)>,
     rail: bool,
     sort: Sort,
+    /// Each list as the listener put it, for `Sort::Own`.
+    own: own::Own,
+    /// What is dragged over the list from one place in it to another.
+    held: Option<own::Held>,
     /// The parts folded shut.
     shut: HashSet<Part>,
     /// The chips on: only these kinds of card. None on lists every kind.
@@ -405,6 +422,7 @@ impl Sidebar {
             None => [Part::Albums, Part::Artists].into(),
         };
         let pins = db.get_setting(PINS_KEY).and_then(|s| serde_json::from_str(&s).ok());
+        let own = db.get_setting(own::OWN_KEY).and_then(|s| serde_json::from_str(&s).ok());
         let hidden = db.get_setting(HIDDEN_KEY).and_then(|s| serde_json::from_str(&s).ok());
         let arranged = Layout::load(db);
         let open: Vec<String> = db
@@ -424,6 +442,8 @@ impl Sidebar {
             from,
             rail: folded,
             sort,
+            own: own.unwrap_or_default(),
+            held: None,
             shut,
             kinds: HashSet::new(),
             find: None,
@@ -572,7 +592,9 @@ impl Sidebar {
                         continue;
                     }
                     let all = match part {
-                        Part::Playlists => order(&lib.playlists, self.sort, &self.recents),
+                        Part::Playlists => {
+                            order(&lib.playlists, self.sort, &self.recents, self.own.get(""))
+                        }
                         Part::Albums => lib.albums.clone(),
                         _ => lib.artists.clone(),
                     };
@@ -728,6 +750,9 @@ impl Sidebar {
     }
 
     fn set_sort(&mut self, sort: Sort, cx: &mut Context<Self>) {
+        if sort == Sort::Own {
+            self.own_order(cx);
+        }
         self.sort = sort;
         self.save(SORT_KEY, sort.key(), cx);
         self.layout(cx);
@@ -937,9 +962,11 @@ impl Sidebar {
         m: PopupMenu,
         item: &BrowseItem,
         pinnable: bool,
+        at: Option<&own::Spot>,
         window: &mut Window,
         cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
+        let steps = at.map(|at| Self::steps(&this, &folders::Moving::Item(item.clone()), at, cx));
         let (pinned, off) = this.upgrade().map_or((false, false), |s| {
             let s = s.read(cx);
             (s.pins.iter().any(|p| p.id == item.id), s.is_hidden(&item.id))
@@ -960,7 +987,7 @@ impl Sidebar {
                             },
                         )
                     };
-                let m = m.separator();
+                let m = steps.into_iter().flatten().fold(m.separator(), PopupMenu::item);
                 let m = match (pinnable, pinned) {
                     (false, _) => m,
                     (_, true) => m.item(entry(t("player.unpin"), "PinOffIcon", Self::toggle_pin)),
@@ -1416,7 +1443,8 @@ impl Sidebar {
                 .into_any_element(),
             Row::Head(..) => div().into_any_element(),
         };
-        self.reveal(&row, div().w_full().child(el).into_any_element())
+        let line = self.aimed(&row, cx).map(|after| own::line(&row, after, cx));
+        self.reveal(&row, div().relative().w_full().child(el).children(line).into_any_element())
     }
 
     /// A part's heading: a chevron that turns as it folds, the name, how many; the playlists' has
@@ -1601,6 +1629,7 @@ impl Sidebar {
         let pins = self.pins.iter().any(|p| p.id == item.id);
         let pinnable = pins || self.models.library.read(cx).has(item) || part != Part::Recent;
         let (open, menu_item, me) = (item.clone(), item.clone(), cx.entity().downgrade());
+        let at = own::spot(&Row::Item(part, item.clone(), nest.clone()));
         let bg = wash.opacity(if here { 1. } else { hover.t });
 
         let row = if self.rail {
@@ -1682,7 +1711,7 @@ impl Sidebar {
                     .child(div().truncate().child(sub))
             });
             let more = {
-                let (me, it) = (me.clone(), menu_item.clone());
+                let (me, it, at) = (me.clone(), menu_item.clone(), at.clone());
                 button(motion::key(el.clone(), "more"))
                     .custom(ghost(muted, cx))
                     .icon(Icon::new(Hi("MoreHorizontalIcon")))
@@ -1691,7 +1720,7 @@ impl Sidebar {
                     .tooltip(t("a11y.more_options"))
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .dropdown_menu_with_anchor(Anchor::TopRight, move |m, window, cx| {
-                        Self::menu(me.clone(), m, &it, pinnable, window, cx)
+                        Self::menu(me.clone(), m, &it, pinnable, at.as_ref(), window, cx)
                     })
             };
             // The speaker gives way to the ⋯ as the pointer comes (`group-hover/row:invisible`). The
@@ -1800,7 +1829,7 @@ impl Sidebar {
         hover
             .track(row)
             .context_menu(move |m, window, cx| {
-                Self::menu(me.clone(), m, &menu_item, pinnable, window, cx)
+                Self::menu(me.clone(), m, &menu_item, pinnable, at.as_ref(), window, cx)
             })
             .into_any_element()
     }
@@ -1955,7 +1984,7 @@ impl Render for Sidebar {
             list(self.list.clone(), cx.processor(|this, ix, window, cx| this.row(ix, window, cx)))
                 .size_full()
                 // On a narrow window the player bar's card spans the sidebar's foot (D72).
-                .pb(px(super::BAR_H));
+                .pb(px(super::bar_h()));
         let foot =
             if self.now.0 { super::bar::under_card(0., width(window), window, cx) } else { 0. };
         let root = div().id("sidebar").size_full().bg(bg).border_color(border);
@@ -1973,7 +2002,23 @@ impl Render for Sidebar {
                     .child(nav_items)
                     .child(self.import.clone())
                     .children(self.library_head(window, cx))
-                    .child(div().mt_1().flex_1().min_h_0().child(rows))
+                    .child(
+                        div()
+                            .id("sb-rows")
+                            .mt_1()
+                            .flex_1()
+                            .min_h_0()
+                            .on_drag_move(cx.listener(
+                                |this, ev: &DragMoveEvent<Moved>, window, cx| {
+                                    let moved = ev.drag(cx).clone();
+                                    this.drag_moved(moved, ev.event.position, window, cx)
+                                },
+                            ))
+                            .on_drop(cx.listener(|this, d: &Moved, window, cx| {
+                                this.drop_between(d, window.mouse_position(), cx);
+                            }))
+                            .child(rows),
+                    )
                     // In the padding beside the rows, not over their ends.
                     .child(super::scrollbar::over(&self.list, if rail { -8. } else { -12. }, foot)),
             )
@@ -2018,14 +2063,17 @@ mod tests {
         ];
         let ids = |v: Vec<BrowseItem>| v.into_iter().map(|i| i.id).collect::<Vec<_>>();
         assert_eq!(
-            ids(order(&all, Sort::Library, &[])),
+            ids(order(&all, Sort::Library, &[], None)),
             ["b", ON_REPEAT_ID, "a", LIKED_MUSIC_ID, "c"]
         );
-        assert_eq!(ids(order(&all, Sort::Az, &[])), [LIKED_MUSIC_ID, ON_REPEAT_ID, "a", "b", "c"]);
+        assert_eq!(
+            ids(order(&all, Sort::Az, &[], None)),
+            [LIKED_MUSIC_ID, ON_REPEAT_ID, "a", "b", "c"]
+        );
         // Played ones first, newest first; the rest keep the library's order.
         let recent = [item("c", ""), item("x", ""), item("a", "")];
         assert_eq!(
-            ids(order(&all, Sort::Recent, &recent)),
+            ids(order(&all, Sort::Recent, &recent, None)),
             [ON_REPEAT_ID, LIKED_MUSIC_ID, "c", "a", "b"]
         );
     }

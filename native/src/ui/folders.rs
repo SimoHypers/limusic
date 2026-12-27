@@ -277,10 +277,11 @@ pub(super) fn menu_entry(
 }
 
 /// A folder's own menu: open it (unless its page is on screen), make one inside, rename, move,
-/// delete.
+/// delete. `steps`: the sidebar's Move up and Move down (`sidebar/own.rs`).
 pub(super) fn folder_menu(
     menu: PopupMenu,
     id: &str,
+    steps: Vec<PopupMenuItem>,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
@@ -325,6 +326,7 @@ pub(super) fn folder_menu(
         cx,
         move |m, _, _| targets(m, &all, &what, parent.as_deref(), Some(&f.id)),
     );
+    let menu = steps.into_iter().fold(menu, PopupMenu::item);
     menu.separator().item(
         entry(
             t("folders.delete"),
@@ -1113,7 +1115,7 @@ impl FolderPage {
                     .on_click(move |_, window, cx| open_edit(edit.clone(), window, cx)),
             )
             .child(more_button("folder-more", muted, cx, move |m, window, cx| {
-                folder_menu(m, &me, window, cx)
+                folder_menu(m, &me, Vec::new(), window, cx)
             }));
         let wash = wash.map(|art| {
             canvas(|_, _, _| {}, move |b, _, window, _| room::stretch(window, b, b, art.clone()))
@@ -1488,7 +1490,7 @@ impl Render for FolderPage {
         }
         list(self.list.clone(), cx.processor(|this, ix, window, cx| this.row(ix, window, cx)))
             .size_full()
-            .pb(px(super::BAR_H))
+            .pb(px(super::bar_h()))
     }
 }
 
@@ -1616,7 +1618,7 @@ fn folder_card(s: &Sub, w: f32, cx: &App) -> AnyElement {
     let menu = s.id.clone();
     let face = folder_surface(folder_face(s, &key, Look::REST, true, w, cx), s);
     hover::report_card(face, key, draw)
-        .context_menu(move |m, window, cx| folder_menu(m, &menu, window, cx))
+        .context_menu(move |m, window, cx| folder_menu(m, &menu, Vec::new(), window, cx))
         .into_any_element()
 }
 
@@ -1687,7 +1689,7 @@ fn folder_line(s: &Sub, cx: &App) -> AnyElement {
     let menu = s.id.clone();
     let face = folder_surface(line_face(s, &key, Look::REST, true, cx), s);
     hover::report(face, key, draw)
-        .context_menu(move |m, window, cx| folder_menu(m, &menu, window, cx))
+        .context_menu(move |m, window, cx| folder_menu(m, &menu, Vec::new(), window, cx))
         .into_any_element()
 }
 

@@ -459,7 +459,13 @@ impl Editor {
                         .child(length(e.saturating_sub(s))),
                 )
             }
-            _ => row.child(div().min_w_0().truncate().child(t("lyrics_editor.drag_hint"))),
+            // A word has no grips until it has its times.
+            _ => row.child(div().min_w_0().truncate().child(t(
+                match line.words.iter().any(|w| w.timed()) {
+                    true => "lyrics_editor.drag_hint",
+                    false => "lyrics_editor.drag_hint_untimed",
+                },
+            ))),
         }
     }
 

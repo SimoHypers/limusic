@@ -19,7 +19,7 @@ use limusic_core::state::SignInOutcome;
 use serde_json::Value;
 
 use super::widgets::{button, ghost, icon, thumb};
-use super::{motion, nav, toast};
+use super::{motion, nav, toast, topbar};
 use crate::i18n::{t, tf};
 use crate::signin::{self, Look, Window as Ended};
 use crate::theme;
@@ -460,7 +460,17 @@ fn menu(_window: &mut Window, cx: &App) -> AnyElement {
             )));
         }
     }
-    body.into_any_element()
+    let private = topbar::private(cx);
+    body.child(div().mt_2().child(action(
+        "account-private",
+        "IncognitoIcon",
+        t(if private { "private.end" } else { "private.start" }),
+        move |_, cx| {
+            account(cx).update(cx, |a, cx| a.close_menu(cx));
+            topbar::switch_private(!private, cx)
+        },
+    )))
+    .into_any_element()
 }
 
 /// A saved account: click to switch to it, the cross to remove it.

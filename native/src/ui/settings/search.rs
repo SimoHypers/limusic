@@ -157,7 +157,10 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
     (
         Tab::General,
         Some("settings.sections.activity"),
-        &[("player.history", Some("settings.playback.play_history_hint"), None)],
+        &[
+            ("player.history", Some("settings.playback.play_history_hint"), None),
+            ("private.title", Some("private.hint"), None),
+        ],
     ),
     (
         Tab::General,
@@ -224,6 +227,7 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
                 Some("settings.themes.now_playing_pill_hint"),
                 None,
             ),
+            ("settings.themes.docked_bar", Some("settings.themes.docked_bar_hint"), None),
             ("settings.themes.bars", Some("settings.themes.bars_hint"), None),
             ("settings.themes.hide_liked", Some("settings.themes.hide_liked_hint"), None),
             ("settings.themes.hide_on_repeat", Some("settings.themes.hide_on_repeat_hint"), None),
@@ -295,6 +299,11 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
             (
                 "settings.playback.crossfade_duration",
                 Some("settings.playback.crossfade_duration_hint"),
+                Some("settings.playback.crossfade"),
+            ),
+            (
+                "settings.playback.crossfade_manual",
+                Some("settings.playback.crossfade_manual_hint"),
                 Some("settings.playback.crossfade"),
             ),
             (

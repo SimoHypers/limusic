@@ -79,7 +79,7 @@ fn show_with(cx: &mut App, kind: Kind, msg: SharedString, link: Option<(String, 
         // out to bother anyone.
         // Over the update banner while it is up, as the web stacks them.
         Theme::global_mut(cx).notification.margins.bottom =
-            px(super::foot(cx) + super::updates::lift(cx) + AIR);
+            px(super::window_foot(cx) + super::updates::lift(cx) + AIR);
         // The main window's: the mini player's has no kit root to show them, nor any place to.
         if let Some(w) = cx.try_global::<super::Main>().and_then(|m| m.window) {
             let note = note(kind, msg, cx).when_some(link, |n, (label, url)| {

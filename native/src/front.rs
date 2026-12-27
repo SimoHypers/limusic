@@ -287,6 +287,7 @@ icons!(
     Home01Icon,
     HourglassIcon,
     ImageAdd02Icon,
+    IncognitoIcon,
     InfinityIcon,
     InformationCircleIcon,
     IterationCcwIcon,

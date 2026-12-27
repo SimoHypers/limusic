@@ -376,6 +376,7 @@
 		"sort_library": "Library order",
 		"sort_recent": "Recently played",
 		"sort_az": "A to Z",
+		"sort_own": "My order",
 		"customize": "Customize sidebar",
 		"customize_hint": "Changes show in the sidebar as you make them. Drag a row to move it. Whatever you switch off stays in your library, and Find still reaches it.",
 		"links": "Links",
@@ -1145,6 +1146,8 @@
 			"hide_liked_hint": "Keeps Liked Music out of the sidebar, Library and Home. Liking a song still saves it there.",
 			"hide_on_repeat": "Hide On Repeat",
 			"hide_on_repeat_hint": "Keeps On Repeat out of the sidebar, Library and Home.",
+			"docked_bar": "Docked player bar",
+			"docked_bar_hint": "Fixes the player bar to the bottom of the window, across its whole width. Off, it floats over the page.",
 			"bars": "Sidebar and top bar",
 			"bars_hint": "Choose the links, icons and library sections they show, and in what order.",
 			"sidebar_customize": "Customize",
@@ -1242,6 +1245,8 @@
 			"crossfade_duration": "Crossfade duration",
 			"crossfade_duration_hint": "How long the overlap lasts. Short tracks fade for less, so a fade never starts before the one before it has finished.",
 			"crossfade_seconds": "{secs}s",
+			"crossfade_manual": "Crossfade when you change songs",
+			"crossfade_manual_hint": "Also fade when you skip or pick another song. Off, only a song that plays to its end fades into the next one.",
 			"prevent_duplicates": "Prevent duplicate songs in queue",
 			"prevent_duplicates_hint": "Avoid adding songs that are already in the current queue.",
 			"auto_pause_other_audio": "Pause when other apps play media",
@@ -1754,6 +1759,8 @@
 			"headphones_credit": "Corrections by {name}",
 			"connected": "Connected",
 			"import": "Import a file",
+			"export": "Export as a file other equalizers can read",
+			"export_done": "Equalizer exported",
 			"import_bad": "There are no equalizer filters in that file.",
 			"presets": {
 				"flat": "Flat",
@@ -1931,6 +1938,16 @@
 			"device_only": "It stays on this computer, no account needed. Sign in to make playlists on YouTube Music instead.",
 			"local_files": "Songs from your computer can only go in a playlist on this device."
 		}
+	},
+	"private": {
+		"title": "Private session",
+		"hint": "While it's on, what you play stays out of your history, stats and On Repeat, and isn't sent to Last.fm, ListenBrainz or Discord. Recent searches aren't saved either. It stays on until you turn it off.",
+		"start": "Start a private session",
+		"end": "End private session",
+		"started": "Private session on. What you play isn't kept or shared.",
+		"ended": "Private session ended. It counts again from the next song.",
+		"mark": "Private session is on. Click to end it.",
+		"discord": "Hidden during your private session"
 	},
 	"integrations": {
 		"discord_on": "Discord presence on",
@@ -2254,6 +2271,7 @@
 		"edge_at_start": "{word} starts at {time}",
 		"edge_at_end": "{word} ends at {time}",
 		"scrub_hint": "Click or drag to seek",
+		"drag_hint_untimed": "Tap this line's words first. Once a word has its time, you can drag it here.",
 		"drag_hint": "Drag a grip to adjust a word. Click the track or drag the ruler to seek. Drag the track to pan.",
 		"lines": "Lines",
 		"to_go": "{count} to go",

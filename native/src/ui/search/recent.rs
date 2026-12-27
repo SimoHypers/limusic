@@ -246,6 +246,13 @@ pub fn change(cx: &mut App, edit: impl FnOnce(&mut Recents) -> bool) {
     });
 }
 
+/// A search made here, unless a private session is on.
+pub fn note(query: &str, face: Option<&BrowseItem>, cx: &mut App) {
+    if !crate::ui::topbar::private(cx) {
+        change(cx, |r| r.note(query, face, now()));
+    }
+}
+
 /// A linked device's searches (`link-sync-searches`). What it did not know goes back to it, and on
 /// to the others, once.
 pub fn arrived(v: &Value, cx: &mut App) {

@@ -310,6 +310,25 @@ pub fn parse_filters(text: &str) -> Option<Vec<Band>> {
     correction_ok(&bands).then_some(bands)
 }
 
+/// `eq` as that file: its bands, the headphones' correction among them, and its level.
+/// Equalizer APO, Peace, EasyEffects and Poweramp read it, and so does [`parse_filters`] up to the
+/// [`MAX_CORRECTION`] bands a pair of headphones may have.
+pub fn write_filters(eq: &Equalizer) -> String {
+    let mut out = format!("Preamp: {:.1} dB\n", eq.level());
+    let bands = eq.bands();
+    // A band that changes nothing would only fill the list.
+    for (i, b) in bands.iter().filter(|b| b.gain.abs() >= 0.005).enumerate() {
+        let kind = match b.kind {
+            BandKind::Peak => "PK",
+            BandKind::LowShelf => "LSC",
+            BandKind::HighShelf => "HSC",
+        };
+        let (n, freq, gain, q) = (i + 1, b.freq, b.gain, b.q);
+        out += &format!("Filter {n}: ON {kind} Fc {freq:.1} Hz Gain {gain:.2} dB Q {q:.3}\n");
+    }
+    out
+}
+
 /// Corrections for some 6,000 headphones: AutoEq's recommended ones (MIT, THIRD-PARTY-NOTICES.md),
 /// packed by `scripts/headphones.py`. About a megabyte unpacked: hold it only while it is searched.
 pub struct Catalogue {
@@ -446,6 +465,33 @@ mod tests {
         for step in 0..=450 {
             let hz = CENTRES[0] * 2f64.powf(f64::from(step) / 50.0);
             assert!((response(&up, hz) - 6.0).abs() < 0.7, "{hz}: {}", response(&up, hz));
+        }
+    }
+
+    #[test]
+    fn a_written_file_reads_back_as_the_same_sound() {
+        let mut levels = [0.0; 10];
+        (levels[0], levels[3], levels[9]) = (6.0, -4.5, 3.0);
+        let pair = Headphones {
+            name: "A pair".into(),
+            bands: vec![Band { kind: BandKind::LowShelf, freq: 105.0, gain: -2.5, q: 0.7 }],
+        };
+        let eq = Equalizer {
+            on: true,
+            shape: Shape::Sliders(levels),
+            headphones: Some(pair),
+            preamp: None,
+        };
+        let text = write_filters(&eq);
+        assert!(
+            text.starts_with(&format!("Preamp: {:.1} dB\nFilter 1: ON ", eq.level())),
+            "{text}"
+        );
+        assert!(text.contains("ON LSC Fc 105.0 Hz Gain -2.50 dB Q 0.700"), "{text}");
+        let back = parse_filters(&text).expect("our own file");
+        for hz in [30.0, 105.0, 250.0, 1000.0, 5000.0, 16000.0] {
+            let (a, b) = (response(&eq.bands(), hz), response(&back, hz));
+            assert!((a - b).abs() < 0.05, "{hz} Hz: {a} became {b}");
         }
     }
 

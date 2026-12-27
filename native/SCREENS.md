@@ -143,6 +143,8 @@ the pinned crate.
 | A setting of the sound the listener shapes by hand (the equalizer) | A dialog from the ⋮ menu, ticked while on, like the effects (D72). Its graph is `equalizer/graph.rs` for the sums (tested without a window) and one canvas in `equalizer.rs` that takes the mouse, the wheel and a finger; the change is heard while it is made: `AppState::set_equalizer(eq, false)` during a drag, one call in flight at a time, `true` at its end (D150) |
 | Something that runs for a while and ends by itself (the sleep timer) | Its entry is in the ⋮ menu, ticked while it runs, and the bar shows a pill only then (`sleep::pill`), over the song's length and out of the flow; its panel is one view (`sleep::Panel`), in a dialog from the menu and in a popover from the pill (D145) |
 | The sidebar's width in a page's sums (240 before D73) | `sidebar::width(window)`, or `sidebar::width_in(w)` from a window width: 64 on the rail (D73) |
+| A list in the sidebar the listener can put in order | A key in `sidebar/own.rs`, sorted by `arrange`, its rows named by `spot` (D200) |
+| Something new that keeps or sends what plays | `Db::private_session()` first (D202) |
 | Something new in the sidebar: a link, a section, a button | A `Link` or a row of `TOOLS` in `sidebar/layout.rs`, or a `Part`, drawn only while `arranged.shows(key)`: Customize layout lists it by itself (D138) |
 | Things in a row or a column that glide when their order changes | `customize::Glide`: `start` before the change, `step` once a frame, `place(key, to, e)` for each (D157) |
 | A dialog whose changes show in the window behind it | `Dialog::overlay_dim(0.35)` (a kit patch): the usual dim is 80% black (D138) |
@@ -234,12 +236,14 @@ the pinned crate.
     of travel, its own small view the shell draws) before it is dropped, and its cost goes in the
     lessons. The PR lists what was animated and what was left still on purpose.
 16. **The player bar's card floats over the page** (D72), clear of a right-hand column when
-    there is room (D80). A scrolling page or view leaves
-    `super::BAR_H` under its last row (`.pb(px(super::BAR_H))` on its `list`; a `uniform_list`
+    there is room (D80), or sits docked under it (D201): use the functions below and both are
+    right. A scrolling page or view leaves
+    `super::bar_h()` under its last row (`.pb(px(super::bar_h()))` on its `list`; a `uniform_list`
     takes an empty last row instead), and anything floating at the page's foot sits
-    `super::foot(cx)` higher, which is 0 while nothing plays. A panel or column at the window's
+    `super::foot(cx)` higher, which is 0 while nothing plays; what is placed against the window
+    itself, `super::window_foot(cx)`. A panel or column at the window's
     side runs to its foot, under the card, and pads its content by `bar::under_card(x0, x1, ..)`,
-    which is `BAR_H` only where the card is over it. A new column at the window's right goes in
+    which is `bar_h()` only where the card is over it. A new column at the window's right goes in
     `now::beside` so the card keeps clear of it.
 17. **State a view draws changes through `update`, never in place behind `read`** (D81). The
     engine is gpui-fast: a view whose inputs did not change is drawn from the last frame, and it

@@ -115,16 +115,36 @@ use widgets::*;
 
 /// The room the player bar's card takes at the window's foot: the card, its margin below it and
 /// a little air above it. It floats over the page, so every scrolling page and view leaves this
-/// much under its last row (D72).
-const BAR_H: f32 = bar::CARD_H + bar::CARD_TOP + bar::CARD_SIDE;
-
-/// [`BAR_H`] while the card is up (something is loaded), else nothing: for what floats at the
-/// page's foot itself (the selection bar, Home's way up), which sits above the card.
-pub(super) fn foot(cx: &App) -> f32 {
-    if cx.global::<Ui>().playback.read(cx).now.is_some() {
-        BAR_H
+/// much under its last row (D72). Docked, the page ends above the bar and keeps a little air.
+pub(super) fn bar_h() -> f32 {
+    if bar::docked() {
+        bar::CARD_SIDE
     } else {
+        bar::CARD_H + bar::CARD_TOP + bar::CARD_SIDE
+    }
+}
+
+/// [`bar_h`] while the card is up (something is loaded), else nothing: for what floats at the
+/// page's foot itself (the selection bar, Home's way up), which sits above the card. Docked, the
+/// page's foot is already above the bar.
+pub(super) fn foot(cx: &App) -> f32 {
+    if bar::docked() {
         0.
+    } else {
+        window_foot(cx)
+    }
+}
+
+/// [`foot`] for what is placed against the window instead of the page (toasts, the update banner):
+/// there the docked bar counts too.
+pub(super) fn window_foot(cx: &App) -> f32 {
+    if cx.global::<Ui>().playback.read(cx).now.is_none() {
+        return 0.;
+    }
+    if bar::docked() {
+        bar::CARD_H
+    } else {
+        bar_h()
     }
 }
 /// The side panels' width (`w-80`).
@@ -783,6 +803,7 @@ impl Default for Panels {
 impl Panels {
     /// The player view's switches, as Settings left them.
     fn load(db: &limusic_core::db::Db) -> Self {
+        bar::dock(db.get_setting(bar::DOCKED_KEY).as_deref() == Some("1"));
         Panels {
             classic: db.get_setting(now::CLASSIC_KEY).as_deref() == Some("1"),
             untabbed: db.get_setting(now::TABBED_KEY).as_deref() == Some("0"),
@@ -1954,14 +1975,19 @@ impl Render for Shell {
                     )
                     .child(main),
             )
-            // Over everything the window draws, the hover layer and the panels included.
+            // Over everything the window draws, the hover layer and the panels included; docked,
+            // the window's last row.
             .when(playing, |d| {
                 d.child(
                     div()
-                        .absolute()
-                        .left(px(card_x))
-                        .bottom(px(bar::CARD_SIDE))
-                        .w(px(card_w))
+                        .map(|d| match bar::docked() {
+                            true => d.w_full().flex_none(),
+                            false => d
+                                .absolute()
+                                .left(px(card_x))
+                                .bottom(px(bar::CARD_SIDE))
+                                .w(px(card_w)),
+                        })
                         .h(px(bar::CARD_H))
                         .opacity(bar_in)
                         .child(AnyView::from(self.bar.clone()).cached(

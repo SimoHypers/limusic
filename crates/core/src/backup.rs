@@ -56,7 +56,7 @@ pub fn webkit_storage(file: &Path, keys: &[&str]) -> rusqlite::Result<BTreeMap<S
 /// `queue_position`) never cross into the webview: they'd otherwise ship the login credential to
 /// the renderer on every open, and the webview can't overwrite them either. Every one of them but
 /// those in `CONNECTION_KEYS` and `LOCAL_ONLY_KEYS` is a preference a backup carries.
-pub const UI_SETTINGS: [&str; 34] = [
+pub const UI_SETTINGS: [&str; 35] = [
     "volume",
     "proxy",
     "quality",
@@ -90,6 +90,7 @@ pub const UI_SETTINGS: [&str; 34] = [
     "lastfm_config",
     "crossfade",
     "crossfade_secs",
+    "crossfade_manual",
     "locale",
 ];
 
@@ -97,7 +98,7 @@ pub const UI_SETTINGS: [&str; 34] = [
 /// carried as `SettingsPart::native`. An allow list like the rest, so a row it adds later is
 /// neither carried nor deleted until it is named here; `native/` has a test that fails on any
 /// `native_` key named in neither this list nor `NATIVE_INTERNAL_KEYS`.
-pub const NATIVE_KEYS: [&str; 80] = [
+pub const NATIVE_KEYS: [&str; 82] = [
     "native_ai_filter",
     "native_ai_marked",
     "native_ai_allowed",
@@ -140,9 +141,11 @@ pub const NATIVE_KEYS: [&str; 80] = [
     "native_new_playlist_where",
     "native_effect_presets",
     "native_lt_name",
+    "native_bar_docked",
     "native_sidebar_folded",
     "native_sidebar_pins",
     "native_sidebar_sort",
+    "native_sidebar_own",
     "native_sidebar_shut",
     "native_hide_liked",
     "native_hide_on_repeat",

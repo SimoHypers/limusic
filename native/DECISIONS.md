@@ -3817,3 +3817,36 @@ pixels it painted.
 **Binds:** something new that moves slowly while music plays subscribes to `Beat` and starts no timer of its own. A page or panel that covers the
 window paints no background the root has already painted.
 **Left:** a frame still repaints everything. Redrawing only what changed would take a change to the renderer.
+
+### D200. The sidebar keeps an order of the listener's own, one per list (2026-12-27, D#1059, D#1003)
+**Decision:** a playlist, a folder, a card in a folder or a pin is dragged between two rows and stays there. It is a sort like the
+others, My order, and the first drag switches to it by itself, starting from what was on screen. Picking another sort keeps the order for
+later. Each list has its own (`native_sidebar_own`: the playlists, the pins, each folder's cards, the folders in each folder), so
+moving one thing never disturbs another list. What is new since leads its list.
+- **A folder's row takes two things:** its middle files the card in it, its top and bottom quarter put a folder beside it. An open folder
+  only has its top end, since what is under it is its own first row.
+- **Move up and Move down** are in the menus while My order is on (always for a pin): there is no dragging by pen or finger, nor by keyboard.
+- **Left out:** the albums and artists, which are what YouTube says is in the library, and the Library page, whose grid is sorted by kind.
+**Binds:** a new list in the sidebar that can be ordered takes a key in `own.rs` and goes through `arrange`, `spot` and `put`.
+
+### D201. The player bar docks, if the listener wants it (2026-12-27, D#1046)
+Beside D72 and D80, which stay the default.
+**Decision:** Docked player bar in Settings, Appearance: the bar is the window's last row, edge to edge, with a rule over it in place of the
+round corners and the shadow, and the page, the sidebar and the panels end above it. It is the same view with the same controls: only where it
+sits and its outline change. Asked for since the move from the Tauri app by people who want nothing over the page.
+- **One flag, read where the layout is** (`bar::docked`, like the folded sidebar's): `bar_h()` is the room under a page's last row, `foot(cx)`
+  what floats on a page rises by, `under_card` what a column keeps free. Docked they are a little air, 0 and 0. `window_foot(cx)` is for what
+  is placed against the window (toasts, the update banner), where the docked bar still counts, and `bar::docked_h()` for a height worked out from
+  the window's.
+- **Theater and the mini player** have rows of their own and are the same either way.
+**Binds:** nothing measures the bar by hand. A page takes `bar_h()`, never a number.
+
+### D202. A private session is one switch over everything that remembers a song (2026-12-27, D#1052)
+**Decision:** while it is on, what plays is kept nowhere and told to no one: YouTube's history and its watch time, the listens on this computer
+(Stats, On Repeat, what linked devices share), Recently played, recent searches, Last.fm, ListenBrainz and Discord. One switch rather than
+one per service, in the account menu and Settings, General. It stays on until it is turned off, across restarts, so an icon in the top bar says
+so the whole time, outside what Customize layout can remove, and turns it off.
+- **The song playing as it starts or ends stays out whole.** Part of it was private, and half a play is still a play.
+- **Not in a backup** (`private_session` is in neither list): a restore could turn it on unseen.
+- **Listen Together is not part of it:** a room is joined to be heard.
+**Binds:** anything new that writes down or sends what plays asks `Db::private_session` first.
