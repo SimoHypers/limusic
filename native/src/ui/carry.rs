@@ -17,7 +17,8 @@ use serde_json::{json, Map, Value};
 
 use super::search::recent;
 use super::{
-    columns, detail, effects, lyrics, now, playlists, sidebar, sort, theater, together, zoom,
+    columns, detail, effects, lyrics, now, playlists, sidebar, sort, theater, together, wallpaper,
+    zoom,
 };
 use crate::theme;
 
@@ -276,6 +277,7 @@ impl Plan {
             ("blurPlaylistHeader", detail::BLUR_HEADER_KEY),
             ("nowPlayingPill", detail::NOW_PILL_KEY),
             ("artworkAccent", theme::ARTWORK_KEY),
+            ("matugen", wallpaper::KEY),
             ("theaterLyrics", theater::LYRICS_KEY),
             ("theaterQueue", theater::QUEUE_KEY),
             ("theaterClock", theater::CLOCK_KEY),
@@ -630,7 +632,7 @@ mod tests {
         assert_eq!(db.get_setting(theater::CLOCK_KEY).as_deref(), Some("1"));
         assert_eq!(db.get_setting(theater::CLOCK_SIDE_KEY).as_deref(), Some("left"));
         assert_eq!(db.get_setting(theater::CLOCK_FORMAT_KEY).as_deref(), Some("24"));
-        assert!(p.left.iter().any(|l| l == "appearance.matugen"));
+        assert_eq!(db.get_setting(wallpaper::KEY).as_deref(), Some("0"));
     }
 
     #[test]

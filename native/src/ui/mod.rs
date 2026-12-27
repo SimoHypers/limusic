@@ -74,6 +74,7 @@ mod topbar;
 mod tracks;
 mod updates;
 mod video;
+mod wallpaper;
 mod wave;
 mod widgets;
 mod zoom;
@@ -150,6 +151,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     });
     library.update(cx, |l, cx| l.load(&state, cx));
 
+    wallpaper::init(&state, cx);
     crate::theme::apply_saved(&state.db, cx);
     let nav = nav::new_nav(cx);
     let panels = cx.new(|_| Panels::load(&state.db));
