@@ -153,6 +153,8 @@ impl Settings {
                             ),
                     ),
             );
+            // Read at the next change of song, so there is nothing to apply.
+            rows.push(switch_row(self, "crossfade_manual", true, cx, |_, _, _| {}));
         }
         rows.push(switch_row(self, "prevent_duplicates", false, cx, |_, _, _| {}));
         // No media watcher on macOS, so the web does not offer it there.

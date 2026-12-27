@@ -302,6 +302,11 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
                 Some("settings.playback.crossfade"),
             ),
             (
+                "settings.playback.crossfade_manual",
+                Some("settings.playback.crossfade_manual_hint"),
+                Some("settings.playback.crossfade"),
+            ),
+            (
                 "settings.playback.prevent_duplicates",
                 Some("settings.playback.prevent_duplicates_hint"),
                 None,

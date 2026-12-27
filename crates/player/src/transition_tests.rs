@@ -767,6 +767,54 @@ fn crossfade_turned_on_mid_song_reprimes_as_a_preload() {
     p.stop().unwrap();
 }
 
+/// A queue of one on repeat: the song plays to its end and the other deck takes it from the top at
+/// once, never idle, where a crossfade would play its last seconds under its first ones. The song
+/// after it fades in full again.
+#[test]
+fn a_song_coming_round_again_is_joined_not_faded() {
+    let dir = tempfile::tempdir().unwrap();
+    let song = dir.path().join("song.wav");
+    let next = dir.path().join("next.wav");
+    wav(&song, 4.0, |t| tone(440.0, t));
+    wav(&next, 4.0, |t| tone(880.0, t));
+    let mut p = Player::new(dir.path().to_str().unwrap()).unwrap();
+    let mut events = p.take_events().unwrap();
+    two_null_decks(&p);
+    p.set_crossfade(Some(1.5));
+    p.load(song.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
+    p.enqueue_again(song.to_str().unwrap()).unwrap();
+    wait_for("its own preload", 5.0, || p.decks.preloaded.load(Ordering::Acquire));
+    p.play().unwrap();
+
+    // The deck going out, and how much of its file it had left when the other one took over.
+    let left_at_swap = |out: usize| {
+        let mut left = f64::INFINITY;
+        wait_for("the other deck", 8.0, || {
+            if p.decks.active.load(Ordering::Acquire) != out {
+                return true;
+            }
+            if let Ok(pos) = p.decks.mpv(out).unwrap().get_property::<f64>("time-pos") {
+                left = 4.0 - pos;
+            }
+            false
+        });
+        left
+    };
+    // The last position mpv has for a file is a few tenths short of its end.
+    let left = left_at_swap(0);
+    assert!(left < 0.6, "the song faded into itself {left} s early");
+    assert!(!p.is_idle(), "stopped instead of coming round again");
+    p.enqueue(next.to_str().unwrap()).unwrap();
+    let left = left_at_swap(1);
+    assert!((1.0..1.8).contains(&left), "the next song faded {left} s from the end");
+    let mut count = 0;
+    wait_for("both advances", 2.0, || {
+        ended(&mut events, &mut count);
+        count == 2
+    });
+    p.stop().unwrap();
+}
+
 /// The lyric editor stamps a tap with `clock()`, so a read has to be the position at that instant
 /// at any tempo: read at uneven intervals, it must stay on one straight line against the wall
 /// clock. 20 ms is the editor's whole budget; a fresh read strays well under one.

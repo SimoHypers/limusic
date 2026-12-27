@@ -279,6 +279,8 @@ struct Decks {
     /// into the one behind it. Mirrored here because the trigger runs on the event thread, where
     /// asking mpv for a property can stall the pump.
     loop_file: AtomicBool,
+    /// The lookahead is the playing song once more ([`Player::enqueue_again`]).
+    next_again: AtomicBool,
     /// The URL `load` was told is a live broadcast (#424), so the event thread can tell which
     /// file is on air by its `path`. By path, not a flag: a gapless advance into the lookahead
     /// changes the file without a `load`, and the next track must not inherit "live".
@@ -588,6 +590,7 @@ impl Player {
             fading: AtomicBool::new(false),
             fade_gen: AtomicU64::new(0),
             pending: Mutex::new(None),
+            next_again: AtomicBool::new(false),
             loop_file: AtomicBool::new(false),
             live_url: Mutex::new(None),
             cache_dir: cache_dir.to_owned(),
@@ -692,7 +695,8 @@ impl Player {
     /// crossfade is on instead of cutting it. Returns whether it is fading: the overlap starts
     /// once the new file is open, and until then the old track plays on.
     ///
-    /// Only for a change to another track. A reload of the same song (karaoke on or off, the
+    /// Only for a change to another track, and only while the user wants those faded (the app asks
+    /// its `crossfade_manual` setting). A reload of the same song (karaoke on or off, the
     /// song/video switch) would overlap the song with itself, a fraction of a second behind, so
     /// those call [`Self::load`]. A broadcast (`live`, #424) has no track position to fade at and
     /// always takes the plain load. A skip that lands mid-fade ends that fade first, so it still
@@ -886,6 +890,17 @@ impl Player {
     /// inherit the currently-set headers. Phase 1 direct-URL clients need no per-track cookies,
     /// so this is fine; per-track header divergence is a Phase 2+ concern (WEB_REMIX `&pot=`).
     pub fn enqueue(&self, url: &str) -> Result<(), Error> {
+        self.enqueue_next(url, false)
+    }
+
+    /// [`Self::enqueue`] for the song that is playing, coming round again (a queue of one on
+    /// repeat). With crossfade on it starts when the song has played to its end, never over it: an
+    /// overlap of a song with itself sounds like its last seconds were skipped.
+    pub fn enqueue_again(&self, url: &str) -> Result<(), Error> {
+        self.enqueue_next(url, true)
+    }
+
+    fn enqueue_next(&self, url: &str, again: bool) -> Result<(), Error> {
         if self.decks.crossfade_ms.load(Ordering::Relaxed) == 0 {
             self.mpv().command("loadfile", &[&quoted(url), "append"])?;
             return Ok(());
@@ -899,6 +914,7 @@ impl Player {
         // `fading` and drops the arm under it too, so the handoff from an armed change to a running
         // fade has no moment where neither flag holds a lookahead back.
         let mut pending = self.decks.pending.lock().unwrap();
+        self.decks.next_again.store(again, Ordering::Release);
         if self.decks.fading.load(Ordering::Acquire) {
             *pending = Some(url.to_owned());
             return Ok(());
@@ -1813,6 +1829,16 @@ fn event_loop(mut ev: EventContext, deck: usize, decks: Arc<Decks>) {
                         // A manual change is under way and the app already moved on: advancing
                         // here would skip the track the user picked.
                         EOF if live() && decks.manual_fade_ms.load(Ordering::Acquire) > 0 => None,
+                        // The song again ([`Player::enqueue_again`]), waiting on the other deck:
+                        // no overlap, that deck simply takes over. It sends the `TrackEnded`.
+                        EOF if live()
+                            && decks.preloaded.load(Ordering::Acquire)
+                            && decks.next_again.load(Ordering::Acquire) =>
+                        {
+                            let t = Transition { fade: 0.0, advance: true, rewind: 0.0 };
+                            start_crossfade(&decks, deck, t);
+                            None
+                        }
                         EOF => Some(PlayerEvent::TrackEnded),
                         // STOP/QUIT/REDIRECT are deliberate (loadfile replace, shutdown) — ignore.
                         // ERROR never reaches this arm: libmpv2 surfaces end-file-with-error as
@@ -2097,12 +2123,14 @@ struct Transition {
 }
 
 /// Called on every position tick of the active deck. Everything has to line up: crossfading is on,
-/// the next track is already loaded and paused on the other deck, no fade is running, and this
-/// track is not looping (repeat-one never ends, so it must never fade into anything).
+/// the next track is already loaded and paused on the other deck and isn't this one again, no fade
+/// is running, and this track is not looping (repeat-one never ends, so it must never fade into
+/// anything).
 fn maybe_crossfade(decks: &Arc<Decks>, deck: usize, pos: f64, duration: f64) {
     if decks.loop_file.load(Ordering::Relaxed)
         || decks.fading.load(Ordering::Acquire)
         || !decks.preloaded.load(Ordering::Acquire)
+        || decks.next_again.load(Ordering::Acquire)
     {
         return;
     }

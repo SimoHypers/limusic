@@ -683,6 +683,8 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Appearance: theme presets, mode, accent swatches and colour picker, tint, roundness,
       interface and heading fonts, player layout, tabbed, live preview, reset (8f1a9203)
 - [x] Playback: every switch, crossfade length, blocked artists, word lyrics (dcf6f9f5, eb4c2594)
+- [x] New in the native app: Crossfade when you change songs, off to fade only at a song's own end. A
+      song on repeat by itself never fades into itself
 - [x] Data and storage (proxy, usage), About, Discord (b9cfa090; merged 2715719e)
 - [x] Scrobbling (319ac7e0)
 - [x] Contributing (5ca4c572)

@@ -3237,13 +3237,20 @@ impl AppState {
         // the song plays twice, a second apart. Matched in place: a `player::Error` held in a
         // binding makes this future !Send.
         let gain = self.track_gain(data.loudness_db);
-        let in_place = seek.is_some()
-            && self.queue.lock().await.starved.as_ref().is_some_and(|(id, _)| *id == item.video_id);
+        let (in_place, again) = {
+            let q = self.queue.lock().await;
+            let starved = q.starved.as_ref().is_some_and(|(id, _)| *id == item.video_id);
+            (
+                seek.is_some() && starved,
+                // Skipped to itself (a queue of one), or played again from a list.
+                q.karaoke_cur.as_ref().is_some_and(|r| r.video_id == item.video_id),
+            )
+        };
         // The reload is the same play: a pause pressed while its link resolved stays a pause. So
         // does the sleep timer's, on whatever was on its way.
         let slept = self.slept.load(Ordering::SeqCst) == gen;
         let resume = !((in_place || slept) && self.player.is_paused());
-        let faded = match if in_place {
+        let faded = match if in_place || again || !fades_picked(&self.db) {
             self.player.load(&play_u, &data.headers, gain, seek, data.live).map(|()| false)
         } else {
             self.player.load_fading(&play_u, &data.headers, gain, seek, data.live)
@@ -3602,7 +3609,11 @@ impl AppState {
         if self.player.current_path().as_deref() == Some(&url) {
             return;
         }
-        if let Err(e) = self.player.enqueue(&url) {
+        // A queue of one on repeat, or the same song twice in a row.
+        let again = q.items.get(q.current).is_some_and(|i| i.video_id == next_video);
+        let primed =
+            if again { self.player.enqueue_again(&url) } else { self.player.enqueue(&url) };
+        if let Err(e) = primed {
             tracing::warn!(error = %e, "enqueue lookahead failed");
             return;
         }
@@ -8461,6 +8472,12 @@ pub fn saved_crossfade(db: &Db) -> Option<f64> {
     }
     let secs = db.get_setting("crossfade_secs").and_then(|s| s.parse::<f64>().ok());
     Some(secs.filter(|s| s.is_finite()).unwrap_or(5.0).clamp(1.0, 10.0))
+}
+
+/// Whether a song the user picks or skips to fades in too. Off, only a song that reaches its own
+/// end fades into the next.
+fn fades_picked(db: &Db) -> bool {
+    db.get_setting("crossfade_manual").as_deref() != Some("false")
 }
 
 /// Karaoke cache size limit in megabytes (default 2048, valid range 512..=20480).
