@@ -48,6 +48,7 @@ mod osd;
 mod output;
 mod palette;
 mod picker;
+mod place;
 mod playlists;
 mod queue;
 mod rating;
@@ -81,9 +82,9 @@ mod zoom;
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, px, relative, AnyView, App, Bounds, Context, Entity, FocusHandle, Global,
+    div, prelude::*, px, relative, AnyView, App, Context, Entity, FocusHandle, Global,
     KeyDownEvent, MouseButton, MouseDownEvent, NavigationDirection, SharedString, StyleRefinement,
-    Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions,
+    Subscription, TitlebarOptions, Window, WindowHandle, WindowOptions,
 };
 use gpui_component::{ActiveTheme as _, Root, TitleBar};
 use limusic_core::rt;
@@ -184,7 +185,6 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     hotkeys::init(&state, cx);
     zoom::init(cx);
 
-    let bounds = Bounds::centered(None, zoom::first_size(cx), cx);
     let models = Models {
         playback: playback.clone(),
         queue: queue.clone(),
@@ -193,20 +193,13 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     };
     let (st, pb, q) = (state.clone(), playback.clone(), queue.clone());
     let video: First = Box::new(move |window, cx| video::init(&st, &pb, &q, window, cx));
-    let bounds = WindowBounds::Windowed(bounds);
     let hidden = start_hidden(&state);
     if hidden {
         // As if ✕ had closed it into the tray: the first `show_main` makes it, there.
-        cx.set_global(Main {
-            window: None,
-            models,
-            tray: Some(bounds),
-            first: Some(video),
-            _shell: None,
-        });
+        cx.set_global(Main { window: None, models, tray: true, first: Some(video), _shell: None });
         wait_for_tray(cx);
     } else {
-        let window = main_window(models, bounds, video, cx).expect("could not open the window");
+        let window = main_window(models, video, cx).expect("could not open the window");
         // In every log, for a report that says the app is slow to open.
         let _ = window.update(cx, |_, window, _| {
             window.on_next_frame(|_, _| {
@@ -234,7 +227,8 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     })
     .detach();
     let st = state.clone();
-    cx.on_app_quit(move |_| {
+    cx.on_app_quit(move |cx| {
+        place::keep_main(cx);
         st.flush_position();
         async {}
     })
@@ -365,7 +359,7 @@ fn wait_for_tray(cx: &mut App) {
         tracing::warn!("tray: no icon 10 s after a hidden start; showing the window");
         // Unless it came back meanwhile (a second launch, the Dock): no need to pull it forward.
         cx.update(|cx| {
-            if cx.global::<Main>().tray.is_some() {
+            if cx.global::<Main>().tray {
                 show_main(cx)
             }
         });
@@ -390,13 +384,14 @@ pub(super) type BoxFuture = std::pin::Pin<Box<dyn std::future::Future<Output = (
 /// the page the app was on, since where it is lives in the `Nav` global.
 fn main_window(
     models: Models,
-    bounds: WindowBounds,
     init: impl FnOnce(&mut Window, &mut App),
     cx: &mut App,
 ) -> anyhow::Result<WindowHandle<Root>> {
     let system = system_frame(&nav::state(cx).db);
+    let (bounds, display_id) = place::opening(cx);
     let options = WindowOptions {
         window_bounds: Some(bounds),
+        display_id,
         titlebar: Some(TitlebarOptions {
             title: Some(crate::APP_NAME.into()),
             // Windows draws its own caption only when this is off (Use system title bar).
@@ -442,11 +437,15 @@ fn main_window(
         window.focus(&focus, cx);
         cx.new(|cx| Root::new(shell, window, cx))
     })?;
+    // GPUI asks for a maximized window before it is on screen, which X11 passes over.
+    if cx.compositor_name() == "X11" && matches!(bounds, gpui::WindowBounds::Maximized(_)) {
+        let _ = window.update(cx, |_, window, _| window.zoom_window());
+    }
     if let Some(shell) = made {
         let keys = keys::init(shell.downgrade(), cx);
         let shell = Some((shell, keys));
         let main =
-            Main { window: Some(window), models: keep, tray: None, first: None, _shell: shell };
+            Main { window: Some(window), models: keep, tray: false, first: None, _shell: shell };
         cx.set_global(main);
         // A device's share question that came while there was no window to ask in.
         devices::reask(cx);
@@ -473,15 +472,11 @@ pub(crate) fn close_main(window: &mut Window, cx: &mut App) {
 
 /// Close the main window and keep where it was, for [`show_main`] to open it again there.
 fn stash_main(window: &mut Window, cx: &mut App) {
-    // A fullscreen window comes back as a window: theater mode, its reason, is gone.
-    let at = match window.window_bounds() {
-        WindowBounds::Fullscreen(b) => WindowBounds::Windowed(b),
-        b => b,
-    };
+    place::keep(window, cx);
     theater::set_open(false, window, cx);
     let main = cx.global_mut::<Main>();
     main.window = None;
-    main.tray = Some(at);
+    main.tray = true;
     main._shell = None;
     window.remove_window();
 }
@@ -532,7 +527,9 @@ pub(crate) fn show_main(cx: &mut App) {
         let _ = window.update(cx, |_, window, _| window.activate_window());
         return;
     }
-    let Some(at) = main.tray else { return mini::back(cx) };
+    if !main.tray {
+        return mini::back(cx);
+    }
     let models = main.models.clone();
     let opening = main.first.is_some();
     // Taken only once the window is being built, so a window that fails to open leaves it for
@@ -542,7 +539,7 @@ pub(crate) fn show_main(cx: &mut App) {
             first(window, cx)
         }
     };
-    match main_window(models, at, init, cx) {
+    match main_window(models, init, cx) {
         Ok(window) => {
             let _ = window.update(cx, |_, window, _| window.activate_window());
             cx.activate(true);
@@ -577,8 +574,8 @@ fn open_link_args(args: Vec<String>, cx: &mut App) {
 pub(crate) struct Main {
     pub(crate) window: Option<WindowHandle<Root>>,
     models: Models,
-    /// Where the window was when ✕ closed it into the tray, while it is there.
-    tray: Option<WindowBounds>,
+    /// ✕ closed the window into the tray, and it is still there.
+    tray: bool,
     /// The first window's setup, while the app started in the tray has not opened one yet.
     first: Option<First>,
     _shell: Option<(Entity<Shell>, Subscription)>,
@@ -880,6 +877,8 @@ impl Panels {
 }
 
 pub struct Shell {
+    /// Keeps the window's place once it stops moving ([`place::keep`]).
+    moved: gpui::Task<()>,
     state: Arc<AppState>,
     models: Models,
     nav: Entity<Nav>,
@@ -1085,9 +1084,14 @@ impl Shell {
         }));
         // Moved to another screen: the zoom it draws at is the largest that screen fits, up to the
         // one chosen (nothing while that stays the same).
-        subs.push(
-            cx.observe_window_bounds(window, |_, window, cx| zoom::follow_screen(window, cx)),
-        );
+        subs.push(cx.observe_window_bounds(window, |this, window, cx| {
+            zoom::follow_screen(window, cx);
+            // Once it rests: a drag reports every step.
+            this.moved = cx.spawn_in(window, async move |_, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                let _ = cx.update(|window, cx| place::keep(window, cx));
+            });
+        }));
         // Going anywhere closes theater: a fullscreen view over the page would only hide it.
         subs.push(cx.observe_in(&nav, window, |this, _, window, cx| {
             if this.panels.read(cx).theater {
@@ -1156,6 +1160,7 @@ impl Shell {
             cx.notify();
         }));
         let mut shell = Shell {
+            moved: gpui::Task::ready(()),
             state,
             models,
             nav,

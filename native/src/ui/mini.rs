@@ -31,9 +31,9 @@ use std::time::{Duration, Instant};
 use gpui::{
     div, linear_color_stop, linear_gradient, point, prelude::*, px, relative, size, svg,
     AnyElement, AnyWindowHandle, App, Bounds, Context, DisplayId, ElementId, Entity, FontWeight,
-    Global, Hsla, MouseButton, Pixels, Point, ScrollEvent, ScrollHandle, Size, Subscription,
-    TitlebarOptions, Transformation, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowDecorations, WindowHandle, WindowKind, WindowOptions,
+    Global, Hsla, MouseButton, Pixels, Point, ScrollEvent, ScrollHandle, ScrollSource, Size,
+    Subscription, TitlebarOptions, Transformation, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowDecorations, WindowHandle, WindowKind, WindowOptions,
 };
 use gpui_base::Easing;
 use gpui_component::slider::{SliderEvent, SliderState};
@@ -72,9 +72,8 @@ impl Global for Mini {}
 
 struct Open {
     window: WindowHandle<MiniPlayer>,
-    /// What the main window is built again from, and where it was.
+    /// What the main window is built again from.
     models: Models,
-    main: WindowBounds,
     /// Saves where it sits when the app quits with it up.
     _quit: Subscription,
 }
@@ -122,12 +121,8 @@ pub fn open(models: Models, main: &mut Window, cx: &mut App) {
                 save_position(cx);
                 async {}
             });
-            // A fullscreen window comes back as a window: theater mode, its reason, is gone.
-            let at = match main.window_bounds() {
-                WindowBounds::Fullscreen(b) => WindowBounds::Windowed(b),
-                b => b,
-            };
-            cx.set_global(Mini(Some(Open { window, models: keep, main: at, _quit: quit })));
+            super::place::keep(main, cx);
+            cx.set_global(Mini(Some(Open { window, models: keep, _quit: quit })));
             // Not a quit: the app goes on in the widget.
             cx.global_mut::<super::Main>().window = None;
             main.remove_window();
@@ -253,8 +248,8 @@ pub fn is(window: &Window, cx: &App) -> bool {
 /// Back to the app: the main window open again and focused, the widget gone (`tray::show_main`).
 /// Deferred from the widget's own handlers: a window cannot be closed from inside its own update.
 pub fn back(cx: &mut App) {
-    let Some((models, at)) = open_one(cx).map(|o| (o.models.clone(), o.main)) else { return };
-    match super::main_window(models, at, |_, _| {}, cx) {
+    let Some(models) = open_one(cx).map(|o| o.models.clone()) else { return };
+    match super::main_window(models, |_, _| {}, cx) {
         Ok(main) => {
             let _ = main.update(cx, |_, window, _| window.activate_window());
             cx.activate(true);
@@ -1170,6 +1165,10 @@ impl Render for MiniPlayer {
                     }
                 }))
                 .on_scroll(cx.listener(|this, ev: &ScrollEvent, window, cx| {
+                    // Only the wheel is the volume, as in the player bar.
+                    if ev.source == ScrollSource::Touch {
+                        return;
+                    }
                     cx.stop_propagation();
                     bar::wheel_volume(&mut this.wheel, ev, &this.state, window);
                 }))

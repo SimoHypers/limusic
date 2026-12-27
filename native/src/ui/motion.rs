@@ -1,7 +1,8 @@
 //! The app's motion in one place (native/DECISIONS.md D12, D22). The kit's motion tokens carry the web UI's
 //! durations and curves (`theme::apply` sets them) and time the kit's own controls; this module is
 //! the app's named transitions on gpui-base's value transitions: hover fades, arrivals (a page, a
-//! panel, a cover settling), the cover crossfade, the heart's pop, and eased mouse-wheel scrolling.
+//! panel, a cover settling), the cover crossfade, the heart's pop, and eased wheel and touchpad
+//! scrolling.
 //!
 //! Transitions behave like CSS ones: retargeted midway, they turn back from where they are. Anything
 //! that animates re-renders the view it sits in every frame it runs (D6), so effects stay short.
@@ -16,8 +17,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     canvas, div, img, point, prelude::*, px, AnyElement, AnyWindowHandle, App, DispatchPhase, Div,
-    ElementId, Entity, ImageSource, ImgResourceLoader, PathBuilder, Pixels, RenderImage,
-    ScrollDelta, ScrollEvent, Stateful, TouchPhase, Window,
+    ElementId, Entity, ImageSource, ImgResourceLoader, MouseButton, MouseDownEvent, MouseMoveEvent,
+    PathBuilder, Pixels, RenderImage, ScrollDelta, ScrollEvent, ScrollSource, Stateful, TouchPhase,
+    Window,
 };
 use gpui_base::{Easing, ReducedMotion, Transition};
 use gpui_component::ActiveTheme as _;
@@ -545,17 +547,25 @@ fn flatten(d: &str) -> Vec<(f32, f32)> {
     out
 }
 
-/// Eased mouse-wheel scrolling, for the whole window: a notch of a wheel (`ScrollDelta::Lines`)
-/// is taken before anything scrolls and handed back as small pixel steps over about 180 ms, the
-/// way WebKit scrolls the Tauri app. Touchpads already send pixels and pass straight through, so
-/// does a sideways wheel. Every scroller in the window gets it unchanged, its own handlers
-/// included (a list's "load more near the end" still sees each step).
+/// Eased scrolling, for the whole window. A notch of a wheel (`ScrollDelta::Lines`) is taken
+/// before anything scrolls and handed back as small pixel steps over about 180 ms, the way WebKit
+/// scrolls the Tauri app; a sideways wheel passes straight through. A touchpad's pixels do too,
+/// and on Linux the page runs on after the fingers leave it ([`fingers`]). Every scroller in the
+/// window gets the steps unchanged, its own handlers included (a list's "load more near the end"
+/// still sees each one).
 pub fn smooth_wheel() -> impl IntoElement {
     canvas(
         |_, _, _| {},
         |_, _, window, _| {
             window.on_mouse_event(|ev: &ScrollEvent, phase, window, cx| {
-                if phase != DispatchPhase::Capture || still(cx) {
+                if phase != DispatchPhase::Capture || GLIDE.with_borrow(|g| g.stepping) {
+                    return;
+                }
+                if cfg!(target_os = "linux") && fingers(ev, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
+                if still(cx) {
                     return;
                 }
                 let ScrollDelta::Lines(lines) = ev.delta else { return };
@@ -564,7 +574,23 @@ pub fn smooth_wheel() -> impl IntoElement {
                 }
                 cx.stop_propagation();
                 let dy = ev.delta.pixel_delta(window.line_height()).y;
-                push(dy, ev.position, ev.modifiers, window, cx);
+                push(point(px(0.), dy), false, ev.position, ev.modifiers, window, cx);
+            });
+            window.on_mouse_event(|ev: &MouseDownEvent, phase, _, cx| {
+                // A tap that stops the page is spent on that, or it would play whatever row was
+                // going by.
+                if phase == DispatchPhase::Capture && stop_coast() && ev.button == MouseButton::Left
+                {
+                    cx.stop_propagation();
+                }
+            });
+            window.on_mouse_event(|ev: &MouseMoveEvent, phase, _, _| {
+                // Each step puts the pointer back where the fingers were, so it can't also move;
+                // lifting two fingers nudges it a little.
+                let away = GLIDE.with_borrow(|g| (ev.position - g.at).magnitude() > 10.);
+                if phase == DispatchPhase::Capture && away {
+                    stop_coast();
+                }
             });
         },
     )
@@ -576,91 +602,186 @@ pub fn smooth_wheel() -> impl IntoElement {
 /// whatever scrolls at `at`, eased as the wheel is, or in one step under reduced motion. Keyboard
 /// input hides hovers, so the pointer GPUI moves to `at` lights nothing there.
 pub fn scroll_at(at: gpui::Point<Pixels>, dy: Pixels, window: &Window, cx: &mut App) {
-    push(dy, at, gpui::Modifiers::default(), window, cx);
+    push(point(px(0.), dy), false, at, gpui::Modifiers::default(), window, cx);
 }
 
-/// Adds `dy` to what the glide still has to scroll, stepped out at `at`.
+/// What a touchpad's fingers did, on Linux: it says when they leave, but unlike Windows and macOS
+/// sends no steps for the page to run on with, so those are made here, as GTK makes them. Returns
+/// whether the event was only that news, with nothing to scroll.
+fn fingers(ev: &ScrollEvent, window: &Window, cx: &mut App) -> bool {
+    stop_coast();
+    // A touchscreen's pan: GPUI runs that one on itself.
+    if ev.source == ScrollSource::Touch {
+        return false;
+    }
+    let now = Instant::now();
+    let delta = ev.delta.pixel_delta(window.line_height());
+    let nothing = delta.x == px(0.) && delta.y == px(0.);
+    // X11 has no word for it: there a scroll of nothing is the fingers leaving.
+    let left =
+        ev.touch_phase == TouchPhase::Ended || nothing && matches!(ev.delta, ScrollDelta::Lines(_));
+    if left {
+        let moves = MOVES.take();
+        if !still(cx) {
+            let on = flick(&moves, now) * COAST_TAU;
+            push(on, true, ev.position, ev.modifiers, window, cx);
+        }
+    } else if !nothing {
+        MOVES.with_borrow_mut(|moves| {
+            moves.retain(|&(at, _)| now.duration_since(at) <= FLICK_SPAN);
+            moves.push((now, delta));
+        });
+    }
+    left || nothing
+}
+
+/// How far back a flick's speed is read, as in GTK.
+const FLICK_SPAN: Duration = Duration::from_millis(150);
+
+/// The speed the fingers left at, in pixels a second: none once they had come to rest.
+fn flick(moves: &[(Instant, gpui::Point<Pixels>)], left: Instant) -> gpui::Point<Pixels> {
+    let recent: Vec<_> =
+        moves.iter().filter(|(at, _)| left.duration_since(*at) <= FLICK_SPAN).collect();
+    // One move alone has no speed worth trusting.
+    let [(first, _), _, ..] = recent[..] else { return Default::default() };
+    let way = recent.iter().fold(gpui::Point::default(), |sum, (_, d)| sum + *d);
+    // A slow frame hands several moves over at once; a touchpad sends one every 7 ms at the most.
+    let span = left.duration_since(*first).max(Duration::from_millis(7) * recent.len() as u32);
+    way * (1. / span.as_secs_f32())
+}
+
+/// Stops a page still running on after a flick, and says whether it was moving enough to see.
+pub fn stop_coast() -> bool {
+    GLIDE.with_borrow_mut(|g| {
+        if !std::mem::take(&mut g.coast) {
+            return false;
+        }
+        std::mem::take(&mut g.left).magnitude() > 10.
+    })
+}
+
+/// Adds `by` to what the glide still has to scroll, stepped out at `at`: a wheel's notch, or how
+/// far a flick runs on (`coast`).
 fn push(
-    dy: Pixels,
+    by: gpui::Point<Pixels>,
+    coast: bool,
     at: gpui::Point<Pixels>,
     modifiers: gpui::Modifiers,
     window: &Window,
     cx: &mut App,
 ) {
+    if !coast {
+        stop_coast();
+    }
+    if by == Default::default() {
+        return;
+    }
     let snap = still(cx);
     let start = GLIDE.with_borrow_mut(|g| {
         // A turn of the wheel the other way drops what was still to come.
-        if g.left.signum() != dy.signum() {
-            g.left = px(0.);
+        if g.left.y.signum() != by.y.signum() {
+            g.left.y = px(0.);
         }
-        g.left += dy;
+        g.left += by;
+        g.coast = coast;
         g.at = at;
         g.modifiers = modifiers;
         g.snap = snap;
+        g.win = Some(window.window_handle());
         !std::mem::replace(&mut g.running, true)
     });
     if start {
-        glide(window.window_handle(), cx);
+        glide(cx);
     }
 }
 
 #[derive(Default)]
 struct Glide {
-    left: Pixels,
+    left: gpui::Point<Pixels>,
+    /// A flick running on, not a wheel: slower to stop, and dropped by the next press or scroll.
+    coast: bool,
     at: gpui::Point<Pixels>,
     modifiers: gpui::Modifiers,
+    win: Option<AnyWindowHandle>,
     /// All of it in the next step (reduced motion).
     snap: bool,
     running: bool,
+    /// The scroll being dispatched is one of these steps.
+    stepping: bool,
 }
 
 thread_local! {
     static GLIDE: RefCell<Glide> = RefCell::new(Glide::default());
+    /// What a touchpad scrolled in the last [`FLICK_SPAN`].
+    static MOVES: RefCell<Vec<(Instant, gpui::Point<Pixels>)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// How quickly the glide closes on its target: 1 - 1/e of the way every 45 ms.
 const GLIDE_TAU: f32 = 0.045;
+/// The same for a flick, GTK's friction of 4. A page slowing like that covers its starting speed
+/// times this before it stops, so a flick is a glide with that far to go.
+const COAST_TAU: f32 = 0.25;
 
 /// Steps what the wheel asked for out as pixel scrolls, on a 120 Hz clock of its own: it does not
 /// wait on frames, which stop coming once a list hits its end.
-fn glide(win: AnyWindowHandle, cx: &mut App) {
+fn glide(cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut last = Instant::now();
         loop {
             cx.background_executor().timer(Duration::from_millis(8)).await;
             let dt = last.elapsed().as_secs_f32();
             last = Instant::now();
-            let step = GLIDE.with_borrow_mut(|g| {
-                let mut take = g.left * (1. - (-dt / GLIDE_TAU).exp());
-                if g.snap || (g.left - take).abs() < px(0.5) {
-                    take = g.left;
+            let (ev, win, more) = GLIDE.with_borrow_mut(|g| {
+                let mut take = g.step(dt);
+                // A step with no vertical part is read as a vertical one by a scroller that only
+                // goes up and down.
+                if take.y == px(0.) {
+                    take.y = px(1e-4);
                 }
-                g.left -= take;
-                g.running = g.left != px(0.);
-                (take, g.at, g.modifiers, g.running)
+                let ev = ScrollEvent {
+                    position: g.at,
+                    delta: ScrollDelta::Pixels(take),
+                    modifiers: g.modifiers,
+                    touch_phase: TouchPhase::Moved,
+                    // What turns the volume with the wheel leaves a finger's scroll alone, and a
+                    // flick must not run the volume up.
+                    source: if g.coast { ScrollSource::Touch } else { ScrollSource::Pointer },
+                };
+                // Nothing left is also a flick that was stopped.
+                g.running = g.left != Default::default();
+                g.coast &= g.running;
+                (ev, g.win.filter(|_| take.magnitude() > 0.001), g.running)
             });
-            let (take, at, modifiers, more) = step;
-            let ev = ScrollEvent {
-                position: at,
-                delta: ScrollDelta::Pixels(point(px(0.), take)),
-                modifiers,
-                touch_phase: TouchPhase::Moved,
-                source: gpui::ScrollSource::Pointer,
-            };
-            let gone = win
-                .update(cx, |_, window, cx| {
+            let gone = win.is_some_and(|win| {
+                win.update(cx, |_, window, cx| {
+                    GLIDE.with_borrow_mut(|g| g.stepping = true);
                     window.dispatch_event(gpui::PlatformInput::Scroll(ev), cx);
+                    GLIDE.with_borrow_mut(|g| g.stepping = false);
                 })
-                .is_err();
+                .is_err()
+            });
+            if gone {
+                GLIDE.with_borrow_mut(|g| *g = Glide::default());
+            }
             if gone || !more {
-                if gone {
-                    GLIDE.with_borrow_mut(|g| *g = Glide::default());
-                }
                 break;
             }
         }
     })
     .detach();
+}
+
+impl Glide {
+    /// Takes the next `dt` seconds' worth out of what is left.
+    fn step(&mut self, dt: f32) -> gpui::Point<Pixels> {
+        let tau = if self.coast { COAST_TAU } else { GLIDE_TAU };
+        let mut take = self.left * (1. - (-dt / tau).exp());
+        if self.snap || (self.left - take).magnitude() < 0.5 {
+            take = self.left;
+        }
+        self.left = self.left - take;
+        take
+    }
 }
 
 pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -679,6 +800,32 @@ mod tests {
         assert_eq!(mix(c(0.3, 0.), c(0.7, 1.), 0.2).h, 0.7);
         assert_eq!(mix(c(0.3, 1.), c(0.7, 1.), 1.).l, 0.5);
         assert_eq!(lerp(8., 0., 0.25), 6.);
+    }
+
+    #[test]
+    fn a_flick_runs_on_as_far_as_its_speed_says() {
+        let t = Instant::now();
+        let ms = |n| t + Duration::from_millis(n);
+        let up = |dy: f32| point(px(0.), px(dy));
+        // 20 px every 10 ms, let go 10 ms after the last: 2000 px a second.
+        let moves: Vec<_> = (0..30).map(|n| (ms(n * 10), up(-20.))).collect();
+        let speed = flick(&moves, ms(300)).y;
+        assert!((f32::from(speed) + 2000.).abs() < 1., "{speed:?}");
+        // Resting before letting go, or one move alone, throws nothing.
+        assert_eq!(flick(&moves, ms(500)), Default::default());
+        assert_eq!(flick(&moves[..1], ms(5)), Default::default());
+        // Handed over all at once by a slow frame: no faster than a touchpad can send.
+        let burst = [(t, up(20.)), (t, up(20.)), (t, up(20.))];
+        assert!(f32::from(flick(&burst, t).y) < 3000.);
+
+        let mut g = Glide { left: up(-2000.) * COAST_TAU, coast: true, ..Default::default() };
+        let (mut way, mut time) = (0., 0.);
+        while g.left != Default::default() {
+            way += f32::from(g.step(0.008).y);
+            time += 0.008;
+        }
+        assert!((way + 500.).abs() < 0.1, "{way}");
+        assert!((1.5..2.).contains(&time), "{time}");
     }
 
     #[test]
