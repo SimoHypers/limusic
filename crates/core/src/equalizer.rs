@@ -311,7 +311,8 @@ pub fn parse_filters(text: &str) -> Option<Vec<Band>> {
 }
 
 /// `eq` as that file: its bands, the headphones' correction among them, and its level.
-/// [`parse_filters`] reads it back, and so do Equalizer APO, Peace, EasyEffects and Poweramp.
+/// Equalizer APO, Peace, EasyEffects and Poweramp read it, and so does [`parse_filters`] up to the
+/// [`MAX_CORRECTION`] bands a pair of headphones may have.
 pub fn write_filters(eq: &Equalizer) -> String {
     let mut out = format!("Preamp: {:.1} dB\n", eq.level());
     let bands = eq.bands();

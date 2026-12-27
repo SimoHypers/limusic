@@ -452,6 +452,8 @@ struct Scrobbler {
     last_pos: Option<f64>,
     scrobbled: bool,
     private: bool,
+    /// The track is one a private session was on for, whole or in part: it stays out for good.
+    hushed: bool,
 }
 
 impl Scrobbler {
@@ -475,6 +477,7 @@ impl Scrobbler {
             last_pos: None,
             scrobbled: false,
             private: false,
+            hushed: false,
         }
     }
 
@@ -496,6 +499,7 @@ impl Scrobbler {
                 self.heard.store(0, Ordering::Relaxed);
                 self.last_pos = None;
                 self.scrobbled = false;
+                self.hushed = self.private;
                 self.now_playing().await;
             }
             Msg::Album { video_id, album } => {
@@ -529,7 +533,7 @@ impl Scrobbler {
             Msg::Config(cfg) => self.cfg = *cfg,
             Msg::Private(on) => {
                 self.private = on;
-                self.scrobbled = true;
+                self.hushed = true;
             }
         }
     }
@@ -539,7 +543,7 @@ impl Scrobbler {
     /// time, from whichever credential is set.
     fn outgoing(&self) -> Option<Resolved> {
         let t = self.track.as_ref()?;
-        if !self.cfg.enabled || self.private {
+        if !self.cfg.enabled || self.hushed {
             return None;
         }
         let r = resolve(t, &self.cfg);
@@ -1574,5 +1578,34 @@ mod tests {
             &ScrobbleConfig::default(),
         );
         assert_eq!(r.skip, Some("incomplete"));
+    }
+
+    /// Signed in nowhere, so nothing is sent: only what would be.
+    #[tokio::test]
+    async fn a_song_a_private_session_touched_stays_out_after_it() {
+        struct NoWindow;
+        impl crate::host::Frontend for NoWindow {
+            fn emit_json(&self, _event: &str, _json: String) {}
+        }
+        let mut s = Scrobbler::new(
+            App::new(NoWindow),
+            None,
+            None,
+            ScrobbleConfig::default(),
+            Arc::default(),
+        );
+        let next = || Msg::Track(Box::new(track("Rain", "Someone", false)));
+        s.apply(next()).await;
+        assert!(s.outgoing().is_some());
+        s.apply(Msg::Private(true)).await;
+        assert!(s.outgoing().is_none(), "playing as it started");
+        s.apply(next()).await;
+        assert!(s.outgoing().is_none(), "played in it");
+        s.apply(Msg::Private(false)).await;
+        let album = Msg::Album { video_id: "T1Vkc5w79-M".into(), album: "Weather".into() };
+        s.apply(album).await;
+        assert!(s.outgoing().is_none(), "still the same song");
+        s.apply(next()).await;
+        assert!(s.outgoing().is_some());
     }
 }

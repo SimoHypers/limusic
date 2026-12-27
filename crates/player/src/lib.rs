@@ -2229,6 +2229,11 @@ fn start_crossfade(decks: &Arc<Decks>, from: usize, t: Transition) {
             let _ = incoming.command("seek", &[&t.rewind.to_string(), "absolute"]);
         }
         if play {
+            // Nothing to fade: heard from its first sample, not from the ramp's first step.
+            if t.fade <= 0.0 {
+                let vol = decks.volume.load(Ordering::Relaxed);
+                let _ = incoming.set_property("volume", fade_volume(vol, decks.ducked()));
+            }
             let _ = incoming.set_property("pause", false);
         }
         play

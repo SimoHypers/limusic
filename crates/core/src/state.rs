@@ -5304,6 +5304,10 @@ impl AppState {
             }
             None => self.orchestrator.fresh_ping(video_id, &self.disabled_clients()).await,
         };
+        // Started while that was fetched.
+        if self.db.private_session() {
+            return;
+        }
         // Say so when there's nothing to ping. This used to be a silent `return`, which is why
         // issue #83 could only be diagnosed by reading the source: the play was dropped with no
         // trace anywhere. Anything above `debug` is noise on a working install, but the line
