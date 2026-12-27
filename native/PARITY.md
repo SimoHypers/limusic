@@ -691,7 +691,7 @@ Windows and macOS are under [Platforms](#platforms).
       tail, the tail is read from the file's end, built off the main thread, a toast says what to
       do with it, and the bug form carries the full redacted summary
 - [x] About: Check for updates, which says "up to date" only after a check answered, and the
-      update banner switch (shared with the Tauri app). No beta switch: one channel (D86, 5d3a7e2b)
+      update banner switch (shared with the Tauri app). Beta versions, under the same key as there (D195)
 - [x] Appearance: Adapt colors to artwork (e81afa66, D75)
 - [x] Appearance: Material You (cdaead08, D130): the preset's palette, reseeded by the accent or the
       cover; its frame (titlebar and sidebar in one colour, the page a sheet with a rounded corner),

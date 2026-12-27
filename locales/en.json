@@ -1465,7 +1465,7 @@
 			"install_update": "Install and Restart",
 			"download_page": "Open download page",
 			"back_classic": "Back to the classic app",
-			"back_classic_hint": "The app you used before this beta, with your account, library and settings as they are. You can try the beta again from its Settings.",
+			"back_classic_hint": "The app you used before 2.0, with your account, library and settings as they are. You can come back any time from its Settings.",
 			"back_classic_button": "Switch back",
 			"back_classic_confirm": "Switch back to the classic app?",
 			"back_classic_confirm_desc": "Limusic closes and the classic app opens in its place. Nothing in your profile is lost.",
