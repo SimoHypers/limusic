@@ -45,7 +45,7 @@ use wayland_protocols::ext::background_effect::v1::client::{
     ext_background_effect_manager_v1, ext_background_effect_surface_v1,
 };
 use wayland_protocols::wp::pointer_gestures::zv1::client::{
-    zwp_pointer_gesture_pinch_v1, zwp_pointer_gestures_v1,
+    zwp_pointer_gesture_hold_v1, zwp_pointer_gesture_pinch_v1, zwp_pointer_gestures_v1,
 };
 use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_offer_v1::{
     self, ZwpPrimarySelectionOfferV1,
@@ -373,6 +373,8 @@ pub(crate) struct WaylandClientState {
     wl_seat: wl_seat::WlSeat, // TODO: Multi seat support
     wl_pointer: Option<wl_pointer::WlPointer>,
     pinch_gesture: Option<zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1>,
+    /// LIMUSIC: fingers resting on the touchpad, which stops a page that is still gliding.
+    hold_gesture: Option<zwp_pointer_gesture_hold_v1::ZwpPointerGestureHoldV1>,
     pinch_scale: f32,
     wl_keyboard: Option<wl_keyboard::WlKeyboard>,
     cursor_shape_device: Option<wp_cursor_shape_device_v1::WpCursorShapeDeviceV1>,
@@ -410,6 +412,8 @@ pub(crate) struct WaylandClientState {
     vertical_modifier: f32,
     horizontal_modifier: f32,
     scroll_event_received: bool,
+    /// LIMUSIC: the fingers left the touchpad in this frame.
+    axis_stopped: bool,
     enter_token: Option<()>,
     button_pressed: Option<MouseButton>,
     mouse_focused_window: Option<WaylandWindowStatePtr>,
@@ -1082,6 +1086,7 @@ impl WaylandConnection {
             wl_pointer: None,
             wl_keyboard: None,
             pinch_gesture: None,
+            hold_gesture: None,
             pinch_scale: 1.0,
             cursor_shape_device: None,
             data_device,
@@ -1130,6 +1135,7 @@ impl WaylandConnection {
             },
             capslock: Capslock { on: false },
             scroll_event_received: false,
+            axis_stopped: false,
             axis_source: AxisSource::Wheel,
             mouse_location: None,
             continuous_scroll_delta: None,
@@ -2043,6 +2049,12 @@ impl Dispatch<wl_seat::WlSeat, ()> for WaylandClientStatePtr {
                         gesture_manager.get_pinch_gesture(&pointer, qh, ())
                     },
                 );
+                state.hold_gesture = state
+                    .globals
+                    .gesture_manager
+                    .as_ref()
+                    .filter(|manager| manager.version() >= 3)
+                    .map(|manager| manager.get_hold_gesture(&pointer, qh, ()));
 
                 if let Some(wl_pointer) = &state.wl_pointer {
                     wl_pointer.release();
@@ -2675,6 +2687,10 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     _ => unreachable!(),
                 }
             }
+            // LIMUSIC: only a finger's end is certain to be told.
+            wl_pointer::Event::AxisStop { .. } if state.axis_source == AxisSource::Finger => {
+                state.axis_stopped = true;
+            }
             wl_pointer::Event::AxisDiscrete {
                 axis: WEnum::Value(axis),
                 discrete,
@@ -2731,6 +2747,19 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 }
             }
             wl_pointer::Event::Frame => {
+                // LIMUSIC: one axis can stop while the other still moves, which ends nothing.
+                let stopped = std::mem::take(&mut state.axis_stopped)
+                    && state
+                        .continuous_scroll_delta
+                        .is_none_or(|delta| delta == point(px(0.0), px(0.0)));
+                if stopped {
+                    state.scroll_event_received = false;
+                    state.continuous_scroll_delta = None;
+                    state.discrete_scroll_delta = None;
+                    drop(state);
+                    this.fingers(TouchPhase::Ended);
+                    return;
+                }
                 if state.scroll_event_received {
                     state.scroll_event_received = false;
                     let continuous = state.continuous_scroll_delta.take();
@@ -2777,6 +2806,44 @@ impl Dispatch<zwp_pointer_gestures_v1::ZwpPointerGesturesV1, ()> for WaylandClie
         _: &QueueHandle<Self>,
     ) {
         // The gesture manager doesn't generate events
+    }
+}
+
+impl WaylandClientStatePtr {
+    /// LIMUSIC: tell the window under the pointer that a touchpad's fingers came to rest
+    /// (`Started`) or left (`Ended`), as a scroll of nothing.
+    fn fingers(&self, touch_phase: TouchPhase) {
+        let client = self.get_client();
+        let state = client.borrow();
+        let (Some(window), Some(position)) =
+            (state.mouse_focused_window.clone(), state.mouse_location)
+        else {
+            return;
+        };
+        let input = PlatformInput::Scroll(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.0), px(0.0))),
+            modifiers: state.modifiers,
+            touch_phase,
+            source: ScrollSource::Pointer,
+        });
+        drop(state);
+        window.handle_input(input);
+    }
+}
+
+impl Dispatch<zwp_pointer_gesture_hold_v1::ZwpPointerGestureHoldV1, ()> for WaylandClientStatePtr {
+    fn event(
+        this: &mut Self,
+        _: &zwp_pointer_gesture_hold_v1::ZwpPointerGestureHoldV1,
+        event: <zwp_pointer_gesture_hold_v1::ZwpPointerGestureHoldV1 as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwp_pointer_gesture_hold_v1::Event::Begin { .. } = event {
+            this.fingers(TouchPhase::Started);
+        }
     }
 }
 

@@ -174,7 +174,8 @@ gpui-base = { path = "vendor/gpui-base" }
 gpui-fast-wgpu = { path = "vendor/gpui-fast-wgpu" }
 # GPUI's Linux backend with fixed-size windows on Wayland (DECISIONS.md D92): a window that is not
 # resizable sends its size as its min and max, so tiling compositors float the mini player. Also a
-# window's own icon, on X11 and Wayland (D147). Marked `LIMUSIC`; a GPUI bump re-vendors it.
+# window's own icon, on X11 and Wayland (D147), touchpad fingers leaving the pad (D196), and a window's
+# opening size without its shadow and its spot on X11 (D197). Marked `LIMUSIC`; a GPUI bump re-vendors it.
 gpui-fast-linux = { path = "vendor/gpui-fast-linux" }
 # GPUI's Windows backend with a pen or a finger fed to GPUI's touch recognizer (DECISIONS.md D94):
 # left as mouse messages, a pen or finger drag scrolled nothing. Also right-to-left text laid out

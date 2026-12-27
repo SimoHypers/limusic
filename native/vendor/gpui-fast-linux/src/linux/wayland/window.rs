@@ -1177,6 +1177,15 @@ impl WaylandWindowStatePtr {
                     state.tiling = configure.tiling;
                     let visibility_changed = state.visibility != configure.visibility;
                     state.visibility = configure.visibility;
+                    // LIMUSIC: the size a window is opened at is the one seen, as the sizes the
+                    // compositor gives are, so the shadow the app draws goes on top. Without it a
+                    // window opened at the size it had came back smaller by its shadow.
+                    let opening = self.frame_loop.get() == FrameLoop::Unconfigured;
+                    if opening {
+                        let seen = Some(state.window_bounds.size);
+                        let outer = compute_outer_size(state.inset(), seen, Tiling::default());
+                        state.window_bounds.size = outer.unwrap_or_default();
+                    }
                     // Limit interactive resizes to once per vblank
                     let throttled = configure.resizing && state.resize_throttle;
                     if throttled {
@@ -1186,7 +1195,8 @@ impl WaylandWindowStatePtr {
                             state.resize_throttle = true;
                         }
                         if !configure.fullscreen && !configure.maximized {
-                            configure.size = if got_unmaximized {
+                            let unsized_opening = opening && configure.size.is_none();
+                            configure.size = if got_unmaximized || unsized_opening {
                                 Some(state.window_bounds.size)
                             } else {
                                 compute_outer_size(state.inset(), configure.size, state.tiling)

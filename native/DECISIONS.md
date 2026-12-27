@@ -3752,3 +3752,33 @@ holds a stable release back.
 `latest.json` alone, which is why that file is the one that stays free of betas. The switch keeps the Tauri app's key (`update_channel`), so
 whoever wanted betas there gets them here.
 **Binds:** `scripts/channel.sh` picks the file from the version. Nothing else writes either.
+
+### D196. A touchpad's page runs on after a flick on Linux, with GTK's numbers (2026-12-27, a tester's report)
+**Decision:** Windows and macOS keep sending scroll steps after two fingers leave the touchpad; Linux only says that they left. The Wayland
+client passes that on as a scroll of nothing (`Ended`; `Started` for fingers put down and resting), X11 already sends a zero scroll for it,
+and `motion::smooth_wheel` makes the steps: the speed of the last 150 ms, slowing with GTK's friction of 4. Any scroll, press, key, resting
+fingers or pointer move past 10 px stops it, and a left press that stops a page still moving is spent on that. None of it under reduced motion.
+**Why there:** it is the wheel's own glide with a longer time constant (a page slowing by friction covers its speed over the friction), so it
+needs no second clock and every scroller takes it unchanged.
+**Speed:** Wayland's touchpad distance stays at GPUI's three times. GTK itself uses 2.5 and WebKitGTK, the Tauri app's, about 4.
+**Binds:** the steps carry `ScrollSource::Touch`, so whatever uses the wheel for something other than scrolling (the volume, the
+equalizer's band width) must ignore that source, or a flick runs the volume up.
+**Left out:** flicks one after another do not add up as they do in GTK.
+
+### D197. The main window opens where it was, from one saved place (2026-12-27, #1055)
+**Decision:** `ui/place.rs` keeps the main window's size, spot, screen and whether it was maximized in the `native_window` setting: half
+a second after it last moved, when it closes into the tray or gives way to the mini player, and on quit. Every way the window opens reads
+that one row (`place::opening`), so nothing passes bounds around.
+**The screen goes with the spot:** macOS counts a window's spot from its own screen's corner and Windows needs to be told the screen, or the
+window falls back to the main one. Without it a window on a second screen also came back from the tray on the first.
+**When it can't:** a window whose middle is on no screen any more opens centered on the main one (#459); one too big for its screen is shrunk to it
+(#984). One whose own screen moved opens in the middle of that screen. A fullscreen window comes back as it was before. Wayland tells no window its
+spot, so there it is the size and the maximized state.
+**Without the shadow (Wayland):** the size kept is the window's own (`inner_window_bounds`), and the vendored Linux backend puts the shadow the app
+draws on top of the size a window opens at (`LIMUSIC` in `wayland/window.rs`). With the shadow counted, the window grew by 40 px a launch on one
+desktop or shrank by it on the other.
+**X11 has to be told:** a window manager puts a window where it likes unless the spot is marked as chosen. The vendored Linux backend marks it for a
+window opened with a `display_id`, so pass one only for a spot the user picked (the mini player does too). A maximized window is asked for again
+once it is up: X11 passes over the first one. The spot is asked of the server when it reports a change itself: that one counts from the frame's corner.
+**Machine-local:** a backup leaves it out (`NATIVE_INTERNAL_KEYS`). The Tauri app's `.window-state.json` is not read: its numbers are in other units, and it
+is one drag to set again.
