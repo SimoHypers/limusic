@@ -272,7 +272,7 @@ slow 320 ms, `cubicOut` (0.33, 1, 0.68, 1) for enter and exit both (Svelte runs 
 `ui/motion.rs` holds the app's transitions: `Hover` / `hovered` (150 ms, Tailwind's 0.4-0-0.2-1),
 `follow` (0..1 toward a bool, CSS-like reversal), `arrive` (0..1 since a key changed; the first
 sample is done), `crossfade` (starts once the next cover has decoded), `smooth_wheel` (one capture
-listener for the window: a wheel notch becomes pixel steps on a 120 Hz timer, about 180 ms,
+listener for the window: a wheel notch becomes pixel steps, one a frame (D198), about 180 ms,
 touchpads untouched), `mix` for colour fades, `reveal` for things that show on hover. The maintainer
 took every recommendation: page switch = fade plus 8px rise, the card cover zoom comes back, kit
 buttons keep their instant hover.
@@ -3615,3 +3615,15 @@ window opened with a `display_id`, so pass one only for a spot the user picked (
 once it is up: X11 passes over the first one. The spot is asked of the server when it reports a change itself: that one counts from the frame's corner.
 **Machine-local:** a backup leaves it out (`NATIVE_INTERNAL_KEYS`). The Tauri app's `.window-state.json` is not read: its numbers are in other units, and it
 is one drag to set again.
+
+### D198. What moves by itself steps once a frame, never on a short timer (2026-12-27, #1057)
+**Decision:** the wheel's glide, a touchpad's flick on Linux, middle-click autoscroll, a dragged row pulling the list at its edge and the
+sleep timer's slider all step in `motion::each_frame`: a callback at the start of every frame of their window, before it draws, with the
+seconds since the last one.
+**Why:** they ran on timers of 8 and 16 ms. Windows rounds a timer up to its own tick of 15.6 ms, so there the wheel moved the page 64
+times a second on any screen, and at 120 Hz every other frame showed nothing new (a user measured it: 16 ms between moves, 8.3 ms with
+steps on the frame). Elsewhere an 8 ms clock beside a 60, 144 or 165 Hz screen gives one frame two steps and the next one none.
+**At a list's end** nothing is drawn, and a glide still has to run out. `on_next_frame` asks the system for a frame by itself, drawn or
+not, so the timer that was there for this is not needed.
+**A window that closes** takes its callbacks along: state kept outside it (the wheel's `GLIDE`) starts over when another window's comes.
+**Still on timers:** what is slower than a frame on purpose (the seek fill, Home's light, the wave, the marquee: D58, D102).

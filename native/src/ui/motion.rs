@@ -676,8 +676,12 @@ fn push(
     if by == Default::default() {
         return;
     }
-    let snap = still(cx);
+    let (snap, win) = (still(cx), Some(window.window_handle()));
     let start = GLIDE.with_borrow_mut(|g| {
+        // The other window may have closed with its glide still running.
+        if g.win != win {
+            *g = Glide { win, ..Default::default() };
+        }
         // A turn of the wheel the other way drops what was still to come.
         if g.left.y.signum() != by.y.signum() {
             g.left.y = px(0.);
@@ -687,11 +691,10 @@ fn push(
         g.at = at;
         g.modifiers = modifiers;
         g.snap = snap;
-        g.win = Some(window.window_handle());
         !std::mem::replace(&mut g.running, true)
     });
     if start {
-        glide(cx);
+        glide(window);
     }
 }
 
@@ -722,53 +725,68 @@ const GLIDE_TAU: f32 = 0.045;
 /// times this before it stops, so a flick is a glide with that far to go.
 const COAST_TAU: f32 = 0.25;
 
-/// Steps what the wheel asked for out as pixel scrolls, on a 120 Hz clock of its own: it does not
-/// wait on frames, which stop coming once a list hits its end.
-fn glide(cx: &mut App) {
-    cx.spawn(async move |cx| {
-        let mut last = Instant::now();
-        loop {
-            cx.background_executor().timer(Duration::from_millis(8)).await;
-            let dt = last.elapsed().as_secs_f32();
-            last = Instant::now();
-            let (ev, win, more) = GLIDE.with_borrow_mut(|g| {
-                let mut take = g.step(dt);
-                // A step with no vertical part is read as a vertical one by a scroller that only
-                // goes up and down.
-                if take.y == px(0.) {
-                    take.y = px(1e-4);
-                }
-                let ev = ScrollEvent {
-                    position: g.at,
-                    delta: ScrollDelta::Pixels(take),
-                    modifiers: g.modifiers,
-                    touch_phase: TouchPhase::Moved,
-                    // What turns the volume with the wheel leaves a finger's scroll alone, and a
-                    // flick must not run the volume up.
-                    source: if g.coast { ScrollSource::Touch } else { ScrollSource::Pointer },
-                };
-                // Nothing left is also a flick that was stopped.
-                g.running = g.left != Default::default();
-                g.coast &= g.running;
-                (ev, g.win.filter(|_| take.magnitude() > 0.001), g.running)
-            });
-            let gone = win.is_some_and(|win| {
-                win.update(cx, |_, window, cx| {
-                    GLIDE.with_borrow_mut(|g| g.stepping = true);
-                    window.dispatch_event(gpui::PlatformInput::Scroll(ev), cx);
-                    GLIDE.with_borrow_mut(|g| g.stepping = false);
-                })
-                .is_err()
-            });
-            if gone {
-                GLIDE.with_borrow_mut(|g| *g = Glide::default());
+/// Steps what the wheel asked for out as pixel scrolls, one a frame.
+fn glide(window: &Window) {
+    each_frame(window, |dt, window, cx| {
+        let step = GLIDE.with_borrow_mut(|g| {
+            // The wheel has turned over another window since, and what is left is that one's.
+            if g.win != Some(window.window_handle()) {
+                return None;
             }
-            if gone || !more {
-                break;
+            let mut take = g.step(dt);
+            // A step with no vertical part is read as a vertical one by a scroller that only
+            // goes up and down.
+            if take.y == px(0.) {
+                take.y = px(1e-4);
             }
+            let ev = ScrollEvent {
+                position: g.at,
+                delta: ScrollDelta::Pixels(take),
+                modifiers: g.modifiers,
+                touch_phase: TouchPhase::Moved,
+                // What turns the volume with the wheel leaves a finger's scroll alone, and a
+                // flick must not run the volume up.
+                source: if g.coast { ScrollSource::Touch } else { ScrollSource::Pointer },
+            };
+            // Nothing left is also a flick that was stopped.
+            g.running = g.left != Default::default();
+            g.coast &= g.running;
+            g.stepping = take.magnitude() > 0.001;
+            Some((g.stepping.then_some(ev), g.running))
+        });
+        let Some((ev, more)) = step else { return false };
+        if let Some(ev) = ev {
+            window.dispatch_event(gpui::PlatformInput::Scroll(ev), cx);
+            GLIDE.with_borrow_mut(|g| g.stepping = false);
         }
-    })
-    .detach();
+        more
+    });
+}
+
+/// Calls `step` at the start of every frame of `window`, before it draws, with the seconds since
+/// the last one, until it says to stop. Whatever moves by itself steps here and never on a short
+/// timer: Windows rounds those up to its own 15.6 ms tick, so an 8 ms one ran at 64 a second on
+/// any screen (#1057, D198). A window that closes takes its steps with it.
+pub fn each_frame(window: &Window, step: impl FnMut(f32, &mut Window, &mut App) -> bool + 'static) {
+    fn next(
+        last: Option<Instant>,
+        mut step: impl FnMut(f32, &mut Window, &mut App) -> bool + 'static,
+        window: &Window,
+    ) {
+        window.on_next_frame(move |window, cx| {
+            let now = Instant::now();
+            if step(frame_secs(last, now), window, cx) {
+                next(Some(now), step, window);
+            }
+        });
+    }
+    next(None, step, window);
+}
+
+/// The seconds a step stands for. The first frame may come at once, and still moves something; one
+/// after a stall, or after the window was out of sight, does not leap.
+fn frame_secs(last: Option<Instant>, now: Instant) -> f32 {
+    last.map_or(0.008, |last| now.duration_since(last).as_secs_f32().min(0.1))
 }
 
 impl Glide {
@@ -791,6 +809,15 @@ pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_frame_stands_for_the_time_it_took() {
+        let now = Instant::now();
+        let ago = |ms| Some(now - Duration::from_millis(ms));
+        assert_eq!(frame_secs(None, now), 0.008, "the first moves too");
+        assert!((frame_secs(ago(7), now) - 0.007).abs() < 1e-6);
+        assert_eq!(frame_secs(ago(5000), now), 0.1, "no leap after a stall");
+    }
 
     #[test]
     fn mix_goes_the_short_way_round_and_greys_take_the_hue() {

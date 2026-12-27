@@ -3860,7 +3860,7 @@ impl Render for DetailPage {
             .id("detail-page")
             .size_full()
             .relative()
-            .on_drag_move(cx.listener(|this, ev, _, cx| this.drag_moved(ev, cx)))
+            .on_drag_move(cx.listener(|this, ev, window, cx| this.drag_moved(ev, window, cx)))
             .on_drop(cx.listener(|this, d: &Dragged, window, cx| {
                 this.dropped(d, window.mouse_position(), cx)
             }))

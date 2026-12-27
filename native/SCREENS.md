@@ -358,6 +358,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **`window.refresh()` makes every view draw again next frame, `AnyView::cached` ones too**, and an
   `on_next_frame` callback runs at the start of the next frame, before it draws. A callback
   registered inside another one therefore runs after that frame has drawn (the cover sweep, D51).
+- **What scrolls or slides by itself steps in `motion::each_frame`, never on a timer of a few ms**
+  (D198): Windows rounds timers up to 15.6 ms, so an 8 ms loop runs at 64 a second there whatever the
+  screen does.
 - **After freeing big buffers (frames, GL contexts), call `malloc_trim(0)` on glibc.** Without it
   the process grew about 40 MB per video and never shrank (D44).
 - **A menu entry with an icon never draws its tick on the left**, the kit's default side: the icon
