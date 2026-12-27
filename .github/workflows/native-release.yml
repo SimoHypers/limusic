@@ -19,8 +19,8 @@ name: Native release
 # Tauri updater's format, and attaches all of it to the draft.
 #
 # Two manifests, never to be mixed up:
-# - `native.json` is this app's. Installed copies read it from the permanent `native` prerelease, as
-#   latest.json; publishing puts it there. It carries only the installers' keys
+# - `native.json` is this app's. Installed copies read it from the permanent `native` prerelease, a
+#   stable version's as latest.json, a beta's as beta.json (D195); publishing puts it there. It carries only the installers' keys
 #   (linux-x86_64-appimage, windows-x86_64-nsis, darwin-aarch64-app). The bare linux-x86_64 /
 #   windows-x86_64 / darwin-aarch64 keys stay out: test builds from before the installers read those
 #   and could not install what they would point at. The classic app reads it too, with the `rollout`

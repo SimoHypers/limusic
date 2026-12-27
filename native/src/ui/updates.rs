@@ -37,6 +37,8 @@ pub(in crate::ui) struct Updates {
     pub failed: Option<String>,
     /// The `update_banner` switch (shared with the Tauri app). Off, the quiet check is skipped too.
     banner: bool,
+    /// The Beta versions switch (`update_channel`, shared with the Tauri app).
+    beta: bool,
     /// The version whose banner was closed; a newer one shows again.
     dismissed: Option<String>,
     /// Back to the classic app is downloading it, in percent.
@@ -65,6 +67,7 @@ pub(super) fn init(state: &limusic_core::state::AppState, cx: &mut App) {
         checked: false,
         failed: None,
         banner: state.db.get_setting("update_banner").as_deref() != Some("false"),
+        beta: beta(&state.db),
         dismissed: None,
         classic: None,
         classic_failed: None,
@@ -88,15 +91,31 @@ pub(super) fn init(state: &limusic_core::state::AppState, cx: &mut App) {
     .detach();
 }
 
+/// Whether the listener asked for betas, here or in the Tauri app.
+pub(in crate::ui) fn beta(db: &limusic_core::db::Db) -> bool {
+    db.get_setting("update_channel").as_deref() == Some("beta")
+}
+
 /// Asks the channel and keeps its answer.
 async fn look(cx: &mut AsyncApp) -> Result<(), String> {
-    let answer = limusic_core::rt::spawn(update::check()).await.map_err(|e| e.to_string())?;
-    let found = answer?;
-    cx.update_global::<Updates, _>(|u, _| {
-        u.checked = true;
-        u.available = found;
-    });
-    Ok(())
+    loop {
+        let beta = cx.update(|cx| cx.global::<Updates>().beta);
+        let answer =
+            limusic_core::rt::spawn(update::check(beta)).await.map_err(|e| e.to_string())?;
+        let kept = cx.update_global::<Updates, _>(|u, _| {
+            // The switch moved while this was out: its answer is the other list's.
+            if u.beta != beta {
+                return None;
+            }
+            Some(answer.map(|found| {
+                u.checked = true;
+                u.available = found;
+            }))
+        });
+        if let Some(kept) = kept {
+            return kept;
+        }
+    }
 }
 
 /// Settings ▸ About's Check for updates.
@@ -128,19 +147,34 @@ pub(in crate::ui) fn banner_switched(on: bool, cx: &mut App) {
     cx.update_global::<Updates, _>(|u, _| u.banner = on);
 }
 
+/// The Beta versions switch moved, in Settings. An update already on its way goes on.
+pub(in crate::ui) fn beta_switched(on: bool, cx: &mut App) {
+    let busy = cx.update_global::<Updates, _>(|u, _| {
+        u.beta = on;
+        if !on && u.installing.is_none() {
+            u.available.take_if(|up| up.version.contains('-'));
+        }
+        u.installing.is_some()
+    });
+    if !busy {
+        check_now(cx);
+    }
+}
+
 /// Download, check, install, then start the new copy (on Windows the setup) and quit.
 fn install(cx: &mut App) {
     let u = cx.global::<Updates>();
     if u.installing.is_some() || u.available.is_none() {
         return;
     }
+    let beta = u.beta;
     cx.update_global::<Updates, _>(|u, _| u.installing = Some(0));
     let progress = Arc::new(AtomicU32::new(0));
     let p = progress.clone();
     let job = limusic_core::rt::spawn(async move {
         // Asked again: a banner can stay up for hours, and a build replaced under it since no
         // longer matches the signature it was offered with (the Tauri app's #436).
-        let Some(fresh) = update::check().await? else { return Ok(None) };
+        let Some(fresh) = update::check(beta).await? else { return Ok(None) };
         let archive = update::download(&fresh, &p).await?;
         limusic_core::rt::spawn_blocking(move || update::install(&archive))
             .await
@@ -176,7 +210,14 @@ fn install(cx: &mut App) {
             }),
             Err(e) => cx.update(|cx| {
                 toast::error(cx, tf("toasts.update_failed", &[("error", &e)]));
-                cx.update_global::<Updates, _>(|u, _| u.installing = None);
+                let now = cx.update_global::<Updates, _>(|u, _| {
+                    u.installing = None;
+                    u.beta
+                });
+                // The switch moved meanwhile: what is still offered came from the other list.
+                if now != beta {
+                    beta_switched(now, cx);
+                }
             }),
         }
     })

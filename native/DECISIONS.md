@@ -3574,3 +3574,14 @@ does the app say that the country or a VPN is the likely reason. No connection, 
 not say: a refused song reads "Video unavailable", the same as a deleted one (#564).
 **Binds:** `InnerTube::music_offered`. The words say "most likely": the redirect is a fact, why it happened is not. Songs are
 still skipped one by one there, since the clients that are not YouTube Music's own play most of them.
+
+### D195. Betas have a list of their own, for who switched them on (2026-12-27, maintainer)
+Refines D86 and D142, whose one channel gave every copy every version.
+**Decision:** a beta goes to `beta.json` on the `native` prerelease, a stable release to `latest.json` as before. Settings, About has
+Beta versions, off by default: a copy with it on reads both files and takes the newer version, so the stable release a beta led to
+replaces it by itself. Turned off, it keeps the version it has until a stable one passes it. A list of betas that can't be read never
+holds a stable release back.
+**Why:** since 2.0.0 this is everyone's app, so a beta on the one list would have reached every user with no way back. 2.0.0 knows
+`latest.json` alone, which is why that file is the one that stays free of betas. The switch keeps the Tauri app's key (`update_channel`), so
+whoever wanted betas there gets them here.
+**Binds:** `scripts/channel.sh` picks the file from the version. Nothing else writes either.

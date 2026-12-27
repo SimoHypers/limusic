@@ -1,6 +1,6 @@
 //! The app updates itself (D86, D87, D142). A beta is a prerelease of its own (`native-v<version>`), a
 //! stable release is GitHub's Latest (`v<version>`), and the permanent `native` prerelease holds the
-//! one channel's `latest.json`, in the Tauri updater's format and signed with its key. The release workflow
+//! channel's `latest.json`, and `beta.json` for who asked for betas (D195), in the Tauri updater's format and signed with its key. The release workflow
 //! (`.github/workflows/native-release.yml`) ships each system's installer, and an update arrives in
 //! the shape the copy was installed in: on Linux the AppImage, renamed over the running one; on
 //! macOS the `.app`, swapped whole; on Windows the setup, run silently once this copy has quit.
@@ -188,11 +188,41 @@ fn user_agent() -> String {
     format!("Limusic/{} (https://github.com/SimoHypers/limusic)", env!("CARGO_PKG_VERSION"))
 }
 
-/// Asks the channel. `LIMUSIC_UPDATE_MANIFEST` points it elsewhere for a test; the signature is
-/// still checked against the real key.
-pub async fn check() -> Result<Option<Update>, String> {
+/// Asks the channel, and with `beta` its list of betas too. `LIMUSIC_UPDATE_MANIFEST` points it
+/// elsewhere for a test; the signature is still checked against the real key.
+pub async fn check(beta: bool) -> Result<Option<Update>, String> {
     let url = std::env::var("LIMUSIC_UPDATE_MANIFEST").unwrap_or_else(|_| MANIFEST.into());
-    pick(&fetch(&url).await?, env!("CARGO_PKG_VERSION"), &platform())
+    let (current, platform) = (env!("CARGO_PKG_VERSION"), platform());
+    let stable = pick(&fetch(&url).await?, current, &platform);
+    if !beta {
+        return stable;
+    }
+    let betas = fetch(&beta_manifest(&url)).await;
+    newest(stable, betas.and_then(|m| pick(&m, current, &platform)))
+}
+
+/// The list of betas, beside the channel's own.
+fn beta_manifest(manifest: &str) -> String {
+    let dir = manifest.rsplit_once('/').map_or(manifest, |(dir, _)| dir);
+    format!("{dir}/beta.json")
+}
+
+/// The newer of the two offers: a stable release passes the beta before it. A list of betas that
+/// can't be read, or has no build for this system, never holds a regular release back.
+fn newest(
+    stable: Result<Option<Update>, String>,
+    beta: Result<Option<Update>, String>,
+) -> Result<Option<Update>, String> {
+    let beta = beta.unwrap_or_else(|e| {
+        tracing::info!("the list of betas: {e}");
+        None
+    });
+    let Some(beta) = beta else { return stable };
+    let version = |u: &Update| semver::Version::parse(&u.version).ok();
+    match stable {
+        Ok(Some(stable)) if version(&stable) > version(&beta) => Ok(Some(stable)),
+        _ => Ok(Some(beta)),
+    }
 }
 
 /// The classic app's newest release for this system, older than this build by design: Back to the
@@ -757,6 +787,23 @@ mod tests {
         assert!(pick(&serde_json::json!({}), "2.0.0-alpha.1", "linux-x86_64-appimage").is_err());
         let key = platform();
         assert!(["-appimage", "-nsis", "-app"].iter().any(|k| key.ends_with(k)), "{key}");
+    }
+
+    #[test]
+    fn betas_come_only_beside_the_regular_releases() {
+        let up = |v: &str| Update::sample(v);
+        let offer = |stable, beta| newest(stable, beta).unwrap().map(|u| u.version);
+        assert_eq!(offer(Ok(None), Ok(Some(up("2.1.0-beta.1")))).as_deref(), Some("2.1.0-beta.1"));
+        let both = offer(Ok(Some(up("2.0.2"))), Ok(Some(up("2.1.0-beta.1"))));
+        assert_eq!(both.as_deref(), Some("2.1.0-beta.1"));
+        let passed = offer(Ok(Some(up("2.1.0"))), Ok(Some(up("2.1.0-beta.10"))));
+        assert_eq!(passed.as_deref(), Some("2.1.0"), "the release a beta led to");
+        assert_eq!(offer(Ok(Some(up("2.0.2"))), Ok(None)).as_deref(), Some("2.0.2"));
+        let unread = offer(Ok(Some(up("2.0.2"))), Err("404".into()));
+        assert_eq!(unread.as_deref(), Some("2.0.2"), "no list of betas yet");
+        assert!(newest(Err("offline".into()), Err("offline".into())).is_err());
+        let beside = beta_manifest(MANIFEST);
+        assert!(beside.ends_with("/releases/download/native/beta.json"), "{beside}");
     }
 
     fn scratch(name: &str) -> PathBuf {

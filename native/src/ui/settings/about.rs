@@ -13,8 +13,8 @@ use limusic_core::diagnostics;
 use super::super::tracks::Hi;
 use super::super::widgets;
 use super::super::{nav, toast, updates};
-use super::rows::{Row, Section};
-use super::Settings;
+use super::rows::{self, Row, Section};
+use super::{redraw, Settings};
 use crate::i18n::{t, tf};
 use crate::theme;
 
@@ -140,7 +140,6 @@ impl Settings {
                             }),
                     )],
             ),
-            // One channel, the native previews (D86): no beta row.
             Section::new(
                 "settings.sections.updates",
                 vec![
@@ -151,6 +150,10 @@ impl Settings {
                         .control(self.flag("update_banner", true, cx, |_, on, cx| {
                             updates::banner_switched(on, cx)
                         })),
+                    Row::new("settings.about.beta")
+                        .hint("settings.about.beta_hint")
+                        .tall()
+                        .control(self.beta_switch(cx)),
                     back_row(cx),
                 ],
             ),
@@ -174,6 +177,16 @@ impl Settings {
 }
 
 impl Settings {
+    /// Beta versions, under the Tauri app's own key: who had them on there has them on here (D195).
+    fn beta_switch(&self, cx: &Context<Self>) -> gpui_component::switch::Switch {
+        let (st, view) = (self.state.clone(), cx.entity().downgrade());
+        rows::switch("update_channel", updates::beta(&st.db), move |on, _, cx| {
+            st.db.set_setting("update_channel", if on { "beta" } else { "stable" });
+            updates::beta_switched(on, cx);
+            redraw(&view, cx);
+        })
+    }
+
     /// Check for updates: what the last check found, and its button.
     fn update_row(&self, cx: &Context<Self>) -> Row {
         let u = cx.global::<updates::Updates>();
