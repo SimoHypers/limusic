@@ -1086,6 +1086,7 @@ impl DetailPage {
         // Pinned: turning collaboration off would otherwise drop the menu the dialog came from.
         p.owned = true;
         let row = e.title.is_some() || e.cover.is_some() || e.thumbnail.is_some();
+        let switched = e.collaborative.is_some_and(|on| on != p.collaborative);
         p.title = e.title.or(p.title.take());
         p.description = e.description.or(p.description.take());
         p.privacy = e.privacy.or(p.privacy.take());
@@ -1103,6 +1104,9 @@ impl DetailPage {
                     cx.notify();
                 }
             });
+        }
+        if switched {
+            self.reread(cx);
         }
         cx.notify();
     }
@@ -1299,6 +1303,54 @@ impl DetailPage {
         });
     }
 
+    /// A playlist's rows fetched again, laid in under what shows.
+    fn take_rows(&mut self, fresh: innertube::PlaylistPage, cx: &mut Context<Self>) {
+        if let Some(Data::Playlist(p)) = &mut self.data {
+            p.items = fresh.items;
+            p.continuation = fresh.continuation;
+            p.sort_menu = fresh.sort_menu;
+        }
+        self.more_failed = false;
+        // Ticks name places in the old list; a Select all walking it stops.
+        self.picked = Selection::default();
+        self.select_all = false;
+        self.held = None;
+        self.relayout();
+        if self.sorting() || self.walk || !self.then.is_empty() {
+            self.walk = true;
+            self.load_more(cx);
+        }
+        self.play_pending(false, cx);
+    }
+
+    /// Whether the rows can be fetched again now: with a remove or a move in the air, the list
+    /// would bring back what is on its way out.
+    fn settled(&self) -> bool {
+        !(self.removing || self.singles > 0 || self.moves.sending || self.resorting)
+    }
+
+    /// Collaboration was switched: the rows again, for who added each and which you may take out.
+    /// Quietly, as nobody asked for it: when it cannot be, the next visit has them.
+    fn reread(&mut self, cx: &mut Context<Self>) {
+        let (true, Page::Playlist(id)) = (self.settled(), &self.page) else { return };
+        self.sort_gen += 1;
+        let (st, id, ask, gen) = (self.state.clone(), id.clone(), self.fetched, self.sort_gen);
+        fetch(
+            cx,
+            async move {
+                limusic_core::pages::playlist(&st, id, ask.map(|a| a.0), ask.map(|a| a.1)).await
+            },
+            move |this, got, cx| match got {
+                Ok(fresh) if this.sort_gen == gen && this.settled() => {
+                    this.take_rows(fresh, cx);
+                    cx.notify();
+                }
+                Ok(_) => {}
+                Err(e) => tracing::warn!("playlist: rows not read again: {e}"),
+            },
+        );
+    }
+
     /// Pick a sort or a direction (`applySort`). YouTube owns the order of a list it offers a menu
     /// for, so the rows come back from it, the choice stored first on your own playlist so every
     /// other client follows it; the rest is ordered here, over the whole list.
@@ -1368,23 +1420,8 @@ impl DetailPage {
                         }
                         match got {
                             Ok(fresh) => {
-                                if let Some(Data::Playlist(p)) = &mut this.data {
-                                    p.items = fresh.items;
-                                    p.continuation = fresh.continuation;
-                                    p.sort_menu = fresh.sort_menu;
-                                }
                                 this.fetched = Some(ask);
-                                this.more_failed = false;
-                                // Ticks name places in the old list; a Select all walking it stops.
-                                this.picked = Selection::default();
-                                this.select_all = false;
-                                this.held = None;
-                                this.relayout();
-                                if this.sorting() || this.walk || !this.then.is_empty() {
-                                    this.walk = true;
-                                    this.load_more(cx);
-                                }
-                                this.play_pending(false, cx);
+                                this.take_rows(fresh, cx);
                             }
                             // The rows are still the old order, so the old sort is what they show.
                             Err(e) => {

@@ -303,9 +303,10 @@ pub(super) fn open_link(link: Link, how: How, window: &mut Window, cx: &mut App)
         "song" => open_song(target.id, None, target.start, how, cx),
         "album" => nav::go(Page::Album(target.id), cx),
         "artist" => nav::go(Page::Artist(target.id), cx),
-        // shortcut: a collaboration invite (`jct`) opens the playlist without the join prompt,
-        // until the Collaboration invite dialog is ported (PARITY).
-        _ => nav::go(Page::Playlist(target.id), cx),
+        _ => match target.collab_token {
+            Some(token) => super::invite::open(target.id, token, window, cx),
+            None => nav::go(Page::Playlist(target.id), cx),
+        },
     }
 }
 

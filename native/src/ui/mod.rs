@@ -35,6 +35,7 @@ mod home;
 mod hotkeys;
 mod hover;
 mod import;
+mod invite;
 mod karaoke;
 mod keys;
 mod library;
