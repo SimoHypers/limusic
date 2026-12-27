@@ -11,10 +11,12 @@ Thanks for wanting to help. This is a small project, so this is short.
   or a bug that has a priority (`p0`, `p1` or `p2`), in the description, for
   example `Closes #123`. PRs without one are closed automatically, so ask on the
   issue or in [Ideas](https://github.com/SimoHypers/limusic/discussions/categories/ideas)
-  before you write any code. A bug fix over 400 changed lines needs `accepted`
-  too, so we can agree on the scope first.
-- **Two open PRs at a time.** A third is closed automatically. Wait until one of
-  yours is reviewed before opening another.
+  before you write any code. Forgot the link? Add it to the description and the
+  PR opens again by itself. A change over 400 lines needs `accepted`, so we can
+  agree on the scope first. Once three of your PRs are merged, smaller changes
+  need no issue.
+- **Two open PRs at a time.** GitHub won't let you open a third until one of
+  yours is merged or closed. With three merged PRs there is no limit.
 - **Ideas go to Discussions, bugs to Issues.** Feature requests live in
   [Ideas](https://github.com/SimoHypers/limusic/discussions/categories/ideas),
   where people can upvote them. Issues are for bugs only. Phone app bugs
@@ -35,6 +37,10 @@ again, and a screen recording for anything visual, help the most.
 A report with nothing to go on (no steps, no version, a one-line "it doesn't
 work") is closed with a note asking for a new one through the form. That is not
 a no to the bug: a new report with the details gets looked at like any other.
+
+When we ask for something, the issue gets the `needs-info` label. Your answer
+takes it off. After two weeks without one the issue is closed, and it opens again
+by itself when you reply.
 
 ## Getting set up
 

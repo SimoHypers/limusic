@@ -1,0 +1,58 @@
+name: Waiting for details
+
+# Looks after issues labelled `needs-info`. An answer from the reporter takes the label off, and two
+# weeks without one closes the issue. An answer after that opens it again.
+
+on:
+  issue_comment:
+    types: [created]
+  schedule:
+    - cron: '20 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+concurrency:
+  group: needs-info-${{ github.event.issue.number || 'daily' }}
+
+jobs:
+  follow-up:
+    if: >-
+      github.event_name != 'issue_comment'
+      || (!github.event.issue.pull_request
+        && contains(github.event.issue.labels.*.name, 'needs-info')
+        && github.event.comment.user.id == github.event.issue.user.id)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const DAYS = 14;
+            const all = { ...context.repo, per_page: 100 };
+            const issues = context.payload.comment
+              ? [(await github.rest.issues.get({ ...context.repo, issue_number: context.issue.number })).data]
+              : (await github.paginate(github.rest.issues.listForRepo, { ...all, labels: 'needs-info', state: 'open' })).filter(i => !i.pull_request);
+
+            for (const issue of issues) {
+              const one = { ...context.repo, issue_number: issue.number };
+              const asked = (await github.paginate(github.rest.issues.listEvents, { ...all, issue_number: issue.number }))
+                .filter(e => e.event === 'labeled' && e.label.name === 'needs-info').pop()?.created_at;
+              if (!asked) continue;
+              const answered = (await github.paginate(github.rest.issues.listComments, { ...all, issue_number: issue.number, since: asked }))
+                .some(c => c.user?.id === issue.user?.id && c.created_at > asked);
+
+              if (answered) {
+                core.info(`#${issue.number}: answered`);
+                await github.rest.issues.removeLabel({ ...one, name: 'needs-info' });
+                // Only what this workflow closed: an issue a person closed stays closed.
+                if (issue.state === 'closed' && issue.closed_by?.login === 'github-actions[bot]') {
+                  await github.rest.issues.update({ ...one, state: 'open' });
+                }
+              } else if (issue.state === 'open' && Date.now() - Date.parse(asked) > DAYS * 864e5) {
+                core.info(`#${issue.number}: no answer since ${asked}`);
+                await github.rest.issues.createComment({ ...one, body: "Closing this for now, we can't find the problem without the details we asked for. If it still happens, reply here with them and this opens again by itself." });
+                await github.rest.issues.update({ ...one, state: 'closed', state_reason: 'not_planned' });
+              }
+            }
