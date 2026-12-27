@@ -10,7 +10,9 @@ use crate::pages::{
     collab_key, cover_key, db_err, import_source_key, local_key, metadata_client,
     shed_queue_context, GONE,
 };
-use crate::state::{is_local_playlist, AppState, LOCAL_PLAYLIST_PREFIX, ON_REPEAT_ID};
+use crate::state::{
+    is_local_playlist, AppState, LOCAL_PLAYLIST_PREFIX, ON_REPEAT_ID, PLAYLIST_INDEX_READONLY,
+};
 
 /// Liked Music. It is indexed like the rest, because a search row is the one place YouTube tells
 /// us nothing: `search` responses carry no `likeStatus` at all (live-checked 2026-08-28), so
@@ -385,6 +387,33 @@ pub async fn playlist_invite_link(
         innertube::Error::CollaborationRefused => COLLAB_REFUSED.to_owned(),
         e => e.to_string(),
     })
+}
+
+/// Join a collaborative playlist with the `jct` token from its invite link. `false`: YouTube
+/// refused it in the way it refuses a collaborator already in (see
+/// `InnerTube::playlist_join_collaboration`), which the caller checks.
+pub async fn join_playlist(
+    state: &Arc<AppState>,
+    playlist_id: &str,
+    token: &str,
+) -> Result<bool, String> {
+    let client = editable_playlist(state, playlist_id)?;
+    let joined = state.it.playlist_join_collaboration(client, playlist_id, token).await;
+    let joined = joined.map_err(|e| match e {
+        innertube::Error::InviteInvalid => INVITE_INVALID.to_owned(),
+        e => e.to_string(),
+    })?;
+    // Saved before as someone else's, the last crawl filed it as one the picker leaves out (#651).
+    // It takes songs from this account now, so off that list rather than wait on a crawl.
+    let filed = state.db.get_setting(PLAYLIST_INDEX_READONLY);
+    if let Some(filed) = filed.filter(|_| joined) {
+        let bare = |id: &str| id.strip_prefix("VL").unwrap_or(id).to_owned();
+        let mut ids: Vec<String> = serde_json::from_str(&filed).unwrap_or_default();
+        ids.retain(|id| bare(id) != bare(playlist_id));
+        let ids = serde_json::to_string(&ids).unwrap_or_default();
+        state.db.set_setting(PLAYLIST_INDEX_READONLY, &ids);
+    }
+    Ok(joined)
 }
 
 /// Edit a playlist you own, from the "Edit playlist" dialog: name, description, visibility.

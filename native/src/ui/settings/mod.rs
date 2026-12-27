@@ -687,6 +687,11 @@ impl Settings {
     }
 }
 
+/// A window without room for a tab's preview beside its rows.
+fn narrow(window: &Window) -> bool {
+    window.viewport_size().width < px(1024.)
+}
+
 fn redraw(view: &WeakEntity<Settings>, cx: &mut App) {
     let _ = view.update(cx, |_, cx| cx.notify());
 }
@@ -716,7 +721,7 @@ impl Render for Settings {
         );
         // Appearance's preview stands beside its rows and does not scroll with them. In a window too
         // narrow for both (the web's `lg`) it goes: it would cover the rows.
-        let narrow = window.viewport_size().width < px(1024.);
+        let narrow = narrow(window);
         let aside = match self.tab {
             _ if searching || narrow => None,
             Tab::Themes => Some(self.preview(cx)),

@@ -143,8 +143,7 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
       on the window (7ba7dfec)
 - [x] Open link: a pasted link in the titlebar's field or the Ctrl+K palette, and the copied one
       offered there (c2538068, c14ab45a, D77). Spotify links: a playlist opens the import, a song plays
-      its radio, an album or artist opens its page (7ba7dfec). The collaboration invite prompt waits on
-      its own item
+      its radio, an album or artist opens its page (7ba7dfec)
 - [x] Open link from outside: `limusic-native <link>`, a link handed to the running app, and
       `limusic://` on macOS open the way a pasted one does (99f000ce)
 - [x] New in the native app (D153): a song's link opened over a queue asks what to do with it: Play
@@ -154,7 +153,8 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
       the bell's Updated notice, the update banner, and once by itself after an update (D116,
       8bf6de7a)
 - [x] Spotify nudge: a card under the empty Library's note (7ba7dfec)
-- [ ] Collaboration invite dialog
+- [x] Collaboration invite dialog (3c533021): shows the playlist before it asks, signs in from the dialog, takes an
+      account already in straight to the playlist
 - [x] Tray on Linux: click to show, close to tray (6a2d1585, D55)
 - [x] Tray on Windows and macOS: left click shows the window, right click the menu; ✕ closes into
       the tray on Windows, into the Dock on macOS, Cmd+Q quits (#977) (59e7e396, D118; waiting on
@@ -172,7 +172,10 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
 - [x] Space or `;`, seek, volume, mute, like, shuffle, repeat, next and previous, F5, player view,
       quit (320d10fa)
 - [x] Shortcuts list (Ctrl+H) and its link in Settings (320d10fa, D46; merged 24879f5f)
-- [x] Ctrl+K (18ffbefd)
+- [x] Ctrl+K (18ffbefd). Past the Tauri app: your own playlists, albums, artists and songs above
+      YouTube's answers, at once and offline (d9a61e70, D178, #834)
+- [x] New in the native app (e08983a8, D175, #876): the shortcuts can be changed, by a click on their keys in the
+      list; a key moves from the shortcut that had it, and tooltips show the ones in use
 - [x] Zoom keys: Ctrl+plus, minus and 0, in the shortcuts list too (e560c991)
 - [x] Page Up, Page Down, Home and End scroll the page, eased like the wheel (2851f5ae)
 - [x] Global hotkeys and the Hotkeys settings tab, past the Tauri app (D104, c786e965): on Wayland
@@ -363,6 +366,7 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
 ### Stats
 
 - [x] Stats page: ranges, tops, charts, clear history (91f702d7, D53)
+- [x] New in the native app (0473b66e, D179, #867): YouTube Music plays from a Google Takeout
 - [ ] Stats: the donut's own hover tooltip and its tween (the legend's tooltips stand in)
 - [ ] Stats: numbers grouped by the language ("1,234 plays")
 - The Recap (slideshow and banner) is not ported (D96)
@@ -384,6 +388,8 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
       side panels running under it, its edge in the accent; the cover opens the album; buttons grouped (modes with a dot,
       views in a well, the sound) and the tempo dialog in the ⋮ menu; the saved mark by the title;
       a seek fill that glides between ticks; shortcut chips in tooltips (D72)
+- [x] New in the native app (e39a4f7a, D177, #852): a long video's chapters on every seek bar, a gap where each
+      starts and its title under the pointer
 - [x] Clear of the right-hand column when the window has room, the column running to the foot;
       the volume slider narrows before it leaves (ae871727, D80)
 - [x] Speed: the episode's rate chip in place of shuffle, its panel showing the time left at each
@@ -534,7 +540,7 @@ Windows and macOS are under [Platforms](#platforms).
       D58; feeee7e7)
 - [x] Block artist (68072505)
 - [x] Copy name: title, artists, each artist, album (D154)
-- [ ] Edit scrobble
+- [x] Edit scrobble (c9ca701a): opens Settings › Scrobbling with that song's edit ready to type in
 - [x] Share (track, card and page menus, one dialog)
 - [x] Add shortcut (every card, page and track menu, D100, a98ffa48)
 - [x] Remove from playlist or queue (573fa035; the queue's was already there)
@@ -554,8 +560,8 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] New playlist (account or device) (8aa6a7cc)
 - [x] Edit name, description, cover, privacy, collaborate (8aa6a7cc)
 - [x] Delete (8aa6a7cc)
-- [ ] Turning collaboration on or off reads the rows again (who added each, which ones you may
-  remove); they catch up on the next visit for now
+- [x] Turning collaboration on or off reads the rows again: who added each, which ones you may
+      remove (3c533021)
 
 ## Accounts and features
 
@@ -706,7 +712,8 @@ Windows and macOS are under [Platforms](#platforms).
       shortcuts on Windows, the launcher on Linux, Wayland windows, the logo in the app, and all of
       it kept after the app quits; found by Settings' search. Windows and macOS waiting on a
       tester
-- [ ] Appearance: matugen
+- [x] Appearance: wallpaper palette from Matugen, wallust or pywal (136e4c3d, D176): the Tauri app's file and
+      templates, followed through a link too, over every theme
 - [x] Playback: lyric sources (c6c7a300d), ambient light, Experimental badges
 - [ ] Keyboard focus through rows, presets and dropdowns (the native app is pointer only so far;
       select mode's Space and Ctrl+A come with it; its Escape is built, D160)

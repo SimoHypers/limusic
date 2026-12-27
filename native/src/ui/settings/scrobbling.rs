@@ -563,6 +563,19 @@ impl Settings {
         cx.notify();
     }
 
+    /// The editor on `song`, from its menu: the fields under what the services get now, the first
+    /// one ready to type in.
+    pub(in crate::ui) fn edit_scrobble(
+        &mut self,
+        song: SongItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.scrob.picked = Some(song);
+        self.open_editor(window, cx);
+        self.scrob.draft[0].clone().update(cx, |s, cx| s.focus(window, cx));
+    }
+
     /// The in-app edit for the shown track, if any.
     fn own_edit(&self, song: &SongItem) -> Option<usize> {
         if song.video_id.is_empty() {
@@ -626,7 +639,7 @@ impl Settings {
 
     pub(super) fn scrobbling(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<Section> {
         // The rule errors below read the resolved preview, which the aside would only refresh after.
@@ -679,7 +692,13 @@ impl Settings {
         } else {
             t("settings.scrobbling.minutes_off")
         };
-        vec![
+        // The preview holds the editor, and this window has no room for it at the side.
+        let editor = (self.scrob.editing && super::narrow(window)).then(|| {
+            let card = div().p_4().rounded(theme::radius_xl()).border_1();
+            Section::bare(card.border_color(cx.theme().border).child(self.preview_card(cx)))
+        });
+        let mut sections: Vec<Section> = editor.into_iter().collect();
+        sections.extend([
             Section::plain(vec![
                 row("enable").control(self.cfg_switch("enabled", cx)),
                 row("now_playing").control(self.cfg_switch("now_playing", cx)),
@@ -715,7 +734,8 @@ impl Settings {
                 &self.places,
                 &self.scroll,
             )),
-        ]
+        ]);
+        sections
     }
 
     /// A slider with its value at the right, `w-44` (the web's `percentSlider`).
@@ -1457,11 +1477,26 @@ impl Settings {
     /// The preview beside the rows: the track as YouTube names it, what changed it, and the row
     /// the profile will show, or the editor for this one track.
     pub(super) fn scrobble_preview(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let card = self.preview_card(cx);
+        let theme = cx.theme();
+        div()
+            .w(px(352.))
+            .h_full()
+            .flex_none()
+            .border_l_1()
+            .border_color(theme.border)
+            .bg(theme.muted.opacity(0.3))
+            .p_5()
+            .child(card)
+            .into_any_element()
+    }
+
+    fn preview_card(&mut self, cx: &mut Context<Self>) -> Div {
         let (song, source) = self.scrob_track(cx);
         self.scrob_resolve(&song);
         self.scrob.drawn = self.scrob_drawn(cx);
         let Some((_, cfg, r)) = self.scrob.preview.as_ref() else {
-            return div().into_any_element();
+            return div();
         };
         let theme = cx.theme();
         let (muted, border, primary, fg) =
@@ -1545,16 +1580,8 @@ impl Settings {
             self.recent_row(&song, source, cfg, r, cx)
         };
         div()
-            .w(px(352.))
-            .h_full()
-            .flex_none()
             .flex()
             .flex_col()
-            .border_l_1()
-            .border_color(border)
-            .bg(cx.theme().muted.opacity(0.3))
-            .px_5()
-            .py_5()
             .child(
                 div()
                     .mb(px(10.))
@@ -1568,7 +1595,6 @@ impl Settings {
             .child(youtube)
             .child(arrow)
             .child(body)
-            .into_any_element()
     }
 
     /// A row of Last.fm's Recent Tracks in the app's theme, where the scrobble fires against where

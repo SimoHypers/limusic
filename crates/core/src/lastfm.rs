@@ -1010,6 +1010,22 @@ pub fn status(state: &AppState) -> serde_json::Value {
     serde_json::json!({ "connected": key.is_some(), "username": username })
 }
 
+/// Whether what plays is sent anywhere: an account is connected, here or on ListenBrainz, and
+/// scrobbling is on. Read each time a song's menu opens, so of the config only that field: one with
+/// an import's edits is megabytes.
+pub fn scrobbling(state: &AppState) -> bool {
+    #[derive(serde::Deserialize)]
+    struct On {
+        enabled: Option<bool>,
+    }
+    let get = |key: &str| state.db.get_setting(key).filter(|v| !v.is_empty());
+    let on = || {
+        let cfg = get("lastfm_config").and_then(|c| serde_json::from_str::<On>(&c).ok());
+        cfg.and_then(|c| c.enabled).unwrap_or(true)
+    };
+    (get("lastfm_session_key").is_some() || get("listenbrainz_token").is_some()) && on()
+}
+
 /// The connected user's public profile, for the Scrobbling tab's account card. `None` when nobody
 /// is connected or Last.fm didn't answer: the card falls back to the name it already has.
 pub async fn profile(state: &AppState) -> Option<Profile> {

@@ -3616,3 +3616,50 @@ least half of it. The same title by the same artist is the same song, and so is 
 album hold one song under two ids.
 **Known limits:** plays from before Limusic, on Last.fm for example, are not known. A live version or a remix is a song of its own.
 **Binds:** ask `stats::unheard` wherever a screen speaks of songs not heard yet.
+
+### D175. The in-app shortcuts can be changed, in the list that shows them (#876, 2026-12-27)
+**Decision:** a click on a shortcut's keys in the Ctrl+H list records new ones. The app's own keys stay a table in `ui/keys.rs`;
+what the listener changed is kept beside it (`native_app_keys`, action to key, empty for none), so a default we change later
+reaches everyone who left it alone. A key moved to one action leaves the one that had it, and that one says so. Escape and
+Enter cannot be given away: they close and confirm. A key in use as a global hotkey is refused, by name.
+**Why:** asked for by listeners whose hands know another player's keys (arrows to change songs, not to seek). One list that shows
+and changes them is easier to find than a second page in Settings, which only links to it.
+**Binds:** a new shortcut is an `Entry` in the tables, with a stable id. What a tooltip or a chip shows comes from
+`keys::current` / `keys::caps`, never a literal: the literal is wrong for whoever changed it.
+
+### D176. The wallpaper palette reads the classic app's file, and is followed by looking at it (#631, 2026-12-27)
+**Decision:** with the switch on, `limusic/matugen.css` in the config folder draws the whole app over the theme preset, the accent
+and the cover's colours, light or dark by its own background. The file is the one the classic app read, CSS variables
+and all, so nobody's Matugen, wallust or pywal template changes. The app looks at the file's time every 2 seconds, only
+while the switch is on.
+**Why:** a folder watch sees nothing when the file is a link into another tool's cache, which is how pywal is set up, and costs a
+dependency. One `stat` every 2 seconds is not measurable.
+**Known limit:** hex, `rgb()`, `oklch()`, `color-mix()` and `var()` are read, no other CSS. A colour missing from the file keeps the preset's.
+**Binds:** `theme::apply` is the one place that decides which palette draws; anything that paints from the preset directly would
+miss it. The guide is `docs/MATUGEN.md`.
+
+### D177. Chapters come from the uploader's description, one request per long track (#852, 2026-12-27, maintainer's call)
+**Decision:** a track of 10 minutes or more asks YouTube for its description once per run and reads the first timestamp list in it, by
+YouTube's own rule: it starts at 0:00, only goes up, and has three lines or more. Never a comment's. A bar too short for its
+chapters (under 12 px each on average) is drawn whole; their titles still show under the pointer.
+**Why:** no reply the player already gets carries the description. A song has no chapters, so asking for every track would double
+the requests for nothing. A list in a comment costs more requests and can be wrong or a joke.
+**Binds:** every seek bar draws its gaps and titles through `ui/chapters.rs` (`chapters::seek`, `titled`): a new seek bar does too.
+
+### D178. Ctrl+K answers from this computer first (#834, 2026-12-27)
+**Decision:** what the listener has (playlists, albums, artists, followed channels, songs heard, local files) shows above YouTube's
+answers at once, matched as the library page's own search does. A song lists there only when it is on record here.
+**Why:** it is what most searches are for, and it needs no request and no network.
+**Known limit:** a liked song never played on this computer is found by YouTube's half only. The likes are pages on YouTube's side.
+**Binds:** the search page's typeahead is unchanged: it stands for a search of YouTube Music.
+
+### D179. A Google Takeout becomes plays with an origin of their own (#867, 2026-12-27)
+**Decision:** the YouTube Music entries of a Takeout's watch history become `listens` rows with the origin `takeout`. They count in
+the stats, the Recap and On Repeat, are never sent to a linked device, and can be taken out again by themselves. JSON
+only; the web page Google makes by default is refused with the words that fix it.
+**Why:** the export says when, not how long. The time is the gap to the next thing watched, at most the song's length (3:30 when no
+play of it is on record), and a gap too short to have counted here is left out as a skip. Limusic reports its own plays to YouTube, so
+a play within 5 minutes of one already counted is the same one. The page is not read because it writes its dates in the
+account's language.
+**Binds:** `Db::save_received_listens` is the one way in for plays from elsewhere, in batches, so the window never waits on
+the database. The words around a title ("Watched ...") are read off the file, never listed per language.

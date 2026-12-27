@@ -1,18 +1,18 @@
 # Wallpaper palettes: Matugen, wallust and pywal
 
-> **Not in Limusic 2.0 yet.** Wallpaper palettes worked in 1.x; the new app does not read the file. It is
-> on the list in [`native/PARITY.md`](../native/PARITY.md) (Appearance: matugen). The rest of this page
-> describes 1.x, and the templates stay here for when it is back.
-
 Wallpaper palette support is **opt-in**. Limusic never reads or watches the palette file unless
 the **Wallpaper palette** switch under Settings ▸ Appearance is on.
 
 ## What it does
 
-While enabled, Limusic injects the CSS in `matugen.css` as a stylesheet and adds the
-`matugen-theme` class to `<html>`. The palette then owns the application's color tokens, accent
-included: the accent picker and "Adapt colors to artwork" are switched off while it's on. When
-your tool regenerates `matugen.css` after a wallpaper change, Limusic reloads it live.
+While enabled, Limusic reads the colors in `matugen.css` and draws the whole app in them, accent
+included: the accent picker and "Adapt colors to artwork" have no effect while it's on. The theme
+you picked still sets the shapes and fonts, and any color the file leaves out. When your tool
+regenerates `matugen.css` after a wallpaper change, Limusic follows within a couple of seconds.
+
+It is a CSS file because the tools have CSS templates, but only colors are read: the `--name: value`
+lines of `html.matugen-theme { ... }` for both modes, and of `html.matugen-theme.dark { ... }` for
+dark. A value can be hex, `rgb()`, `oklch()`, a `color-mix()` of two colors or `var(--name)`.
 
 Limusic doesn't care what wrote the file. Templates for three tools ship in this folder:
 
@@ -22,9 +22,8 @@ Limusic doesn't care what wrote the file. Templates for three tools ship in this
 | [wallust](https://codeberg.org/explosion-mental/wallust) | [`wallust-template.css`](wallust-template.css) | One palette, used in both modes |
 | [pywal16](https://github.com/eylles/pywal16) | [`pywal-template.css`](pywal-template.css) | One palette, used in both modes |
 
-wallust and pywal make one palette, dark or light. Keep Limusic's own light/dark setting the same
-as the palette's: a few controls (button hovers, inputs) take their tint from Limusic's mode, not
-from the palette, and look slightly off when the two disagree.
+wallust and pywal make one palette, dark or light. Limusic goes by the palette there: its own
+light/dark setting changes nothing until you turn **Wallpaper palette** off.
 
 ## Expected CSS path
 
@@ -97,14 +96,14 @@ or a dark scheme avoids it.
 
 ## Enable in Limusic
 
-Open Settings ▸ Appearance and turn **Wallpaper palette** on. Limusic starts its file watcher and loads
-the generated palette. With the switch off (the default), no watcher starts and the
-`limusic/matugen.css` file is not read or created.
+Open Settings ▸ Appearance and turn **Wallpaper palette** on. Limusic loads the
+generated palette. If there is none yet, the row says where it looked. With the switch off (the
+default), the `limusic/matugen.css` file is not read.
 
 ## Disable
 
-Turn **Wallpaper palette** off. Limusic stops the watcher, removes the injected stylesheet and restores
-the normal theme, including your own accent. Your template and generated CSS file are not
+Turn **Wallpaper palette** off. Limusic goes back to the normal theme, including your own accent. Your
+template and generated CSS file are not
 deleted.
 
 ## Troubleshooting
@@ -114,5 +113,5 @@ deleted.
   `html.matugen-theme` selectors.
 - **Invalid template syntax:** run the tool by hand (`matugen image <file>`, `wallust run <file>`
   or `wal -i <file>`) and read its errors.
-- **Watcher not updating:** make sure the tool writes (not just prints) the file, then turn
+- **A new wallpaper changes nothing:** make sure the tool writes (not just prints) the file, then turn
   **Wallpaper palette** off and on again.

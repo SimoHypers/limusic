@@ -72,7 +72,7 @@ pub(super) fn entity(cx: &App) -> Entity<Account> {
     account(cx)
 }
 
-fn account(cx: &App) -> Entity<Account> {
+pub(super) fn account(cx: &App) -> Entity<Account> {
     cx.global::<Handle>().0.clone()
 }
 
