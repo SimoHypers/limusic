@@ -175,7 +175,7 @@ pub fn build(
 
     // Discord rich presence: off unless the user opted in; parks on its channel until then.
     let discord = discord::spawn(
-        db.get_setting("discord_rpc").as_deref() == Some("true"),
+        db.get_setting("discord_rpc").as_deref() == Some("true") && !db.private_session(),
         discord::RpcConfig::parse(db.get_setting("discord_rpc_config").as_deref()),
     );
 
@@ -189,6 +189,9 @@ pub fn build(
             .map(|t| (db.get_setting("listenbrainz_url").unwrap_or_default(), t)),
         lastfm::ScrobbleConfig::load(&db),
     );
+    if db.private_session() {
+        lastfm.set_private(true);
+    }
 
     // Listen Together session (context/19). Server URL is a DB setting so "home PC → VPS" is
     // config, not a rebuild. The sync channel feeds the guest-playback bridge in `start`. Empty

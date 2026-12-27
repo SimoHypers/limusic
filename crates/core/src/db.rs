@@ -12,6 +12,9 @@ use rusqlite::{Connection, OptionalExtension};
 const CLEAR_LYRICS: &str =
     "DELETE FROM lyrics_cache WHERE lyrics IS NULL OR json_extract(lyrics, '$.pinned') IS NOT 1";
 
+/// The private session's switch, `"true"` or `"false"`.
+pub(crate) const PRIVATE_KEY: &str = "private_session";
+
 pub struct Db(Mutex<Connection>);
 
 /// The stored-account key (multi-account support): a stable per-Google-account identifier derived
@@ -499,6 +502,12 @@ impl Db {
 
     pub fn set_setting(&self, key: &str, value: &str) {
         let _ = self.try_set_setting(key, value);
+    }
+
+    /// Private session (D202): while it is on, what plays is kept nowhere and told to no one. Not in
+    /// a backup, or restoring one could turn it on unseen.
+    pub fn private_session(&self) -> bool {
+        self.get_setting(PRIVATE_KEY).as_deref() == Some("true")
     }
 
     pub fn try_get_setting(&self, key: &str) -> rusqlite::Result<Option<String>> {

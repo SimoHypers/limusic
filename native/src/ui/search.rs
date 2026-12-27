@@ -433,7 +433,7 @@ impl SearchPage {
 
     fn land(&mut self, query: String, found: SearchResults, cx: &mut Context<Self>) {
         let first = found.top.first().or(found.songs.first()).cloned();
-        recent::change(cx, |r| r.note(&query, first.as_ref(), recent::now()));
+        recent::note(&query, first.as_ref(), cx);
         self.found = Some(found);
         self.show_ai = false;
         self.fold();
@@ -1036,7 +1036,7 @@ impl Host for SearchPage {
     /// same, kept under the name it found.
     fn take_item(&mut self, item: &BrowseItem, cx: &mut Context<Self>) {
         self.typeahead.close();
-        recent::change(cx, |r| r.note(&item.title, Some(item), recent::now()));
+        recent::note(&item.title, Some(item), cx);
         cx.notify();
         cards::open_item(item, cx);
     }

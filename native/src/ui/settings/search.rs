@@ -157,7 +157,10 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
     (
         Tab::General,
         Some("settings.sections.activity"),
-        &[("player.history", Some("settings.playback.play_history_hint"), None)],
+        &[
+            ("player.history", Some("settings.playback.play_history_hint"), None),
+            ("private.title", Some("private.hint"), None),
+        ],
     ),
     (
         Tab::General,

@@ -4733,8 +4733,21 @@ impl AppState {
     /// presence and closes the socket; turning it on re-pushes the current track.
     pub fn set_discord_enabled(&self, on: bool) {
         if let Some(d) = &self.discord {
-            d.set_enabled(on);
+            d.set_enabled(on && !self.db.private_session());
         }
+    }
+
+    /// Private session on or off (D202). While it is on nothing that plays reaches YouTube's
+    /// history, the listens on this computer (stats, On Repeat), Last.fm, ListenBrainz or Discord.
+    /// The track playing as it starts or ends stays out too: part of it was private.
+    pub fn set_private(&self, on: bool) {
+        self.db.set_setting(crate::db::PRIVATE_KEY, if on { "true" } else { "false" });
+        self.history_pinged.store(true, Ordering::Relaxed);
+        self.end_listen();
+        // A watch of no play: what is left of this one is never reported, not even its end.
+        *self.watch.lock().unwrap() = Watch::new(String::new(), std::time::Instant::now());
+        self.lastfm.set_private(on);
+        self.set_discord_enabled(self.db.get_setting("discord_rpc").as_deref() == Some("true"));
     }
 
     /// Whether presence is live right now: switched on, and the Discord app running.
@@ -5224,6 +5237,9 @@ impl AppState {
             }
         };
         let Some((ping, cpn, played)) = crossed else { return };
+        if self.db.private_session() {
+            return;
+        }
         let video_id = played.as_ref().map(|i| i.video_id.clone());
 
         // Local play count (On Repeat, the stats page), on the same threshold. Deliberately not

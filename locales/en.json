@@ -1935,6 +1935,16 @@
 			"local_files": "Songs from your computer can only go in a playlist on this device."
 		}
 	},
+	"private": {
+		"title": "Private session",
+		"hint": "While it's on, what you play stays out of your history, stats and On Repeat, and isn't sent to Last.fm, ListenBrainz or Discord. Recent searches aren't saved either. It stays on until you turn it off.",
+		"start": "Start a private session",
+		"end": "End private session",
+		"started": "Private session on. What you play isn't kept or shared.",
+		"ended": "Private session ended. It counts again from the next song.",
+		"mark": "Private session is on. Click to end it.",
+		"discord": "Hidden during your private session"
+	},
 	"integrations": {
 		"discord_on": "Discord presence on",
 		"discord_off": "Discord presence off",

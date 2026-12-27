@@ -314,6 +314,8 @@ enum Msg {
     /// the token so a listen can never go to one server with the other's token.
     Token(Option<(String, String)>),
     Config(Box<ScrobbleConfig>),
+    /// Private session on or off.
+    Private(bool),
 }
 
 /// The track as YouTube describes it. What gets sent is [`resolve`]d from this at send time, so
@@ -382,6 +384,12 @@ impl LastfmHandle {
         let _ = self.tx.send(Msg::Config(Box::new(cfg)));
     }
 
+    /// Private session on or off: nothing goes out while it is on, nor for the track playing as it
+    /// starts or ends.
+    pub fn set_private(&self, on: bool) {
+        let _ = self.tx.send(Msg::Private(on));
+    }
+
     fn set_session(&self, key: Option<String>) {
         let _ = self.tx.send(Msg::Session(key));
     }
@@ -443,6 +451,7 @@ struct Scrobbler {
     heard: Arc<AtomicU64>,
     last_pos: Option<f64>,
     scrobbled: bool,
+    private: bool,
 }
 
 impl Scrobbler {
@@ -465,6 +474,7 @@ impl Scrobbler {
             heard,
             last_pos: None,
             scrobbled: false,
+            private: false,
         }
     }
 
@@ -517,6 +527,10 @@ impl Scrobbler {
             // ponytail: "now playing" isn't re-sent on a config change. The tab saves as the user
             // types, and each service would get one call per pause in typing a rule.
             Msg::Config(cfg) => self.cfg = *cfg,
+            Msg::Private(on) => {
+                self.private = on;
+                self.scrobbled = true;
+            }
         }
     }
 
@@ -525,7 +539,7 @@ impl Scrobbler {
     /// time, from whichever credential is set.
     fn outgoing(&self) -> Option<Resolved> {
         let t = self.track.as_ref()?;
-        if !self.cfg.enabled {
+        if !self.cfg.enabled || self.private {
             return None;
         }
         let r = resolve(t, &self.cfg);
