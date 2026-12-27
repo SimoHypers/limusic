@@ -19,13 +19,14 @@ use gpui::{
     Context, Div, ElementId, FontWeight, Hsla, ListAlignment, ListState, PathBuilder, Pixels,
     RenderImage, Rgba, Stateful, Subscription, Window,
 };
-use gpui_component::button::{ButtonVariant, ButtonVariants as _};
+use gpui_component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_component::tab::{Tab, TabBar};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme as _, Icon, WindowExt as _};
 use innertube::{BrowseItem, SongItem};
 use limusic_core::state::AppState;
 use limusic_core::stats::Stats;
+use limusic_core::takeout;
 
 use super::detail::play_source;
 use super::hover::{self, Draw};
@@ -105,6 +106,8 @@ pub struct StatsPage {
     range: Range,
     shown: Range,
     stats: Option<Stats>,
+    /// How many of the plays on record came from a Google Takeout.
+    imported: i64,
     /// Bumped by each ask, so only the newest answer lands.
     seq: u64,
     /// Bumped when an answer for another range lands: the chart rises from its baseline again.
@@ -142,6 +145,7 @@ impl StatsPage {
             range: Range::Month,
             shown: Range::Month,
             stats: None,
+            imported: 0,
             seq: 0,
             rise: 0,
             photos: HashMap::new(),
@@ -170,7 +174,8 @@ impl StatsPage {
         self.seq += 1;
         let (seq, range, st) = (self.seq, self.range, self.state.clone());
         let since = range_start(range, Local::now().date_naive());
-        fetch(cx, async move { query(&st, since) }, move |this, stats, cx| {
+        let job = async move { (query(&st, since), st.db.listens_from(takeout::ORIGIN)) };
+        fetch(cx, job, move |this, (stats, imported), cx| {
             if this.seq != seq {
                 return;
             }
@@ -179,6 +184,7 @@ impl StatsPage {
             }
             this.shown = range;
             this.stats = Some(stats);
+            this.imported = imported;
             this.ask_photos(cx);
             this.layout();
             cx.notify();
@@ -250,6 +256,47 @@ impl StatsPage {
         });
     }
 
+    /// What the Takeout dialog read, written down (`takeout.rs`). The page goes to all time, where
+    /// years of it show.
+    pub(super) fn import(&mut self, found: Arc<takeout::Import>, cx: &mut Context<Self>) {
+        let (st, count) = (self.state.clone(), found.plays.len().to_string());
+        let job = async move {
+            let save = move || takeout::save(&st.db, &found);
+            limusic_core::rt::spawn_blocking(save).await.unwrap_or(false)
+        };
+        fetch(cx, job, move |this, ok, cx| {
+            match ok {
+                true => toast::success(cx, tf("stats.import.done", &[("count", &count)])),
+                false => toast::error(cx, t("stats.import.failed")),
+            }
+            this.range = Range::All;
+            this.load(cx);
+        });
+    }
+
+    pub(super) fn forget_import(&mut self, cx: &mut Context<Self>) {
+        let st = self.state.clone();
+        let job = async move { st.db.forget_listens_from(takeout::ORIGIN) };
+        fetch(cx, job, |this, ok, cx| {
+            match ok {
+                true => toast::success(cx, t("stats.import.removed")),
+                false => toast::error(cx, t("stats.import.failed")),
+            }
+            this.load(cx);
+        });
+    }
+
+    fn import_button(&self, cx: &mut Context<Self>) -> Button {
+        button("stats-import")
+            .outline()
+            .icon(Icon::new(Hi("FileImportIcon")))
+            .label(t("stats.import.button"))
+            .px_3()
+            .on_click(cx.listener(|this, _, window, cx| {
+                super::takeout::open(cx.entity().downgrade(), this.imported, window, cx);
+            }))
+    }
+
     fn ask_clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let page = cx.entity().downgrade();
         let danger = cx.theme().danger;
@@ -283,7 +330,7 @@ impl StatsPage {
         };
         match self.rows.get(ix).copied().unwrap_or(Row::Foot) {
             Row::Head => self.head(Some(s), vw, cx),
-            Row::Empty => empty(cx),
+            Row::Empty => empty(self.import_button(cx), cx),
             Row::Activity => {
                 let rise = if motion::still(cx) {
                     1.
@@ -517,14 +564,19 @@ impl StatsPage {
             .items_center()
             .justify_between()
             .gap_3()
-            .child(div().text_xs().text_color(muted).child(t("stats.on_device")))
+            .child(div().min_w_0().text_xs().text_color(muted).child(t(match self.imported {
+                0 => "stats.on_device",
+                _ => "stats.on_imported",
+            })))
             .child(
-                button("stats-clear")
-                    .custom(super::widgets::danger(cx))
-                    .icon(Icon::new(Hi("Delete02Icon")))
-                    .label(t("stats.clear"))
-                    .px_3()
-                    .on_click(cx.listener(|this, _, window, cx| this.ask_clear(window, cx))),
+                div().flex().flex_wrap().gap_2().child(self.import_button(cx)).child(
+                    button("stats-clear")
+                        .custom(super::widgets::danger(cx))
+                        .icon(Icon::new(Hi("Delete02Icon")))
+                        .label(t("stats.clear"))
+                        .px_3()
+                        .on_click(cx.listener(|this, _, window, cx| this.ask_clear(window, cx))),
+                ),
             )
             .into_any_element()
     }
@@ -679,7 +731,7 @@ fn facts() -> Div {
 }
 
 /// Nothing counted yet: say what this page becomes, rather than a wall of zeros.
-fn empty(cx: &App) -> AnyElement {
+fn empty(import: Button, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let (muted, primary) = (theme.muted_foreground, theme.primary);
     div()
@@ -710,6 +762,7 @@ fn empty(cx: &App) -> AnyElement {
         .child(
             div().max_w(px(384.)).text_center().text_sm().text_color(muted).child(t("stats.empty")),
         )
+        .child(import)
         .child(
             div()
                 .max_w(px(384.))

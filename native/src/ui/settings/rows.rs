@@ -205,7 +205,7 @@ pub(super) fn label(text: String, cx: &App) -> Div {
 }
 
 /// A bordered card of `children` with a hairline between each (`CARD`).
-pub(super) fn card(children: Vec<AnyElement>, cx: &App) -> Div {
+pub(in crate::ui) fn card(children: Vec<AnyElement>, cx: &App) -> Div {
     let theme = cx.theme();
     // Material You's (`[data-settings-card]`, D130): 22px round, no border, fainter rules.
     let material = theme::extra(cx).material;

@@ -68,6 +68,7 @@ mod sleep;
 mod sort;
 mod stats;
 mod suggest;
+mod takeout;
 mod team;
 mod theater;
 mod toast;

@@ -8349,7 +8349,7 @@ pub fn set_saved_karaoke_device(
 
 /// How far into a track a play counts (context/01 §registerPlayback): halfway, capped at 30s.
 /// `duration` is mpv's, which is 0.0 until it reports one, so an unknown length means the full 30s.
-fn history_threshold(duration: f64) -> f64 {
+pub(crate) fn history_threshold(duration: f64) -> f64 {
     if duration > 1.0 {
         (duration / 2.0).min(30.0)
     } else {
