@@ -26,6 +26,7 @@ use innertube::{
     models::comments::CommentsHeader, Comment, CommentAction, CommentSortKey, CommentThread,
     CommentWrite, CommentsPage, CommentsState, VoteState,
 };
+use limusic_core::chapters::timecodes;
 use limusic_core::comments::CommentsError;
 use limusic_core::state::AppState;
 
@@ -1646,97 +1647,4 @@ fn skeleton() -> impl IntoElement {
                 .child(Skeleton::new().h_3().w_full().rounded(theme::radius_md()))
                 .child(Skeleton::new().h_3().w(gpui::relative(0.66)).rounded(theme::radius_md())),
         )
-}
-
-/// The timecodes in a comment (`splitTimecodes`): `m:ss` or `h:mm:ss` standing alone, not glued
-/// to a word, a digit, a colon or a decimal point, so "12:30pm", "v1:23" and "10:20:30:40" stay
-/// text. One past `max_secs` stays text too when the length is known (> 0), which keeps a "12:30"
-/// meaning lunch from jumping in a three-minute song. Byte ranges, with their seconds.
-fn timecodes(text: &str, max_secs: f64) -> Vec<(Range<usize>, f64)> {
-    let b = text.as_bytes();
-    // Any letter counts, so "é1:23" and "1:23秒" stay text (the web's \w is ASCII only).
-    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < b.len() {
-        let starts = b[i].is_ascii_digit()
-            && (i == 0 || !(word(text[..i].chars().next_back()) || b":.".contains(&b[i - 1])));
-        if !starts {
-            i += 1;
-            continue;
-        }
-        // A clock is the whole run of digits and colons from here, and never runs into a word.
-        let end = i + b[i..].iter().take_while(|c| c.is_ascii_digit() || **c == b':').count();
-        // Nor into a decimal ("1:23.5"); a full stop ending the sentence is fine.
-        let decimal = b.get(end) == Some(&b'.') && b.get(end + 1).is_some_and(u8::is_ascii_digit);
-        if word(text[end..].chars().next()) || decimal {
-            i = end;
-            continue;
-        }
-        let parts: Vec<&str> = text[i..end].split(':').collect();
-        let secs = match parts.as_slice() {
-            [m, s] if (1..=3).contains(&m.len()) && s.len() == 2 => clock(None, m, s),
-            [h, m, s] if (1..=2).contains(&h.len()) && m.len() == 2 && s.len() == 2 => {
-                clock(Some(h), m, s)
-            }
-            _ => None,
-        };
-        if let Some(secs) = secs.filter(|s| max_secs <= 0. || *s <= max_secs) {
-            out.push((i..end, secs));
-        }
-        i = end;
-    }
-    out
-}
-
-/// Seconds of a clock; none for a second past 59 (`1:75`), or a minute past 59 when hours lead
-/// it. A bare `m:ss` may run past an hour of minutes, as the web allows.
-fn clock(h: Option<&str>, m: &str, s: &str) -> Option<f64> {
-    let hours = match h {
-        Some(h) => h.parse::<u32>().ok()?,
-        None => 0,
-    };
-    let (m, s) = (m.parse::<u32>().ok()?, s.parse::<u32>().ok()?);
-    (s < 60 && (h.is_none() || m < 60)).then(|| f64::from(hours * 3600 + m * 60 + s))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::timecodes;
-
-    fn found(text: &str, max: f64) -> Vec<(&str, f64)> {
-        timecodes(text, max).into_iter().map(|(r, s)| (&text[r], s)).collect()
-    }
-
-    #[test]
-    fn timecodes_are_clocks_standing_alone() {
-        assert_eq!(found("1:23 is the drop", 0.), [("1:23", 83.)]);
-        assert_eq!(found("at 1:02:03!", 0.), [("1:02:03", 3723.)]);
-        assert_eq!(found("123:45", 0.), [("123:45", 7425.)]);
-        assert_eq!(found("(0:45) and 2:10.", 0.), [("0:45", 45.), ("2:10", 130.)]);
-        for text in [
-            "12:30pm",
-            "v1:23abc",
-            "1.5:30",
-            "10:20:30:40",
-            "1:75",
-            "1:2:03",
-            "a1:23",
-            "é1:23",
-            "1:23秒",
-            "1:23.5",
-        ] {
-            assert!(found(text, 0.).is_empty(), "{text}");
-        }
-    }
-
-    #[test]
-    fn a_timecode_past_the_track_stays_text() {
-        assert_eq!(found("12:30 lunch, 1:10 chorus", 180.), [("1:10", 70.)]);
-    }
-
-    #[test]
-    fn ranges_land_on_char_boundaries() {
-        assert_eq!(found("é 1:23 ü", 0.), [("1:23", 83.)]);
-    }
 }

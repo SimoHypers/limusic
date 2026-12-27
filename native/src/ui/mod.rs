@@ -18,6 +18,7 @@ mod bell;
 mod cards;
 pub mod carry;
 mod changelog;
+mod chapters;
 mod columns;
 mod comments;
 mod covers;
@@ -35,6 +36,7 @@ mod home;
 mod hotkeys;
 mod hover;
 mod import;
+mod invite;
 mod karaoke;
 mod keys;
 mod library;
@@ -67,6 +69,7 @@ mod sleep;
 mod sort;
 mod stats;
 mod suggest;
+mod takeout;
 mod team;
 mod theater;
 mod toast;
@@ -75,6 +78,7 @@ mod topbar;
 mod tracks;
 mod updates;
 mod video;
+mod wallpaper;
 mod wave;
 mod widgets;
 mod zoom;
@@ -151,6 +155,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     });
     library.update(cx, |l, cx| l.load(&state, cx));
 
+    wallpaper::init(&state, cx);
     crate::theme::apply_saved(&state.db, cx);
     let nav = nav::new_nav(cx);
     let panels = cx.new(|_| Panels::load(&state.db));
@@ -161,6 +166,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
         playback: playback.clone(),
         queue: queue.clone(),
         library: library.clone(),
+        lyrics: lyrics.clone(),
         nav,
         panels,
         hover,
@@ -174,6 +180,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     sleep::init(cx);
     output::init(&state, cx);
     episode::init(&state, cx);
+    chapters::init(&playback, cx);
     equalizer::init(cx);
     karaoke::init(&state, cx);
     topbar::init(&state, cx);
@@ -183,6 +190,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     shortcuts::init(&state, cx);
     folders::init(&state, cx);
     hotkeys::init(&state, cx);
+    keys::load(&state, cx);
     zoom::init(cx);
 
     let models = Models {
@@ -641,6 +649,13 @@ fn open_settings_at(tab: settings::Tab, window: &mut Window, cx: &mut App) {
 /// Settings on Playback, scrolled to karaoke and lit (`openKaraokeSettings`).
 pub(super) fn open_karaoke_settings(window: &mut Window, cx: &mut App) {
     open_settings_on(settings::Tab::Playback, Some(settings::KARAOKE.into()), window, cx);
+}
+
+/// Settings on Scrobbling with `song`'s own edit open: its menu's Edit scrobble (#404).
+pub(super) fn open_scrobble_edit(song: innertube::SongItem, window: &mut Window, cx: &mut App) {
+    if let Some(s) = open_settings_on(settings::Tab::Scrobbling, None, window, cx) {
+        s.update(cx, |s, cx| s.edit_scrobble(song, window, cx));
+    }
 }
 
 /// Settings on `tab`, scrolled to the row whose title key is `land`, as a search hit lands.
@@ -1328,7 +1343,7 @@ impl Shell {
             Page::Review => match &self.review {
                 Some(p) => p.update(cx, |p, cx| p.shown(cx)),
                 None => {
-                    let (st, panels) = (self.state.clone(), self.panels.clone());
+                    let st = self.state.clone();
                     let models = Models {
                         playback: self.models.playback.clone(),
                         queue: self.models.queue.clone(),
@@ -1336,7 +1351,7 @@ impl Shell {
                         library: self.models.library.clone(),
                     };
                     self.review =
-                        Some(cx.new(|cx| review::ReviewPage::new(st, &models, panels, window, cx)));
+                        Some(cx.new(|cx| review::ReviewPage::new(st, &models, window, cx)));
                 }
             },
             Page::Team => match &self.team {

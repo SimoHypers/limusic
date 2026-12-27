@@ -198,6 +198,10 @@ pub(super) struct Editor {
     text_open: bool,
     filter: Entity<InputState>,
     offset_field: Entity<InputState>,
+    /// What the wheel over the stage has turned towards its next notch.
+    wheel: gpui::Pixels,
+    /// The stage, timeline and dock, which scroll in a short window.
+    column: gpui::ScrollHandle,
     speed_state: Entity<SliderState>,
     // Sending.
     answer: Option<Answer>,
@@ -372,6 +376,8 @@ impl Editor {
             text_open: false,
             filter,
             offset_field,
+            wheel: gpui::px(0.),
+            column: gpui::ScrollHandle::new(),
             speed_state,
             answer: None,
             submitting: false,
@@ -970,7 +976,8 @@ impl Editor {
         });
     }
 
-    /// The version a reviewer turned down, back on the stage to fix.
+    /// The version that is not live, back on the stage: to fix it, or to send it on top of the one
+    /// that went live first.
     fn reopen(&mut self, cx: &mut Context<Self>) {
         let Some(rev) = self.rejection.as_ref().map(|r| r.revision) else { return };
         let st = self.state.clone();
@@ -1069,6 +1076,19 @@ impl Editor {
             self.jump(from, cx);
         } else if let Some(r) = model::loop_range(&self.lines, i, self.duration_ms(cx), false) {
             self.jump(r.start, cx);
+        }
+    }
+
+    /// The wheel over the stage: a line a notch, down for the next, and no further than the ends.
+    /// Not under a line's text being typed.
+    fn wheel_lines(&mut self, up: i64, cx: &mut Context<Self>) {
+        if self.text_open && self.lines.get(self.cur).is_some_and(|l| !l.words.is_empty()) {
+            return;
+        }
+        let last = self.lines.len().saturating_sub(1) as i64;
+        let to = (self.cur as i64 - up).clamp(0, last) as usize;
+        if to != self.cur {
+            self.select(to, true, cx);
         }
     }
 
@@ -1478,7 +1498,7 @@ impl Editor {
         l
     }
 
-    fn set_preview(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn set_preview(&mut self, on: bool, cx: &mut Context<Self>) {
         self.commit_field(cx);
         if !on {
             self.preview = None;
@@ -1487,10 +1507,8 @@ impl Editor {
             cx.notify();
             return;
         }
-        let lyrics = cx.new(|_| crate::model::NowLyrics {
-            id: self.song.video_id.clone(),
-            loading: false,
-            lyrics: Some(Arc::new(self.preview_lyrics())),
+        let lyrics = cx.new(|_| {
+            crate::model::NowLyrics::of(self.song.video_id.clone(), Some(self.preview_lyrics()))
         });
         let models = Models {
             playback: self.models.playback.clone(),
@@ -1498,10 +1516,8 @@ impl Editor {
             lyrics,
             library: self.models.library.clone(),
         };
-        let (st, panels) = (self.state.clone(), self.panels.clone());
-        self.preview = Some(
-            cx.new(|cx| super::lyrics::LyricsView::new(st, &models, panels, window, cx).bare()),
-        );
+        let st = self.state.clone();
+        self.preview = Some(cx.new(|cx| super::lyrics::LyricsView::preview(st, &models, cx)));
         self.mode = Mode::Preview;
         // The preview plays at the song's real speed.
         self.sync_active(cx);

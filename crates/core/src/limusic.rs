@@ -812,6 +812,10 @@ pub struct QueueItem {
     pub reports: i64,
     #[serde(default)]
     pub reviewing: Option<String>,
+    /// How many pending revisions the song has when there are several: approving one closes the
+    /// others. 0 for a single one, and from a service from before it counted them.
+    #[serde(default)]
+    pub versions: i64,
 }
 
 /// Another reviewer's hold on a revision: who, and since when (unix seconds).
@@ -1093,22 +1097,29 @@ pub async fn revert(
     Ok(live)
 }
 
-/// Why a reviewer rejected this account's latest version of the song, when that is the latest and
-/// nothing went live after it. `None` with no session, or nothing to say. `revision` is that version,
-/// which the service still serves to its author, so the editor can open it again.
+/// Why this account's latest version of the song is not live: a reviewer turned it down and nothing
+/// went live after it, or another version went live before anyone reviewed it (`stale`). `None` with
+/// no session, or nothing to say. `revision` is that version, which the service still serves to its
+/// author, so the editor can open it again.
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Rejection {
     pub revision: i64,
     pub reason: Option<String>,
     pub at: Option<i64>,
+    pub stale: bool,
 }
 
 fn parse_rejection(body: &Value) -> Option<Rejection> {
-    let r = body.get("my_rejected").filter(|r| r.is_object())?;
+    let of = |key: &str| body.get(key).filter(|r| r.is_object());
+    let (r, stale) = match of("my_rejected") {
+        Some(r) => (r, false),
+        None => (of("my_stale")?, true),
+    };
     Some(Rejection {
         revision: r["revision"].as_i64()?,
         reason: r["reason"].as_str().map(str::to_owned).filter(|s| !s.trim().is_empty()),
         at: r["at"].as_i64(),
+        stale,
     })
 }
 
@@ -1244,6 +1255,9 @@ pub struct MyLyric {
     /// A reviewer changed it before approving it.
     #[serde(default)]
     pub fixed: bool,
+    /// `rejected` by nobody: another version went live before this one was reviewed.
+    #[serde(default)]
+    pub stale: bool,
 }
 
 /// This account's revisions, newest first, 100 at a time from before `before`; the second value
@@ -1377,12 +1391,22 @@ mod tests {
         assert_eq!(parse_rejection(&json!({})), None);
         assert_eq!(
             parse_rejection(&json!({"my_rejected": {"revision": 4, "reason": "timing", "at": 9}})),
-            Some(Rejection { revision: 4, reason: Some("timing".into()), at: Some(9) })
+            Some(Rejection {
+                revision: 4,
+                reason: Some("timing".into()),
+                at: Some(9),
+                stale: false
+            })
         );
         // No reason given is still a rejection, with nothing to quote.
         assert_eq!(
             parse_rejection(&json!({"my_rejected": {"revision": 4, "reason": " "}})),
-            Some(Rejection { revision: 4, reason: None, at: None })
+            Some(Rejection { revision: 4, reason: None, at: None, stale: false })
+        );
+        // Closed because another version went live first: nobody turned it down.
+        assert_eq!(
+            parse_rejection(&json!({"my_rejected": null, "my_stale": {"revision": 5, "at": 9}})),
+            Some(Rejection { revision: 5, reason: None, at: Some(9), stale: true })
         );
         // Nothing to open again, nothing to say.
         assert_eq!(parse_rejection(&json!({"my_rejected": {"reason": "timing"}})), None);

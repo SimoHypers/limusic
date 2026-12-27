@@ -1,5 +1,5 @@
 //! How the line being sung looks: text size, highlight, word animation, guessed timing, glow and
-//! colour (D151), over a sample line that plays each pick. One panel in two places, the lyrics
+//! colour (D151), over a sample line that plays each pick, and how late every song's lyrics show. One panel in two places, the lyrics
 //! footer's popover and Settings ▸ Playback, and every change shows at once in every lyrics view.
 
 use std::sync::Arc;
@@ -15,6 +15,7 @@ use limusic_core::state::AppState;
 use super::footer::{setting_row, stepper};
 use super::moves::{Anim, Clock};
 use super::sweep::{self, Ink};
+use super::timing::Timing;
 use super::voices::guess_line;
 use super::{fade_for, ink, Fill, Prefs, Tint, GLOW, SIZES, STRENGTH};
 use crate::i18n::t;
@@ -49,6 +50,7 @@ pub struct Look {
     sample: Entity<Sample>,
     strength: Entity<SliderState>,
     glow: Entity<SliderState>,
+    delay: Entity<Timing>,
 }
 
 impl Look {
@@ -81,6 +83,15 @@ impl Look {
         };
         let strength = slider(STRENGTH, prefs.strength, |p, v| p.strength = v);
         let glow = slider(GLOW, prefs.glow, |p, v| p.glow = v);
+        let db = state.db.clone();
+        let delay = cx.new(|cx| {
+            let set = move |ms, _: &str, _: &mut Window, cx: &mut App| {
+                let p = Prefs { delay: ms, ..*cx.global::<Prefs>() };
+                p.save(&db);
+                cx.set_global(p);
+            };
+            Timing::new("lyrics-delay", set, window, cx)
+        });
         cx.observe_global_in::<Prefs>(window, |this, window, cx| {
             let p = *cx.global::<Prefs>();
             // Reset, or the same panel open in the other place.
@@ -92,7 +103,14 @@ impl Look {
             cx.notify();
         })
         .detach();
-        Look { state, floating, sample: cx.new(Sample::new), strength, glow }
+        Look { state, floating, sample: cx.new(Sample::new), strength, glow, delay }
+    }
+
+    /// How late every song's lyrics show, at what holds now.
+    pub fn delay(&self, window: &mut Window, cx: &mut Context<Self>) -> Entity<Timing> {
+        let ms = cx.global::<Prefs>().delay;
+        self.delay.update(cx, |d, cx| d.show(ms, "", true, window, cx));
+        self.delay.clone()
     }
 
     fn set(&self, change: impl FnOnce(&mut Prefs), cx: &mut App) {
@@ -370,10 +388,17 @@ impl Render for Look {
         let colors = self.colors(prefs.tint, cx);
         let color = block("ColorsIcon", t("lyrics.color"), None, colors, cx);
 
+        // Settings has it as a row of its own.
+        let delay = self.floating.then(|| {
+            let control = self.delay(window, cx).into_any_element();
+            setting_row("Timer01Icon", t("lyrics.delay"), Some(t("lyrics.delay_hint")), control, cx)
+        });
         let size = self.size_row(prefs.size, cx);
         let border = cx.theme().border;
         let rows = div().flex().flex_col().children(
             [size, highlight, color, animation, glow, guess]
+                .into_iter()
+                .chain(delay)
                 .map(|r| r.flex_none().border_t_1().border_color(border)),
         );
         let floating = self.floating;
@@ -439,7 +464,7 @@ impl Sample {
 impl Render for Sample {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let prefs = *cx.global::<Prefs>();
-        let ink = Ink { fade: fade_for(prefs.fill, false, cx), ..ink(window, cx) };
+        let ink = Ink { fade: fade_for(prefs.fill, false, cx), ..ink(&prefs, window, cx) };
         let ms = self.at.get_or_insert_with(Instant::now).elapsed().as_secs_f64() * 1000.;
         let line = div()
             .font_family(theme::heading())
@@ -456,7 +481,15 @@ impl Render for Sample {
         }
         self.clock.follow(&self.words, |w| ink.lasts(w), ms, Some(1.), window, cx);
         let words: Vec<&LyricWord> = self.words.iter().collect();
-        line.text_color(ink.lit).child(sweep::run(&words, ms, true, true, FontWeight::BOLD, &ink))
+        line.text_color(ink.lit).child(sweep::run(
+            &words,
+            ms,
+            true,
+            true,
+            FontWeight::BOLD,
+            &ink,
+            None,
+        ))
     }
 }
 

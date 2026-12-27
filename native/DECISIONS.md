@@ -3278,7 +3278,7 @@ sweep instead of in place of it. Everything is off by default.
   text would glow as a smudge, so the accent glows there.
 - **Color:** the theme's text, its accent, or one of the eight accent picks, each brought to the
   brightness the light or dark mode needs. It reuses `native_lyrics_accent` ("0", "1", "#rrggbb").
-  The mini player's column, which lights whole lines, takes the color and nothing else.
+  (The mini player drew whole lines in this color and nothing else until D186.)
 - **One panel, two places** (`lyrics/look.rs`): the lyrics footer's popover and Settings › Playback ›
   Lyrics display. A sample line at its top sings each pick, so Settings is no longer tuned blind, and a
   reset appears once anything is off its default.
@@ -3574,6 +3574,173 @@ does the app say that the country or a VPN is the likely reason. No connection, 
 not say: a refused song reads "Video unavailable", the same as a deleted one (#564).
 **Binds:** `InnerTube::music_offered`. The words say "most likely": the redirect is a fact, why it happened is not. Songs are
 still skipped one by one there, since the clients that are not YouTube Music's own play most of them.
+
+### D168. A song prepared for karaoke keeps its vocals, and the player mixes them in (2026-12-27)
+**Decision:** what karaoke prepares is four channels: the music's left and right, then the vocals', which add up to the original. One
+entry of mpv's filter chain (`crates/player/src/vocals.rs`) mixes them to stereo with the vocals at the level the panel's slider sets, 0 to
+100%, kept across launches. The slider moves the running filter, so nothing reloads and no song is prepared again.
+**Why:** a level could also be reached by playing the original beside the instrumental, but two files on two clocks drift, and mpv's own
+way to mix two files (`lavfi-complex`) starts the song over at each change. One file has one clock.
+**Cost:** a prepared song takes twice the disk, and the first copy of each one made before this is not used again: it goes when the cache
+makes room.
+**Known limit:** a listener's own 5.1 file played while karaoke is on has its back channels at the vocals' level.
+**Binds:** nothing may hand mpv a prepared song before `Player::set_vocals`: without the filter its vocals play in full. The filter's text
+never holds the level (D150's rule). It comes before the track's gain, whose limiter has to see the peaks of music and vocals together.
+
+### D169. The engine writes English, and the sentence itself is its key (2026-12-27)
+**Decision:** a message from the engine or the Listen Together server stays the English sentence it is. The window looks it up in
+en.json's `engine` section (`i18n::engine`), where the same sentence stands with `{name}` for what changes, and shows the listener's
+language. A sentence that is not there is shown in English, as before. `toast::words` and `toast::notice` do it, so every toast and
+error page has it.
+**Why:** the engine hands its messages on as plain text (`Err(String)`, an event's `message`) in some 70 places, and the server sends
+sentences, so a key beside each would have meant another type through all of them and a change of the server's contract.
+**Binds:** a new sentence the listener can see goes into `engine` too. A test fails when one of the two is changed and the other is not.
+Text shown outside a toast or an error page goes through `toast::words`.
+
+### D170. A list YouTube made plays the song, not the music video it holds (2026-12-27)
+**Decision:** in a queue started from a mix or a playlist YouTube made (`RD…`), a row that holds a music video becomes the song it
+is of just before it is played or lined up. The song is found by a search and taken only on a sure match; the video stays as
+the row's other version. Nothing changes with "Play the video first" on, for a row the listener added, or in a playlist a person made: a
+video there was put there.
+**Why:** those lists hold the video wherever a song has one (46 of 52 rows in the list looked at), so they played intros, sketches and
+other cuts. YouTube's own pairing of the two reaches only some accounts, so it cannot be asked.
+**Cost:** one search per song, kept in `import_matches` under `video:<id>`, so a list played again asks nothing. The song on its way waits up
+to 2 seconds for it, then the video plays.
+**Binds:** never look a whole list up at once: 100 searches in a row are what gets an address flagged. The playing row of a page is found
+with `DetailPage::is_now`, which knows both versions.
+
+### D171. A song is heard once half of it played in one go (2026-12-27)
+**Decision:** "Shuffle songs you haven't heard" on an artist's page leaves out a song when this device's listening history holds one play of at
+least half of it. The same title by the same artist is the same song, and so is its music video. A play of unknown length counts.
+**Why:** a play is stored after 30 seconds, so a song skipped at 40 would never come up again if every play counted; and a single and its
+album hold one song under two ids.
+**Known limits:** plays from before Limusic, on Last.fm for example, are not known. A live version or a remix is a song of its own.
+**Binds:** ask `stats::unheard` wherever a screen speaks of songs not heard yet.
+
+### D175. The in-app shortcuts can be changed, in the list that shows them (#876, 2026-12-27)
+**Decision:** a click on a shortcut's keys in the Ctrl+H list records new ones. The app's own keys stay a table in `ui/keys.rs`;
+what the listener changed is kept beside it (`native_app_keys`, action to key, empty for none), so a default we change later
+reaches everyone who left it alone. A key moved to one action leaves the one that had it, and that one says so. Escape and
+Enter cannot be given away: they close and confirm. A key in use as a global hotkey is refused, by name.
+**Why:** asked for by listeners whose hands know another player's keys (arrows to change songs, not to seek). One list that shows
+and changes them is easier to find than a second page in Settings, which only links to it.
+**Binds:** a new shortcut is an `Entry` in the tables, with a stable id. What a tooltip or a chip shows comes from
+`keys::current` / `keys::caps`, never a literal: the literal is wrong for whoever changed it.
+
+### D176. The wallpaper palette reads the classic app's file, and is followed by looking at it (#631, 2026-12-27)
+**Decision:** with the switch on, `limusic/matugen.css` in the config folder draws the whole app over the theme preset, the accent
+and the cover's colours, light or dark by its own background. The file is the one the classic app read, CSS variables
+and all, so nobody's Matugen, wallust or pywal template changes. The app looks at the file's time every 2 seconds, only
+while the switch is on.
+**Why:** a folder watch sees nothing when the file is a link into another tool's cache, which is how pywal is set up, and costs a
+dependency. One `stat` every 2 seconds is not measurable.
+**Known limit:** hex, `rgb()`, `oklch()`, `color-mix()` and `var()` are read, no other CSS. A colour missing from the file keeps the preset's.
+**Binds:** `theme::apply` is the one place that decides which palette draws; anything that paints from the preset directly would
+miss it. The guide is `docs/MATUGEN.md`.
+
+### D177. Chapters come from the uploader's description, one request per long track (#852, 2026-12-27, maintainer's call)
+**Decision:** a track of 10 minutes or more asks YouTube for its description once per run and reads the first timestamp list in it, by
+YouTube's own rule: it starts at 0:00, only goes up, and has three lines or more. Never a comment's. A bar too short for its
+chapters (under 12 px each on average) is drawn whole; their titles still show under the pointer.
+**Why:** no reply the player already gets carries the description. A song has no chapters, so asking for every track would double
+the requests for nothing. A list in a comment costs more requests and can be wrong or a joke.
+**Binds:** every seek bar draws its gaps and titles through `ui/chapters.rs` (`chapters::seek`, `titled`): a new seek bar does too.
+
+### D178. Ctrl+K answers from this computer first (#834, 2026-12-27)
+**Decision:** what the listener has (playlists, albums, artists, followed channels, songs heard, local files) shows above YouTube's
+answers at once, matched as the library page's own search does. A song lists there only when it is on record here.
+**Why:** it is what most searches are for, and it needs no request and no network.
+**Known limit:** a liked song never played on this computer is found by YouTube's half only. The likes are pages on YouTube's side.
+**Binds:** the search page's typeahead is unchanged: it stands for a search of YouTube Music.
+
+### D179. A Google Takeout becomes plays with an origin of their own (#867, 2026-12-27)
+**Decision:** the YouTube Music entries of a Takeout's watch history become `listens` rows with the origin `takeout`. They count in
+the stats, the Recap and On Repeat, are never sent to a linked device, and can be taken out again by themselves. JSON
+only; the web page Google makes by default is refused with the words that fix it.
+**Why:** the export says when, not how long. The time is the gap to the next thing watched, at most the song's length (3:30 when no
+play of it is on record), and a gap too short to have counted here is left out as a skip. Limusic reports its own plays to YouTube, so
+a play within 5 minutes of one already counted is the same one. The page is not read because it writes its dates in the
+account's language.
+**Binds:** `Db::save_received_listens` is the one way in for plays from elsewhere, in batches, so the window never waits on
+the database. The words around a title ("Watched ...") are read off the file, never listed per language.
+
+### D185. Lyrics are translated by Google or by the listener's own AI, off until switched on (2026-12-27, maintainer's pick, #849, #1031)
+**Decision:** when the source brings no translation in the listener's language, the engine gets one
+(`limusic_core::lyrics::translate`).
+- **Two translators, one switch.** Google's free endpoint, which needs no account, or any service that speaks OpenAI's chat
+  API with the listener's own address, model and key: OpenAI, Gemini, OpenRouter, a model on their own computer.
+- **Off until switched on**, because the lines leave the computer. The Translation pill in the footer then opens a card that says
+  what goes to whom, with the button that turns it on. Once on, the pill only shows and hides translations; hidden, nothing
+  is sent.
+- **One request a song, for a song whose lyrics are on screen**: a view asks (`NowLyrics::untranslated`), after 800 ms, so a song
+  skipped past is never sent. Plain English is not sent for a reader of English. After Google says "too many", songs wait 15
+  minutes; Try again does not.
+- **Kept by its words, not by its song**: the key is a hash of the lines, the language and the translator, so another source or
+  another upload with the same lyrics costs nothing, and corrected lyrics are translated again.
+- **A source's own translation wins when it is in the language** (Netease, simplified Chinese only), else ours replaces it.
+- **The lyrics never wait for it.** They show at once, the translation fades in under them, and a failure is one line over their
+  foot that moves nothing.
+- **The key and everything about where it goes stay on this computer** (`NATIVE_INTERNAL_KEYS`): a backup that could change the
+  address would have the key sent somewhere else. Each service keeps its own key and model, so trying another loses nothing,
+  and turning "Other" to another server drops its key.
+- **It lights up with the singing** in songs timed by the word, a switch of its own, on by default. Nobody timed it, and which
+  word means which is not known: a word as far into the line by length as one the singer is on lights with that one, so it
+  waits and runs where the singer does (`spread`, which untimed readings use too). Only the light moves: a held note's letters
+  cresting and glowing at 14 px read as a flicker, and nobody sings the letters of a translation.
+- **One tile a service, with its maker's own logo**: a logo is a name here, not one of the app's icons, so it is the one place
+  that takes no HugeIcon and, for Google Translate and Gemini, no theme colour. Google Translate is named in full, under its own
+  logo: "Google" with the G reads as the Google account the listener signs in with. A service's models are read from the service, never listed in the
+  app: they change every few months.
+
+**Why:** #849 asked for the listener's own AI key, which few people have; Google answers for everyone, and the key is there for
+better words and for the day Google closes that door, which it may without notice: the endpoint is not a public API. A model
+shipped with the app (Firefox's) was turned down: 15 to 85 MB for each language and an engine to build on three systems.
+**Layouts:** the side panel, the now playing view and theater mode draw the same view and footer, so all three have it. The mini
+player draws the translations without the footer (D186).
+**Binds:** a new view of the lyrics draws `LyricLine::translation` and never asks for one itself. A new setting that says where
+lyrics are sent goes in `NATIVE_INTERNAL_KEYS`.
+
+### D186. One lyrics view for every place, and a new highlight turns into place (2026-12-27)
+**Decision:** the mini player's column is `LyricsView` too, instead of a smaller copy that lit whole lines. A view is made for
+one of three places (`Place`): the player's (`new`: the tab, the side panel, theater), a page's preview (`preview`: the lyric
+editor, the review page) and the mini player (`mini`). A place only says what comes around the lines and how big they start:
+the footer with its source picker and display popover, a menu, a scrollbar, padding. How a line lights, moves, glows, reads and
+translates is the same code for all, and the listener's text size scales each from its own start (20 px in a panel, 30 px
+enlarged, 14 px in the mini player).
+- **The mini player has no footer and no menu:** its window has no kit root to open either in, and the card is 180 px tall. What
+  the footer switches in the app holds there. A failed translation says so in the app only.
+- **A pick that changes how words light up** (Highlight, guessed word timing) turns one look into the other over `normal`, on the
+  lines being sung (`Looks`, `sweep::blend`). It mixes the two looks' colours inside one drawing. Two drawings over each other
+  were tried first: letters both light alike came out bolder at every soft edge, a flash at the moment of the click.
+
+**Why:** the column had its own copy of the line search, the scrolling and the glide, and was missing word timing, readings,
+translations and the text size, each of which would have been written a second time.
+**Layouts:** the side panel, the now playing view, theater, the line under the cover, the mini player, the lyric editor's preview
+and the review page's player.
+**Binds:** a new thing the lyrics can show goes in `LyricsView` and reaches every place at once; ask `Place` only for what is
+around the lines. A new way for words to light up gets a `sweep::Show` for each moment, so `blend` can mix it.
+
+### D187. Lateness is the song's own, plus this computer's (2026-12-27)
+**Decision:** lyrics show later or earlier by two amounts added up: the nudge saved with a song's lyrics, which is about those
+lyrics, and one for every song, which is about how far the headphones or speakers lag (#974). `late` in `ui/lyrics.rs` is the
+sum and the only place a view asks. The one for every song grows with the playback speed, since a lag is real time.
+- **It stays on this computer** (`NATIVE_INTERNAL_KEYS`): another one has other speakers. Resetting the look leaves it.
+- **A click on a line plays from where the line is sung**, so only the song's own nudge counts there. A saved lyric file, the
+  lyric editor's taps (which have their own tap offset) and karaoke's mix know nothing of it either.
+- **One control for both** (`lyrics/timing.rs`): a tenth of a second a step, and the value is a field for anything finer.
+**Layouts:** every one that shows lyrics; set from the footer's display popover and Settings, Playback.
+**Binds:** anything new that follows the singing takes its time from `late`, never from `offset_ms` alone, and keeps it in what it
+compares before a redraw: it moves when only the speed does.
+
+### D188. The first of two versions to go live wins, and the other's author is told (2026-12-27)
+**Decision:** when two people send the same new song, approving one still closes the other, with no penalty. What changed is that
+nobody finds out by accident: the reviewer sees "2 versions waiting" on both rows and a line above the lyrics before deciding,
+and the author whose version was closed is told in the editor, with their own version one click away, to send as an edit of the
+live one. The service names it (`my_stale` in a song's state, `stale` in the account's list, `versions` in the queue).
+- **Every field may be missing:** an older service sends none of them, and the app then counts what it has in the queue and says
+  nothing it does not know.
+- **Nothing merges two versions by itself:** whose timing is right is a reviewer's call, and an edit is how to improve a live one.
+**Binds:** a closed revision is "turned down" only when a reviewer turned it down. Ask `stale` first, in any new list of them.
 
 ### D195. Betas have a list of their own, for who switched them on (2026-12-27, maintainer)
 Refines D86 and D142, whose one channel gave every copy every version.

@@ -85,7 +85,6 @@ pub enum Act {
 /// What the menu offers for `song`: a strip of quick actions on top (like, dislike,
 /// save to playlist, share), then saving to a playlist (the one last used in a click, the rest in a
 /// submenu), the queue and radio, where to go, and from the queue or your playlist, taking it out.
-// shortcut: no edit scrobble; left out of M3's gaps.
 pub fn track_menu(
     menu: PopupMenu,
     song: &SongItem,
@@ -204,6 +203,18 @@ pub fn track_menu(
         .chain(linked)
         .chain(song.album.clone());
     menu = super::share::copy_names(menu, names, window, cx);
+    // How this one scrobbles, for good (#404): for who scrobbles, and one song at a time.
+    let many = matches!(from, From::Picked(..) | From::Queue(_, Some(_)));
+    if !many && limusic_core::lastfm::scrobbling(&nav::state(cx)) {
+        let song = song.clone();
+        menu = menu.item(
+            PopupMenuItem::new(t("player.edit_scrobble"))
+                .icon(Icon::new(Hi("PencilEdit02Icon")))
+                .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    super::open_scrobble_edit(song.clone(), window, cx)
+                }),
+        );
+    }
     // Where it sits in your playlist, for a list too long to drag across.
     if let From::Playlist(yours) | From::Picked(_, Some(yours)) = &from {
         let moves = [

@@ -2132,7 +2132,11 @@ pub(super) fn filter_tracks(items: &[SongItem], q: &str) -> Vec<usize> {
 /// the title is the query, starts with it, holds it, then a match only elsewhere. Stable, so equal
 /// ranks keep library order. An empty query lets everything through. `text` gives an item's
 /// lowercased title and everything worth matching.
-fn ranked<T: Clone>(items: &[T], q: &str, text: impl Fn(&T) -> (String, String)) -> Vec<T> {
+pub(super) fn ranked<T: Clone, S: AsRef<str>>(
+    items: &[T],
+    q: &str,
+    text: impl Fn(&T) -> (S, S),
+) -> Vec<T> {
     if q.is_empty() {
         return items.to_vec();
     }
@@ -2141,6 +2145,7 @@ fn ranked<T: Clone>(items: &[T], q: &str, text: impl Fn(&T) -> (String, String))
         .iter()
         .filter_map(|item| {
             let (name, hay) = text(item);
+            let (name, hay) = (name.as_ref(), hay.as_ref());
             terms.iter().all(|w| hay.contains(w)).then(|| {
                 let rank = if name == q {
                     0

@@ -28,16 +28,15 @@ use limusic_core::state::AppState;
 
 pub(super) use file::lyric_file;
 
+use super::timing::{self, Timing};
 use super::{Look, Prefs};
 use crate::i18n::{t, tf};
-use crate::model::{NowLyrics, Playback, Queue};
+use crate::model::{NowLyrics, Playback, Queue, Translating};
 use crate::theme;
+use crate::ui::settings::{translate, Tab};
 use crate::ui::widgets::{button, icon, icon_button};
-use crate::ui::{engine, karaoke, motion, toast};
+use crate::ui::{engine, karaoke, motion, nav, toast};
 
-/// One step of the timing nudge. A quarter second is under what anyone hears as early.
-const STEP_MS: i64 = 250;
-const MAX_OFFSET_MS: i64 = 15_000;
 /// Below this width the Translation and Romanized pills keep only their icons, so the source has
 /// room to be read: every switch and a long source name come to about 535 px.
 const FOLD_PX: f32 = 560.;
@@ -75,23 +74,6 @@ fn kind(l: &Lyrics) -> Kind {
     }
 }
 
-/// "+0.25 s", "−1.50 s", "0.00 s" (`signDisplay: 'exceptZero'`).
-// shortcut: a point for the decimal mark in every language; the app's own number formatting
-// (PARITY "numbers grouped by the language") brings the comma where it belongs.
-fn offset_label(ms: i64) -> String {
-    let v = ms as f64 / 1000.;
-    let n = if ms > 0 { format!("+{v:.2}") } else { format!("{v:.2}") };
-    tf("lyrics.timing_value", &[("value", &n)])
-}
-
-fn clamp_offset(now: i64, by: i64) -> i64 {
-    if by == 0 {
-        0
-    } else {
-        (now + by).clamp(-MAX_OFFSET_MS, MAX_OFFSET_MS)
-    }
-}
-
 pub struct Footer {
     state: Arc<AppState>,
     playback: Entity<Playback>,
@@ -99,6 +81,8 @@ pub struct Footer {
     /// The source picker and the display popover.
     open: bool,
     size_open: bool,
+    /// The offer to translate, on the Translation pill while that is switched off.
+    offer_open: bool,
     /// The display popover's content, made as it opens so its sample line plays from the start.
     look: Option<Entity<Look>>,
     providers: Vec<ProviderInfo>,
@@ -121,6 +105,7 @@ pub struct Footer {
     /// The timing nudge waiting to be saved: a later click or a pick makes it stale. Shared with
     /// the save's task, so the save still lands when the window closes to the tray meanwhile.
     nudge_gen: Arc<AtomicU64>,
+    timing: Entity<Timing>,
     /// Karaoke's switch: singing is what the lyrics are open for (`KaraokeButton.svelte`).
     karaoke: Entity<karaoke::Switcher>,
     /// The votes and reports on a lyric of Limusic's.
@@ -153,6 +138,13 @@ impl Footer {
             }
         };
         let (rate, rate_sub) = rate::Rate::new(window, cx);
+        let weak = cx.entity().downgrade();
+        let timing = cx.new(|cx| {
+            let set = move |ms, song: &str, _: &mut Window, cx: &mut App| {
+                let _ = weak.update(cx, |f, cx| f.nudge(ms, song, cx));
+            };
+            Timing::new("lyrics-timing", set, window, cx)
+        });
         let subs = vec![
             rate_sub,
             cx.subscribe_in(&title, window, enter),
@@ -163,6 +155,7 @@ impl Footer {
                     this.shown_for = id;
                     this.open = false;
                     this.size_open = false;
+                    this.offer_open = false;
                     this.query = None;
                     this.search_open = false;
                     this.answers_for.clear();
@@ -187,6 +180,7 @@ impl Footer {
             lyrics,
             open: false,
             size_open: false,
+            offer_open: false,
             look: None,
             providers: Vec::new(),
             answers: HashMap::new(),
@@ -199,6 +193,7 @@ impl Footer {
             busy: None,
             shown_for,
             nudge_gen: Arc::default(),
+            timing,
             karaoke,
             rate,
             narrow: Default::default(),
@@ -355,15 +350,14 @@ impl Footer {
         cx.notify();
     }
 
-    /// Nudge the timing (`by = 0` resets it), saved once the clicking stops. Not while a pick is
-    /// being stored: that write would land after this one and put the timing back.
-    fn nudge(&mut self, by: i64, cx: &mut Context<Self>) {
+    /// Move the timing of `song`'s lyrics, saved once the clicking or typing stops. Not while a pick
+    /// is being stored: that write would land after this one and put the timing back.
+    fn nudge(&mut self, ms: i64, song: &str, cx: &mut Context<Self>) {
         let (Some(l), None) = (self.shown(cx), self.busy) else { return };
-        let ms = clamp_offset(l.offset_ms, by);
-        if ms == l.offset_ms {
+        let video_id = self.lyrics.read(cx).id.clone();
+        if ms == l.offset_ms || video_id != song {
             return;
         }
-        let video_id = self.lyrics.read(cx).id.clone();
         let nudged = Lyrics { offset_ms: ms, pinned: true, ..(*l).clone() };
         self.lyrics.update(cx, |n, cx| n.set(&video_id, Some(nudged), cx));
         let gen = self.nudge_gen.fetch_add(1, Ordering::Relaxed) + 1;
@@ -420,6 +414,111 @@ impl Footer {
     }
 }
 
+/// Settings on the translation's rows.
+pub(super) fn open_translation_settings(window: &mut Window, cx: &mut App) {
+    // Out of this view's update: the dialog's rows read the lyrics.
+    window.defer(cx, |window, cx| {
+        let row = Some("settings.playback.translate".into());
+        super::super::open_settings_on(Tab::Playback, row, window, cx);
+    });
+}
+
+impl Footer {
+    /// The Translation pill before anything was ever sent: it opens a card that says what would go
+    /// where, and the button on it switches translating on.
+    fn offer(&self, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let open = self.offer_open;
+        let weak = cx.entity().downgrade();
+        let card = weak.clone();
+        let trigger =
+            pill("lyrics-translate", false, open, cx).tooltip(t("lyrics.translate")).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(icon("TranslateIcon").size(px(14.)).text_color(muted))
+                    .when(!narrow, |d| d.child(t("lyrics.translation"))),
+            );
+        Popover::new("lyrics-translate-offer")
+            .anchor(Anchor::BottomRight)
+            .offset(px(8.))
+            .open(open)
+            .on_open_change(move |open, _, cx| {
+                let open = *open;
+                let _ = weak.update(cx, |f, cx| {
+                    f.offer_open = open;
+                    cx.notify();
+                });
+            })
+            .trigger(trigger)
+            .p_0()
+            .rounded(theme::radius_xl())
+            .content(move |_, _, cx| {
+                let db = &nav::state(cx).db;
+                let to = translate::name(&core_lyrics::translate::target(db));
+                let service = translate::service(db);
+                let (on, settings) = (card.clone(), card.clone());
+                let muted = cx.theme().muted_foreground;
+                div()
+                    .w(px(288.))
+                    .p_4()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(tf("lyrics.translate_into", &[("language", &to)])),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(tf("lyrics.translate_offer", &[("service", &service)])),
+                    )
+                    .child(
+                        div()
+                            .mt_1()
+                            .flex()
+                            .flex_wrap()
+                            .justify_end()
+                            .gap_2()
+                            .child(
+                                button("lyrics-translate-settings")
+                                    .ghost()
+                                    .flex_none()
+                                    .px_3()
+                                    .label(t("lyrics.translate_settings"))
+                                    .on_click(move |_, window, cx| {
+                                        let _ = settings.update(cx, |f, cx| {
+                                            f.offer_open = false;
+                                            cx.notify();
+                                        });
+                                        open_translation_settings(window, cx);
+                                    }),
+                            )
+                            .child(
+                                button("lyrics-translate-on")
+                                    .primary()
+                                    .flex_none()
+                                    .px_3()
+                                    .label(t("lyrics.translate_on"))
+                                    .on_click(move |_, _, cx| {
+                                        let _ = on.update(cx, |f, cx| {
+                                            f.offer_open = false;
+                                            f.set_prefs(|p| p.translated = true, cx);
+                                        });
+                                        translate::switch(true, cx);
+                                    }),
+                            ),
+                    )
+            })
+            .into_any_element()
+    }
+}
+
 /// A footer pill (`rounded-full px-2 py-0.5`): muted, lit on hover and while its popover is open,
 /// the primary when `on`.
 fn pill(id: &'static str, on: bool, open: bool, cx: &App) -> gpui_component::button::Button {
@@ -438,7 +537,7 @@ fn pill(id: &'static str, on: bool, open: bool, cx: &App) -> gpui_component::but
 /// nothing.
 pub(super) fn stepper(
     id: &'static str,
-    value: String,
+    value: impl IntoElement,
     lit: bool,
     less: (String, bool),
     more: (String, bool),
@@ -939,43 +1038,10 @@ impl Footer {
 
         let timing = lyrics.as_ref().filter(|l| l.synced).map(|l| {
             let offset = l.offset_ms;
+            let song = self.lyrics.read(cx).id.clone();
             let idle = self.busy.is_none();
-            let this = cx.entity().downgrade();
-            let reset = cx.entity().downgrade();
-            let control = div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(stepper(
-                    "lyrics-timing",
-                    offset_label(offset),
-                    offset != 0,
-                    (t("lyrics.timing_earlier"), idle && offset > -MAX_OFFSET_MS),
-                    (t("lyrics.timing_later"), idle && offset < MAX_OFFSET_MS),
-                    move |dir, _, cx| {
-                        let _ = this.update(cx, |f, cx| f.nudge(dir as i64 * STEP_MS, cx));
-                    },
-                    cx,
-                ))
-                // Held in place when there is nothing to reset, so the stepper does not jump.
-                .child(if offset != 0 {
-                    icon_button(
-                        "lyrics-timing-reset",
-                        "ArrowTurnBackwardIcon",
-                        14.,
-                        t("lyrics.timing_reset"),
-                        muted,
-                        cx,
-                        move |_, _, cx| {
-                            let _ = reset.update(cx, |f, cx| f.nudge(0, cx));
-                        },
-                    )
-                    .size_7()
-                    .into_any_element()
-                } else {
-                    div().size_7().flex_none().into_any_element()
-                })
-                .into_any_element();
+            self.timing.update(cx, |t, cx| t.show(offset, &song, idle, window, cx));
+            let control = self.timing.clone().into_any_element();
             setting_row(
                 "Timer01Icon",
                 t("lyrics.timing"),
@@ -1230,7 +1296,7 @@ impl Render for Footer {
                                 .flex_none()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(primary)
-                                .child(offset_label(offset)),
+                                .child(timing::label(offset)),
                         )
                     })
                     .child(
@@ -1269,6 +1335,11 @@ impl Render for Footer {
             lyrics.as_ref().is_some_and(|l| l.lines.iter().any(f))
         };
         let narrow = self.narrow.get();
+        let translating = self.lyrics.read(cx).translating;
+        let translated = can(|l| l.translation.is_some());
+        // Not switched on, and nothing to show: the pill asks first, since the lines go out.
+        let offer = (translating == Translating::Off && !translated && lyrics.is_some())
+            .then(|| self.offer(narrow, cx));
         let toggle = |id: &'static str, name: &'static str, label: &str, hint: &str, on: bool| {
             let hint = hint.to_owned();
             pill(id, on, false, cx).tooltip(t(&hint)).child(
@@ -1280,18 +1351,30 @@ impl Render for Footer {
                     .when(!narrow, |d| d.child(t(label))),
             )
         };
-        let translate = can(|l| l.translation.is_some()).then(|| {
-            toggle(
-                "lyrics-translate",
-                "TranslateIcon",
-                "lyrics.translation",
-                "lyrics.translation_hint",
-                prefs.translated,
-            )
-            .on_click(
-                cx.listener(|this, _, _, cx| this.set_prefs(|p| p.translated = !p.translated, cx)),
-            )
-        });
+        let translate = match translating {
+            _ if lyrics.is_none() => None,
+            _ if offer.is_some() => offer,
+            Translating::Unknown | Translating::Done if !translated => None,
+            _ => {
+                let working = translating == Translating::Working;
+                let hint = match working {
+                    true => "lyrics.translating",
+                    false => "lyrics.translation_hint",
+                };
+                let el = toggle(
+                    "lyrics-translate",
+                    "TranslateIcon",
+                    "lyrics.translation",
+                    hint,
+                    prefs.translated,
+                )
+                .when(working, |b| b.opacity(0.6))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.set_prefs(|p| p.translated = !p.translated, cx)
+                }));
+                Some(el.into_any_element())
+            }
+        };
         let romanize = can(|l| l.romanized.is_some()).then(|| {
             toggle(
                 "lyrics-romanize",
@@ -1387,22 +1470,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nudges_stop_at_their_ends() {
-        assert_eq!(clamp_offset(14_900, STEP_MS), MAX_OFFSET_MS);
-        assert_eq!(clamp_offset(-14_900, -STEP_MS), -MAX_OFFSET_MS);
-        assert_eq!(clamp_offset(1_000, 0), 0);
-    }
-
-    #[test]
-    fn kinds_and_labels() {
+    fn kinds() {
         let mut l = Lyrics { synced: true, ..Default::default() };
         assert_eq!(kind(&l), Kind::Synced);
         l.synced = false;
         assert_eq!(kind(&l), Kind::Plain);
         l.instrumental = true;
         assert_eq!(kind(&l), Kind::Instrumental);
-        assert!(offset_label(250).contains("+0.25"));
-        assert!(offset_label(-1500).contains("-1.50"));
-        assert!(offset_label(0).contains("0.00") && !offset_label(0).contains('+'));
     }
 }

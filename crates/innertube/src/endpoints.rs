@@ -340,6 +340,25 @@ impl InnerTube {
         Ok(next)
     }
 
+    /// What the uploader wrote under `video_id`. `client` is the WEB client: this is YouTube's own
+    /// watch page, YouTube Music's `next` and `/player` carry none of it (live-checked 2026-12-27,
+    /// 95 KB). Anonymous: nothing in it is the account's.
+    pub async fn description(
+        &self,
+        client: &YouTubeClient,
+        video_id: &str,
+    ) -> Result<Option<String>, Error> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Body<'a> {
+            context: Context,
+            video_id: &'a str,
+        }
+        let body = Body { context: self.context_anonymous(client), video_id };
+        let value = self.post_no_heal("next", client, &body, false).await?;
+        Ok(metadata::parse_description(&value))
+    }
+
     /// The videoId YouTube redirects `video_id` to, if it redirects at all. Some region-locked
     /// tracks are aliased to a twin upload that plays in the caller's region, and only resolving
     /// the URL follows that alias: the watch page and `navigation/resolve_url` answer with the

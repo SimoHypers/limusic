@@ -73,7 +73,7 @@ pub fn on_event(name: &str, v: &Value, cx: &mut App) {
                 cx.notify();
             }
         }),
-        ("lt-notice", Some(msg)) => toast::info(cx, msg.to_owned()),
+        ("lt-notice", Some(msg)) => toast::notice(cx, msg),
         ("lt-joined", Some(user)) => {
             toast::info(cx, tf("dialogs.listen_together.user_joined", &[("user", user)]))
         }

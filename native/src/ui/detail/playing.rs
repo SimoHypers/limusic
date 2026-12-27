@@ -11,7 +11,7 @@ use gpui::{
     SharedString, Subscription, WeakEntity, Window,
 };
 
-use super::{reorder, DetailPage, Row, Then, ROW};
+use super::{reorder, DetailPage, Row, SongItem, Then, ROW};
 use crate::ui::{motion, nav, queue};
 
 /// The list on its way to a row: `from` and `to` are how much of the list shows above row `ix`.
@@ -31,6 +31,21 @@ impl DetailPage {
         Some((self.rows.iter().position(track)?, self.rows.iter().rposition(track)?))
     }
 
+    /// This row plays, as the song it lists or as its other version: a list made by YouTube holds
+    /// the music video and plays the song, and the Song/Video switch trades them too.
+    pub(super) fn is_now(&self, song: &SongItem, cx: &App) -> bool {
+        let Some(now) = self.now.as_deref() else { return false };
+        if song.video_id == now {
+            return true;
+        }
+        let q = self.queue.read(cx);
+        q.items.get(q.current).is_some_and(|playing| {
+            playing.video_id == now
+                && playing.counterpart.as_ref() == Some(&song.video_id)
+                && playing.set_video_id == song.set_video_id
+        })
+    }
+
     /// The playing song's list row: the queue's own copy of a song the list holds twice.
     fn playing_row(&self, cx: &App) -> Option<usize> {
         let now = self.now.as_deref()?;
@@ -41,7 +56,7 @@ impl DetailPage {
         let mut first = None;
         for (ix, row) in self.rows.iter().enumerate() {
             let Row::Track(i) = row else { continue };
-            if songs[*i].video_id != now {
+            if !self.is_now(&songs[*i], cx) {
                 continue;
             }
             if copy.is_none() || songs[*i].set_video_id.as_deref() == copy {

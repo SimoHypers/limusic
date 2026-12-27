@@ -2,6 +2,8 @@
 //! YouTube answers plus what lives only on this machine (On Repeat, playlists kept here, custom
 //! covers, local albums), so the two apps show the same page for the same id.
 
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use innertube::{AlbumPage, BrowseItem, PlaylistPage, PlaylistSort, SongItem};
@@ -12,7 +14,7 @@ use crate::state::{
     ON_REPEAT_WINDOW_SECS,
 };
 
-use crate::db::now_secs;
+use crate::db::{now_secs, Db};
 
 pub fn metadata_client(state: &Arc<AppState>) -> Result<&innertube::YouTubeClient, String> {
     state.clients.get(innertube::METADATA_CLIENT).ok_or_else(|| "metadata client missing".into())
@@ -29,6 +31,35 @@ pub async fn song(state: &Arc<AppState>, video_id: &str) -> Option<SongItem> {
     let client = metadata_client(state).ok()?;
     let next = state.it.next(client, Some(video_id), None).await.ok()?;
     next.items.into_iter().find(|i| i.video_id == video_id)
+}
+
+/// An artist's songs not heard on this device yet (`stats::unheard`), for "Shuffle unheard" on their
+/// page (discussion 881): out of their whole songs playlist, or out of the `shown` ones when the
+/// page names none or it does not load.
+pub async fn unheard_songs(
+    state: &Arc<AppState>,
+    playlist_id: Option<String>,
+    shown: Vec<SongItem>,
+) -> Vec<SongItem> {
+    let mut songs = Vec::new();
+    if let Some(id) = playlist_id {
+        if let Ok(page) = playlist(state, id, None, None).await {
+            songs = page.items;
+            let mut more = page.continuation;
+            // shortcut: 1,000 songs at 100 a request, all before the first one plays. Let the queue
+            // fill in behind it (`AppState::fill_playlist`) if an artist with more is asked for.
+            for _ in 1..10 {
+                let (Some(token), Ok(client)) = (more.take(), metadata_client(state)) else {
+                    break;
+                };
+                let Ok(page) = state.it.playlist_continuation(client, &token).await else { break };
+                more = page.continuation.filter(|_| !page.items.is_empty());
+                songs.extend(page.items);
+            }
+        }
+    }
+    let songs = if songs.is_empty() { shown } else { songs };
+    crate::stats::unheard(songs, state.db.longest_plays())
 }
 
 /// The Library page's playlists: On Repeat, the playlists on this machine, then the account's.
@@ -137,6 +168,38 @@ pub fn on_repeat_songs(state: &Arc<AppState>) -> Vec<SongItem> {
         .filter_map(|(json, _plays)| serde_json::from_str(&json).ok())
         .map(shed_queue_context)
         .collect()
+}
+
+/// What this machine knows as the listener's own, for Ctrl+K (#834): the watched folders, and as its
+/// songs every one heard here (most played first), then those in the playlists kept here, then the
+/// files. All from SQLite, nothing is asked of YouTube. A liked song never played here is not among
+/// them: only its id is.
+pub fn known_here(db: &Db) -> crate::local::LocalLibrary {
+    let mut lib = crate::local::stored(db);
+    let files: HashMap<String, SongItem> =
+        lib.songs.iter().map(|s| (s.video_id.clone(), s.clone())).collect();
+    let blocked = crate::blocked::block_list(db);
+    let mut heard = db.song_heard();
+    heard.sort_by_key(|(_, plays, last)| Reverse((*plays, *last)));
+    let kept = db.local_playlists();
+    let kept = kept.iter().flat_map(|p| db.local_playlist_tracks(p.id));
+    let mut seen = HashSet::new();
+    lib.songs = heard
+        .into_iter()
+        .map(|(json, ..)| json)
+        .chain(kept.map(|(_, json, _)| json))
+        .filter_map(|json| serde_json::from_str::<SongItem>(&json).ok())
+        // A file as its tags read now; gone when it is deleted or out of the watched folders.
+        .filter_map(|s| match crate::local::is_local_song(&s.video_id) {
+            true => files.get(&s.video_id).cloned(),
+            false => Some(s),
+        })
+        .filter(|s| !blocked.blocks_song(s))
+        .map(shed_queue_context)
+        .chain(std::mem::take(&mut lib.songs))
+        .filter(|s| seen.insert(s.video_id.clone()))
+        .collect();
+    lib
 }
 
 /// A play record is the whole `SongItem` as it sat in the queue, so it carries that slot's queue
@@ -388,6 +451,42 @@ pub fn norm(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #834: heard songs by plays, then the ones only in a playlist here, then files; each once.
+    #[test]
+    fn known_songs_lead_with_the_most_played() {
+        let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+        let json = |id: &str| {
+            let song = SongItem { video_id: id.into(), title: id.into(), ..Default::default() };
+            serde_json::to_string(&song).unwrap()
+        };
+        let gone = "LOCAL:/music/gone.mp3";
+        let here = "LOCAL:/music/here.mp3";
+        for (id, at) in [("twice", 100), ("twice", 200), ("once", 1), (here, 0), (gone, 300)] {
+            db.record_listen(id, &json(id), at, 30);
+        }
+        let list = db.create_local_playlist("Mine", 1).unwrap();
+        let rows = ["once", "kept"].map(|id| (id.to_owned(), json(id)));
+        db.add_local_playlist_tracks(list, &rows, 1).unwrap();
+        db.put_local_tracks(&[crate::db::LocalTrack {
+            path: "/music/here.mp3".into(),
+            title: "Here".into(),
+            artist: "Someone".into(),
+            album: "Album".into(),
+            album_key: "k".into(),
+            album_artist: None,
+            track_no: 1,
+            disc_no: 0,
+            duration_secs: 60,
+            cover: None,
+            mtime: 1,
+        }]);
+        let known = known_here(&db);
+        let ids: Vec<&str> = known.songs.iter().map(|s| s.video_id.as_str()).collect();
+        assert_eq!(ids, ["twice", "once", here, "kept"]);
+        assert_eq!(known.songs[2].title, "Here", "its tags, not what it was played as");
+        assert_eq!((known.albums.len(), known.artists.len()), (1, 1));
+    }
 
     #[test]
     fn on_repeat_rows_shed_the_queue_slot_they_were_played_from() {

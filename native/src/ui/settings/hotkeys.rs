@@ -65,6 +65,13 @@ impl Settings {
                 }),
             ));
         }
+        // The other half: someone who wants the arrows to do something else looks here first.
+        let in_app = Row::new("settings.hotkeys.in_app").hint("settings.hotkeys.in_app_hint");
+        top.push(in_app.control(rows::outline(
+            "hk-in-app",
+            t("dialogs.shortcuts.title"),
+            |_, window, cx| keys::from_settings(window, cx),
+        )));
         let mut out = vec![Section::plain(top)];
         if !enabled {
             out.push(Section::bare(self.off_note(cx)));
@@ -272,7 +279,7 @@ impl Settings {
             None => {}
         }
         if let Some(c) = combo.as_deref().filter(|_| !recording) {
-            if let Some(name) = keys::in_app(c) {
+            if let Some(name) = keys::in_app(c, cx) {
                 lines.push((tf("settings.hotkeys.app_clash", &[("action", &name)]), muted));
             }
             if cfg!(windows) && altgr_letter(c) {

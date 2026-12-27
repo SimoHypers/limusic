@@ -105,6 +105,12 @@ fn main() {
     }
     let data_dir = data_dir();
     std::fs::create_dir_all(&data_dir).ok();
+    // The profile is its owner's: other users of the computer have no business in it.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&data_dir, std::fs::Permissions::from_mode(0o700)).ok();
+    }
 
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     // Started by an update: the copy it replaces still holds the profile until it exits.

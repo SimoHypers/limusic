@@ -310,6 +310,7 @@ impl DetailPage {
         if std::mem::replace(&mut self.moves.sending, true) {
             return;
         }
+        self.sort_gen += 1;
         let (st, id, queue) = (self.state.clone(), id.clone(), self.moves.queue.clone());
         cx.spawn(async move |this, cx| {
             loop {

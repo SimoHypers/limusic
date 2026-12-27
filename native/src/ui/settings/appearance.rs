@@ -28,7 +28,7 @@ use super::super::now::{
     TABBED_KEY,
 };
 use super::super::tracks::Hi;
-use super::super::{customize, devices, motion, nav::Ui, room, toast, widgets, Panels};
+use super::super::{customize, devices, motion, nav::Ui, room, toast, wallpaper, widgets, Panels};
 use super::rows::{self, Row, Section};
 use super::{redraw, Settings};
 use crate::appicon;
@@ -304,14 +304,20 @@ impl Settings {
         }
 
         let saved = theme::custom();
-        // While a song's cover colours the app, the swatches do not show: say so (the web's note).
+        // While the wallpaper or a song's cover colours the app, the swatches do not show: say so.
         let ui = cx.global::<Ui>();
-        let following = ui.panels.read(cx).artwork && ui.playback.read(cx).now.is_some();
+        let paper = theme::has_paper();
+        let covered = if paper {
+            Some("settings.themes.matugen_note")
+        } else {
+            let on = ui.panels.read(cx).artwork && ui.playback.read(cx).now.is_some();
+            on.then_some("settings.themes.accent_artwork_note")
+        };
         let muted = cx.theme().muted_foreground;
         let accent = Row::new("settings.themes.primary_color")
             .hint("settings.themes.accent_hint")
             .wide_desc()
-            .below(div().child(self.swatches(&preset, cx)).when(following, |d| {
+            .below(div().child(self.swatches(&preset, cx)).when_some(covered, |d, note| {
                 d.child(
                     div()
                         .mt_3()
@@ -319,7 +325,7 @@ impl Settings {
                         .text_xs()
                         .line_height(px(19.5))
                         .text_color(muted)
-                        .child(t("settings.themes.accent_artwork_note")),
+                        .child(t(note)),
                 )
             }));
         // The tint shades the greys of the default palette and Material You; the others bring theirs.
@@ -343,6 +349,8 @@ impl Settings {
                 cx,
             )
             .badge(t("settings.themes.experimental"));
+
+        let wallpaper = self.wallpaper(cx);
 
         let r = self.look.draft.radius.unwrap_or_else(|| self.look.radius.read(cx).value().start());
         let mono = cx.theme().mono_font_family.clone();
@@ -419,7 +427,6 @@ impl Settings {
             ),
         ]);
         player.extend(self.clock(cx));
-        // shortcut: no matugen row: it waits on its feature in native. Add the row with it.
         let mut typography: Vec<Row> =
             (0..2).map(|i| self.font_row(&preset, i, window, cx)).collect();
         typography.push(self.font_files(cx));
@@ -457,7 +464,7 @@ impl Settings {
         ];
         vec![
             Section::new("settings.sections.theme", theme_rows),
-            Section::new("settings.sections.colors", vec![accent, tint, artwork]),
+            Section::new("settings.sections.colors", vec![accent, tint, artwork, wallpaper]),
             Section::new("settings.sections.interface", interface),
             Section::new("settings.sections.typography", typography),
             Section::new("settings.sections.player_view", player),
@@ -494,6 +501,38 @@ impl Settings {
         self.look.close_popups();
         self.reseat(window, cx);
         cx.notify();
+    }
+
+    /// The palette a tool makes from the wallpaper (#631). While there is none to show, the row
+    /// says where the file goes and how to get one, which the classic app left to its docs.
+    fn wallpaper(&self, cx: &mut Context<Self>) -> Row {
+        let (st, view) = (self.state.clone(), cx.entity().downgrade());
+        let on = wallpaper::on(&self.state);
+        let row = Row::new("settings.themes.matugen")
+            .hint("settings.themes.matugen_hint")
+            .wide_desc()
+            .control(rows::switch("wallpaper", on, move |on, _, cx| {
+                wallpaper::set(on, &st, cx);
+                redraw(&view, cx);
+            }));
+        if theme::has_paper() {
+            return row;
+        }
+        let missing = wallpaper::path().filter(|_| on).map(|p| {
+            let path = p.display().to_string();
+            let key = if p.exists() { "matugen_empty" } else { "matugen_missing" };
+            div()
+                .max_w(px(560.))
+                .text_xs()
+                .line_height(px(19.5))
+                .text_color(cx.theme().muted_foreground)
+                .child(tf(&format!("settings.themes.{key}"), &[("path", &path)]))
+        });
+        let guide =
+            rows::outline("wallpaper-guide", t("settings.themes.matugen_guide"), |_, _, cx| {
+                cx.open_url(wallpaper::GUIDE)
+            });
+        row.below(div().flex().flex_col().items_start().gap_2().children(missing).child(guide))
     }
 
     /// The icon the app wears (#173): Limusic's, or a picture of the user's.
@@ -1254,7 +1293,8 @@ impl Settings {
         }
         custom.hue = d.hue.or(custom.hue);
         custom.radius = d.radius.or(custom.radius);
-        let p = theme::palette(&self.preset(), cx.theme().is_dark(), &custom);
+        let dark = cx.theme().is_dark();
+        let p = theme::palette(&self.preset(), dark, &custom).over_paper(dark);
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
         let untouched = theme::custom() == Custom::default();

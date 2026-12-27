@@ -189,12 +189,21 @@ pub fn scan(db: &Db, covers_dir: &Path) -> LocalLibrary {
     let mut removed: Vec<String> = gone.into_iter().map(|p| format!("{SONG_PREFIX}{p}")).collect();
     removed.extend(before.difference(&after).cloned());
 
+    LocalLibrary { removed, ..library_of(db, &tracks) }
+}
+
+/// The library as the last scan left it, no file touched.
+pub fn stored(db: &Db) -> LocalLibrary {
+    library_of(db, &db.local_tracks(None))
+}
+
+fn library_of(db: &Db, tracks: &[LocalTrack]) -> LocalLibrary {
     LocalLibrary {
         folders: folders(db),
-        albums: albums_of(&tracks),
-        artists: artists_of(&tracks),
-        songs: songs_of(&tracks),
-        removed,
+        albums: albums_of(tracks),
+        artists: artists_of(tracks),
+        songs: songs_of(tracks),
+        removed: Vec::new(),
     }
 }
 

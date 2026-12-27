@@ -422,6 +422,13 @@ impl KaraokeEngine {
         self.ctx.streams.find(video_id).map_or(0.0, |e| e.wav.ready_secs_from(secs))
     }
 
+    /// Playback is about to go on `video_id`'s stream at `secs` (see [`GrowingWav::set_start`]).
+    pub fn start_stream_at(&self, video_id: &str, secs: f64) {
+        if let Some(e) = self.ctx.streams.find(video_id) {
+            e.wav.set_start((secs * karaoke::stream::SAMPLE_RATE as f64) as usize);
+        }
+    }
+
     /// `video_id`'s stream, as `(loopback url, rate)`: a track that just started may already have
     /// one, made while the song before it played.
     pub fn stream_for(&self, video_id: &str) -> Option<(String, f64)> {
@@ -654,14 +661,17 @@ impl<'a> KaraokeStream<'a> {
 }
 
 impl StreamSink for KaraokeStream<'_> {
-    fn begin(&mut self, frames: usize) -> usize {
-        // The song playing starts where it is now (decoding took a moment, so this is fresher
-        // than the request); one prepared ahead starts at the top, where it will start playing.
-        let playing_now = locked(&self.ctx.streams.current).as_deref() == Some(self.video_id);
-        let pos = if playing_now {
-            self.ctx.app.try_state().map_or(0.0, |st| st.current_position())
-        } else {
-            0.0
+    fn begin(&mut self, frames: usize) -> Box<dyn Fn() -> usize> {
+        // Where the song is playing now; one prepared ahead, or skipped away from, goes from the
+        // top, where it will start playing.
+        let (app, streams) = (self.ctx.app.clone(), self.ctx.streams.clone());
+        let video_id = self.video_id.to_string();
+        let playhead = move || {
+            if locked(&streams.current).as_deref() != Some(video_id.as_str()) {
+                return 0;
+            }
+            let pos = app.try_state().map_or(0.0, |st| st.current_position());
+            ((pos * karaoke::stream::SAMPLE_RATE as f64) as usize).min(frames.saturating_sub(1))
         };
         // One file per job: a second job for the same song (model switch, off and on) must not
         // truncate the file the first one's reader is still on, nor have its Drop delete this one.
@@ -673,15 +683,12 @@ impl StreamSink for KaraokeStream<'_> {
             Ok(w) => Arc::new(w),
             Err(e) => {
                 tracing::warn!(target: "app_lib::karaoke", error = %e, "karaoke stream: no file, preparing without it");
-                return 0;
+                return Box::new(playhead);
             }
         };
         let Some(url) = crate::audioproxy::register_growing(wav.clone()) else {
-            return 0;
+            return Box::new(playhead);
         };
-        let first =
-            ((pos * karaoke::stream::SAMPLE_RATE as f64) as usize).min(frames.saturating_sub(1));
-        wav.set_start(first);
         let entry = Arc::new(StreamEntry {
             video_id: self.video_id.to_string(),
             wav,
@@ -691,17 +698,17 @@ impl StreamSink for KaraokeStream<'_> {
         self.ctx.streams.insert(entry.clone());
         self.entry = Some(entry);
         self.started = Instant::now();
-        tracing::debug!(target: "app_lib::karaoke", video_id = %self.video_id, from_s = pos, "karaoke stream start");
-        first
+        tracing::debug!(target: "app_lib::karaoke", video_id = %self.video_id, first = playhead(), "karaoke stream start");
+        Box::new(playhead)
     }
 
-    fn write(&mut self, at: usize, left: &[f32], right: &[f32]) {
+    fn write(&mut self, at: usize, music: [&[f32]; 2], vocals: [&[f32]; 2]) {
         let Some(entry) = &self.entry else { return };
-        if let Err(e) = entry.wav.write(at, left, right) {
+        if let Err(e) = entry.wav.write(at, music, vocals) {
             tracing::warn!(target: "app_lib::karaoke", error = %e, "karaoke stream write failed");
             return;
         }
-        self.made += left.len();
+        self.made += music[0].len();
         let secs = self.started.elapsed().as_secs_f64().max(1e-3);
         let rate = self.made as f64 / karaoke::stream::SAMPLE_RATE as f64 / secs;
         *locked(&entry.rate) = rate;

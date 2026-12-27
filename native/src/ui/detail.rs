@@ -797,6 +797,8 @@ impl DetailPage {
         let id = id.clone();
         let Some(song) = self.take(at) else { return };
         self.singles += 1;
+        // Rows on their way from before this still have the song.
+        self.sort_gen += 1;
         cx.notify();
         let (this, video) = (cx.entity().downgrade(), song.video_id.clone());
         let done = move |ok: bool, cx: &mut App| {
@@ -960,6 +962,7 @@ impl DetailPage {
         gone.reverse();
         self.picked.clear();
         self.removing = true;
+        self.sort_gen += 1;
         cx.notify();
         if liked {
             return self.unlike(gone, cx);
@@ -1086,6 +1089,7 @@ impl DetailPage {
         // Pinned: turning collaboration off would otherwise drop the menu the dialog came from.
         p.owned = true;
         let row = e.title.is_some() || e.cover.is_some() || e.thumbnail.is_some();
+        let switched = e.collaborative.is_some_and(|on| on != p.collaborative);
         p.title = e.title.or(p.title.take());
         p.description = e.description.or(p.description.take());
         p.privacy = e.privacy.or(p.privacy.take());
@@ -1103,6 +1107,9 @@ impl DetailPage {
                     cx.notify();
                 }
             });
+        }
+        if switched {
+            self.reread(cx);
         }
         cx.notify();
     }
@@ -1299,6 +1306,54 @@ impl DetailPage {
         });
     }
 
+    /// A playlist's rows fetched again, laid in under what shows.
+    fn take_rows(&mut self, fresh: innertube::PlaylistPage, cx: &mut Context<Self>) {
+        if let Some(Data::Playlist(p)) = &mut self.data {
+            p.items = fresh.items;
+            p.continuation = fresh.continuation;
+            p.sort_menu = fresh.sort_menu;
+        }
+        self.more_failed = false;
+        // Ticks name places in the old list; a Select all walking it stops.
+        self.picked = Selection::default();
+        self.select_all = false;
+        self.held = None;
+        self.relayout();
+        if self.sorting() || self.walk || !self.then.is_empty() {
+            self.walk = true;
+            self.load_more(cx);
+        }
+        self.play_pending(false, cx);
+    }
+
+    /// Whether the rows can be fetched again now: with a remove or a move in the air, the list
+    /// would bring back what is on its way out.
+    fn settled(&self) -> bool {
+        !(self.removing || self.singles > 0 || self.moves.sending || self.resorting)
+    }
+
+    /// Collaboration was switched: the rows again, for who added each and which you may take out.
+    /// Quietly, as nobody asked for it: when it cannot be, the next visit has them.
+    fn reread(&mut self, cx: &mut Context<Self>) {
+        let (true, Page::Playlist(id)) = (self.settled(), &self.page) else { return };
+        self.sort_gen += 1;
+        let (st, id, ask, gen) = (self.state.clone(), id.clone(), self.fetched, self.sort_gen);
+        fetch(
+            cx,
+            async move {
+                limusic_core::pages::playlist(&st, id, ask.map(|a| a.0), ask.map(|a| a.1)).await
+            },
+            move |this, got, cx| match got {
+                Ok(fresh) if this.sort_gen == gen && this.settled() => {
+                    this.take_rows(fresh, cx);
+                    cx.notify();
+                }
+                Ok(_) => {}
+                Err(e) => tracing::warn!("playlist: rows not read again: {e}"),
+            },
+        );
+    }
+
     /// Pick a sort or a direction (`applySort`). YouTube owns the order of a list it offers a menu
     /// for, so the rows come back from it, the choice stored first on your own playlist so every
     /// other client follows it; the rest is ordered here, over the whole list.
@@ -1368,23 +1423,8 @@ impl DetailPage {
                         }
                         match got {
                             Ok(fresh) => {
-                                if let Some(Data::Playlist(p)) = &mut this.data {
-                                    p.items = fresh.items;
-                                    p.continuation = fresh.continuation;
-                                    p.sort_menu = fresh.sort_menu;
-                                }
                                 this.fetched = Some(ask);
-                                this.more_failed = false;
-                                // Ticks name places in the old list; a Select all walking it stops.
-                                this.picked = Selection::default();
-                                this.select_all = false;
-                                this.held = None;
-                                this.relayout();
-                                if this.sorting() || this.walk || !this.then.is_empty() {
-                                    this.walk = true;
-                                    this.load_more(cx);
-                                }
-                                this.play_pending(false, cx);
+                                this.take_rows(fresh, cx);
                             }
                             // The rows are still the old order, so the old sort is what they show.
                             Err(e) => {
@@ -1504,6 +1544,29 @@ impl DetailPage {
                 st.play_tracks(items, None, source, Some(name), shuffle, more, None).await
             })
         });
+    }
+
+    /// The artist's Shuffle over the songs of theirs this device has not played yet. A notice first:
+    /// the whole list is read before one plays.
+    fn play_unheard(&self, cx: &mut App) {
+        let Some(Data::Artist(a)) = &self.data else { return };
+        let (pid, shown) = (a.top_songs_id.clone(), a.top_songs.clone());
+        let (name, art) = (a.name.clone().unwrap_or_default(), self.art());
+        super::toast::info(cx, t("toasts.finding_unheard"));
+        let list = pid.clone();
+        nav::try_run_then(
+            cx,
+            move |st| async move {
+                Ok((None, limusic_core::pages::unheard_songs(&st, list, shown).await))
+            },
+            move |cx, songs| {
+                if songs.is_empty() {
+                    return super::toast::info(cx, tf("toasts.all_heard", &[("artist", &name)]));
+                }
+                super::queue::remember_art(&name, art, cx);
+                play_source((songs, pid, name, None), None, true, None, cx);
+            },
+        );
     }
 
     /// The page's header: the album's blurred cover, the playlist's backdrop or the artist's hero,
@@ -2287,7 +2350,7 @@ impl DetailPage {
         let more = more_button("artist-more", muted, cx, {
             let (block_id, block_name) = (id.clone(), name.clone());
             move |m, window, cx| {
-                let (shuffle, radio) = (this.clone(), this.clone());
+                let (shuffle, unheard, radio) = (this.clone(), this.clone(), this.clone());
                 let m = m
                     .item(
                         PopupMenuItem::new(t("common.shuffle"))
@@ -2295,6 +2358,14 @@ impl DetailPage {
                             .disabled(none)
                             .on_click(move |_: &ClickEvent, _, cx: &mut App| {
                                 let _ = shuffle.update(cx, |this, cx| this.play_artist(true, cx));
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new(t("artist.shuffle_unheard"))
+                            .icon(Icon::new(Hi("EarIcon")))
+                            .disabled(none)
+                            .on_click(move |_: &ClickEvent, _, cx: &mut App| {
+                                let _ = unheard.update(cx, |this, cx| this.play_unheard(cx));
                             }),
                     )
                     .item(
@@ -2478,7 +2549,7 @@ impl DetailPage {
             let this = cx.entity().downgrade();
             let opts = RowOpts {
                 index: Some(i),
-                active: self.now.as_deref() == Some(song.video_id.as_str()),
+                active: self.is_now(song, cx),
                 plays: true,
                 album: true,
                 ..Default::default()
@@ -2677,7 +2748,7 @@ impl DetailPage {
                                 RowOpts {
                                     index: Some(n),
                                     hide_thumb: album,
-                                    active: self.now.as_deref() == Some(song.video_id.as_str()),
+                                    active: self.is_now(song, cx),
                                     wide: window.viewport_size().width >= px(1024.),
                                     select: pick,
                                     columns: cells,

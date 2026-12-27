@@ -591,6 +591,44 @@ fn remember(state: &AppState, key: &str, (tier, pick, candidates): &Answer, manu
     );
 }
 
+/// The song a music video is of, found by search: a sure match only, and never another video. Kept
+/// like an import's answers, so a playlist played again asks nothing. A failed search is `None` too,
+/// and asked again next time.
+pub(crate) async fn song_of(state: &AppState, video: &SongItem) -> Option<SongItem> {
+    let key = format!("video:{}", video.video_id);
+    let (tier, song, _) = match cached(state, &key) {
+        Some(answer) => answer,
+        None => {
+            let src = track_of(video);
+            let client = metadata_client(state).ok()?;
+            let songs = state.it.search_songs(client, &query(&src), false).await.ok()?;
+            let answer = best(&src, songs.items);
+            remember(state, &key, &answer, false);
+            answer
+        }
+    };
+    song.filter(|s| tier == Tier::Matched && !s.is_video)
+}
+
+/// What a music video's row says about its song. Not its length: a video has an intro of its own.
+fn track_of(video: &SongItem) -> SourceTrack {
+    let artist = crate::lastfm::primary_artist(&video.artists, false, &video.artist_runs);
+    // "Artist - Song (Official Video)", as some channels title theirs.
+    let title = match crate::lastfm::split_title(&video.title) {
+        Some((before, song)) if norm(&before) == norm(&artist) => song,
+        _ => video.title.clone(),
+    };
+    SourceTrack { title, artists: vec![artist], ..Default::default() }
+}
+
+fn best(src: &SourceTrack, songs: Vec<SongItem>) -> Answer {
+    let mut ranked = Vec::new();
+    rank(src, songs, &mut ranked);
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+    ranked.truncate(6);
+    classify(ranked)
+}
+
 // --- the job -------------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -2089,11 +2127,31 @@ mod tests {
 
     /// The candidate `src` would pick out of `cands`, and its tier.
     fn best(src: &SourceTrack, cands: Vec<SongItem>) -> (Tier, Option<String>) {
-        let mut ranked = Vec::new();
-        rank(src, cands, &mut ranked);
-        ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let (tier, pick, _) = classify(ranked);
+        let (tier, pick, _) = super::best(src, cands);
         (tier, pick.map(|p| p.video_id))
+    }
+
+    #[test]
+    fn a_music_video_finds_its_song_and_nothing_near_it() {
+        let songs = || {
+            vec![
+                song("cover", "Paper Boats", "The Attic Set", None, "3:18"),
+                song("live", "Paper Boats (Live)", "Nora Vale", None, "4:40"),
+                song("song", "Paper Boats", "Nora Vale", Some("Harbour"), "3:20"),
+            ]
+        };
+        let of = |title: &str, artists: &str| {
+            best(&track_of(&song("v", title, artists, None, "4:05")), songs())
+        };
+        let found = (Tier::Matched, Some("song".to_owned()));
+        assert_eq!(of("Paper Boats (Official Music Video)", "Nora Vale"), found);
+        assert_eq!(of("Nora Vale - Paper Boats (Official HD Video) [4K]", "Nora Vale"), found);
+        assert_eq!(of("Nora Vale \u{2013} Paper Boats (Official Video)", "Nora Vale"), found);
+        assert_eq!(of("Paper Boats", "Nora Vale, Someone Else"), found);
+        assert_eq!(of("Paper Boats (Live)", "Nora Vale").1.as_deref(), Some("live"));
+        // Someone's own upload, and a video of another song: they stay the video.
+        assert_ne!(of("Paper Boats piano", "pianoroom88").0, Tier::Matched);
+        assert_ne!(of("Glass Town (Official Video)", "Nora Vale").0, Tier::Matched);
     }
 
     #[test]

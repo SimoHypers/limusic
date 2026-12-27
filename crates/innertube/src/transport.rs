@@ -59,7 +59,7 @@ pub enum Error {
     Json(#[from] serde_json::Error),
     #[error("visitorData not found in sw.js_data")]
     VisitorDataNotFound,
-    #[error("Your YouTube Music session expired — open the account menu and sign in again.")]
+    #[error("Your YouTube Music session expired. Open the account menu and sign in again.")]
     SessionExpired,
     #[error("This track is already in the playlist.")]
     AlreadyInPlaylist,

@@ -12,7 +12,7 @@ use std::ops::Range as Span;
 
 use gpui::{
     div, prelude::*, px, uniform_list, Anchor, AnyElement, App, ClickEvent, Context, Div,
-    FontWeight, Hsla, MouseButton, MouseDownEvent, SharedString, Window,
+    FontWeight, Hsla, MouseButton, MouseDownEvent, ScrollEvent, SharedString, Window,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, Textarea};
@@ -30,6 +30,8 @@ use crate::ui::widgets::{self, button, ghost, icon, icon_button};
 
 const ROW_H: f32 = 34.;
 const SHEET_W: f32 = 300.;
+/// The dock at its lowest. With more than this below the window, the Tap button is out of sight.
+const DOCK_H: f32 = 112.;
 /// The page is at least this wide when the sheet of lines shows beside the stage.
 const SHEET_FROM: f32 = 1000.;
 
@@ -319,14 +321,25 @@ impl Editor {
             .child(div().text_sm().text_color(muted).child(t("lyrics_editor.start_lead")))
             .child(steps);
         if let Some(r) = &self.rejection {
-            let body = match &r.reason {
-                Some(reason) => tf("lyrics_editor.rejected_reason", &[("reason", reason)]),
-                None => t("lyrics_editor.rejected_no_reason"),
+            let (title, body, tone) = match &r.reason {
+                _ if r.stale => {
+                    (t("lyrics_editor.beaten_title"), t("lyrics_editor.beaten"), theme.primary)
+                }
+                Some(reason) => (
+                    t("lyrics_editor.rejected_title"),
+                    tf("lyrics_editor.rejected_reason", &[("reason", reason)]),
+                    theme.warning,
+                ),
+                None => (
+                    t("lyrics_editor.rejected_title"),
+                    t("lyrics_editor.rejected_no_reason"),
+                    theme.warning,
+                ),
             };
             col = col.child(notice(
-                t("lyrics_editor.rejected_title"),
+                title,
                 Some(body),
-                theme.warning,
+                tone,
                 vec![small(button("reopen").outline().label(t("lyrics_editor.rejected_open")))
                     .on_click(cx.listener(|this, _, _, cx| this.reopen(cx)))
                     .into_any_element()],
@@ -686,6 +699,7 @@ impl Editor {
             div()
                 .id("studio-main")
                 .overflow_y_scroll()
+                .track_scroll(&self.column)
                 .flex_1()
                 .min_w_0()
                 .flex()
@@ -887,11 +901,7 @@ impl Editor {
                         }),
                 )
                 .flex_none()
-                .on_click(
-                    cx.listener(move |this, _, window, cx| {
-                        this.set_preview(!preview_on, window, cx)
-                    }),
-                ),
+                .on_click(cx.listener(move |this, _, _, cx| this.set_preview(!preview_on, cx))),
             )
             .child(
                 small(
@@ -990,7 +1000,7 @@ impl Editor {
                     small(
                         button("ready-preview").outline().label(t("lyrics_editor.ready_preview")),
                     )
-                    .on_click(cx.listener(|this, _, window, cx| this.set_preview(true, window, cx)))
+                    .on_click(cx.listener(|this, _, _, cx| this.set_preview(true, cx)))
                     .into_any_element(),
                     small(button("ready-send").primary().label(t(if self.fixing.is_some() {
                         "review.approve_fixes"
@@ -1237,6 +1247,18 @@ impl Editor {
             .child(toolbar)
             .child(
                 div()
+                    .id("stage-lines")
+                    // The wheel goes through the lines as the arrow keys do (#1013), and leaves
+                    // the page where it is. In a window so short that the dock is off the bottom
+                    // it scrolls there: the stage is nearly all there is to scroll from.
+                    .on_scroll(cx.listener(|this, ev: &ScrollEvent, window, cx| {
+                        if this.column.max_offset().y > px(DOCK_H) {
+                            return;
+                        }
+                        cx.stop_propagation();
+                        let up = crate::ui::bar::wheel_steps(&mut this.wheel, ev, window);
+                        this.wheel_lines(up, cx);
+                    }))
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -1616,6 +1638,7 @@ impl Editor {
                         .label(t("lyrics_editor.next_line")),
                 )
                 .flex_none()
+                .tooltip(t("lyrics_editor.next_line_hint"))
                 .disabled(self.cur + 1 >= n)
                 .on_click(cx.listener(|this, _, _, cx| this.select(this.cur + 1, true, cx))),
             )

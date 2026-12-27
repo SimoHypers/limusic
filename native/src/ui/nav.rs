@@ -161,6 +161,7 @@ pub struct Ui {
     pub playback: Entity<crate::model::Playback>,
     pub queue: Entity<crate::model::Queue>,
     pub library: Entity<crate::model::Library>,
+    pub lyrics: Entity<crate::model::NowLyrics>,
     pub nav: Entity<Nav>,
     pub panels: Entity<Panels>,
     pub hover: Entity<super::hover::HoverLayer>,

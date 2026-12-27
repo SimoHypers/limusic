@@ -777,7 +777,7 @@ fn apply_rule(re: &regex::Regex, field: &str, replace: &str, r: &mut Resolved) -
 
 /// "Artist - Song" out of a video title: the first dash with spaces around it (hyphen, en or em
 /// dash) and text on both sides.
-fn split_title(title: &str) -> Option<(String, String)> {
+pub(crate) fn split_title(title: &str) -> Option<(String, String)> {
     let (at, sep) =
         [" - ", " – ", " — "].iter().filter_map(|s| title.find(s).map(|i| (i, *s))).min()?;
     let (artist, song) = (title[..at].trim(), title[at + sep.len()..].trim());
@@ -800,7 +800,7 @@ fn split_title(title: &str) -> Option<(String, String)> {
 /// them. "feat." needs no handling, YouTube Music puts features in the track title, which is also
 /// where Last.fm wants them.
 // ponytail: separator scan. A real credit parser only if users report bylines it gets wrong.
-fn primary_artist(artists: &str, strict: bool, runs: &[ArtistRun]) -> String {
+pub(crate) fn primary_artist(artists: &str, strict: bool, runs: &[ArtistRun]) -> String {
     let mut cuts = vec![","];
     if strict {
         cuts.push("&");
@@ -991,7 +991,7 @@ pub async fn connect(state: Arc<AppState>) -> Result<(), String> {
                 }
             }
         }
-        emit_state(&state.app, false, None, Some("Last.fm authorization timed out — try again"));
+        emit_state(&state.app, false, None, Some("Last.fm authorization timed out. Try again."));
     });
     Ok(())
 }
@@ -1008,6 +1008,22 @@ pub fn status(state: &AppState) -> serde_json::Value {
     let key = state.db.get_setting("lastfm_session_key").filter(|s| !s.is_empty());
     let username = state.db.get_setting("lastfm_username").filter(|s| !s.is_empty());
     serde_json::json!({ "connected": key.is_some(), "username": username })
+}
+
+/// Whether what plays is sent anywhere: an account is connected, here or on ListenBrainz, and
+/// scrobbling is on. Read each time a song's menu opens, so of the config only that field: one with
+/// an import's edits is megabytes.
+pub fn scrobbling(state: &AppState) -> bool {
+    #[derive(serde::Deserialize)]
+    struct On {
+        enabled: Option<bool>,
+    }
+    let get = |key: &str| state.db.get_setting(key).filter(|v| !v.is_empty());
+    let on = || {
+        let cfg = get("lastfm_config").and_then(|c| serde_json::from_str::<On>(&c).ok());
+        cfg.and_then(|c| c.enabled).unwrap_or(true)
+    };
+    (get("lastfm_session_key").is_some() || get("listenbrainz_token").is_some()) && on()
 }
 
 /// The connected user's public profile, for the Scrobbling tab's account card. `None` when nobody

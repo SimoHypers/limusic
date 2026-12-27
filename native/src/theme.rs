@@ -239,16 +239,175 @@ fn color(value: &str, vars: &Vars) -> Option<Hsla> {
     Some(alpha(oklch(l, c, h), a))
 }
 
-/// Material You's seed from a colour (red, green and blue 0..1): its OKLCH hue, and the chroma its
-/// primary is drawn at against the preset's own (`m3Seed`, `hexToOklch`). A grey keeps the violet.
-pub fn m3_seed([r, g, b]: [f32; 3]) -> (f32, f32) {
+/// A colour (red, green and blue 0..1) in OKLab: lightness, and its two axes of hue.
+fn oklab([r, g, b]: [f32; 3]) -> [f32; 3] {
     let lin = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
     let (r, g, b) = (lin(r), lin(g), lin(b));
     let l = (0.412_221_47 * r + 0.536_332_55 * g + 0.051_445_99 * b).cbrt();
     let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
     let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
-    let ok_a = 1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s;
-    let ok_b = 0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s;
+    [
+        0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
+        1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+        0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
+    ]
+}
+
+/// A wallpaper palette's colours by token name (`background`, `primary`), for one mode.
+type Paper = HashMap<String, Hsla>;
+
+/// The palette Matugen, wallust or pywal made from the wallpaper, light then dark, while the
+/// switch is on and its file has one (`ui::wallpaper`). It wins over the preset, the accent and the
+/// artwork.
+static PAPER: RwLock<Option<[Paper; 2]>> = RwLock::new(None);
+
+/// Draw the app in the palette `css` holds, or in the theme's own colours with None. False when
+/// there is no colour in it. The caller applies the theme again.
+pub fn set_paper(css: Option<&str>) -> bool {
+    let paper = css.map(read_paper).filter(|p| p.iter().any(|mode| !mode.is_empty()));
+    let any = paper.is_some();
+    *PAPER.write().unwrap() = paper;
+    any
+}
+
+/// Whether a wallpaper palette colours the app now.
+pub fn has_paper() -> bool {
+    PAPER.read().unwrap().is_some()
+}
+
+/// The palette's colours in `css`: the custom properties of its `html.matugen-theme` rules, for
+/// both modes, and of its `.dark` ones, for dark. Any tool or hand can write the file, so whatever
+/// does not read as a colour is left out and the preset's own shows there.
+fn read_paper(css: &str) -> [Paper; 2] {
+    let mut css = css.to_owned();
+    while let Some(from) = css.find("/*") {
+        let to = css[from..].find("*/").map_or(css.len(), |n| from + n + 2);
+        css.replace_range(from..to, " ");
+    }
+    let (mut light, mut dark, mut dark_only) = (Vec::new(), Vec::new(), Vec::new());
+    for rule in css.split('}') {
+        let Some((head, body)) = rule.rsplit_once('{') else { continue };
+        let tokens = || {
+            body.split(';').filter_map(|line| {
+                let (name, value) = line.trim().strip_prefix("--")?.split_once(':')?;
+                Some((name.trim(), value.trim()))
+            })
+        };
+        for selector in head.rsplit('{').next().unwrap_or(head).split(',') {
+            if !selector.contains(".matugen-theme") {
+                continue;
+            }
+            if selector.contains(":not(.dark)") {
+                light.extend(tokens());
+            } else if selector.contains(".dark") {
+                dark_only.extend(tokens());
+            } else {
+                light.extend(tokens());
+                dark.extend(tokens());
+            }
+        }
+    }
+    dark.extend(dark_only);
+    [light, dark].map(|tokens| {
+        let read = |(name, value): &(&str, &str)| {
+            Some(((*name).to_owned(), css_color(value, &tokens, 0)?))
+        };
+        tokens.iter().filter_map(read).collect()
+    })
+}
+
+/// A colour as the palette tools write one: `#rgb` to `#rrggbbaa`, `rgb()`, `oklch()`, a
+/// `color-mix()` of two (mixed in OKLab, whichever space it names) or another token.
+fn css_color(value: &str, tokens: &[(&str, &str)], depth: u8) -> Option<Hsla> {
+    let value = value.trim();
+    // Tokens that name each other in a ring end here.
+    if depth > 8 {
+        return None;
+    }
+    let args = |name: &str| value.strip_prefix(name)?.strip_suffix(')');
+    if let Some(name) = args("var(--") {
+        let (_, value) = tokens.iter().rev().find(|(n, _)| *n == name.trim())?;
+        return css_color(value, tokens, depth + 1);
+    }
+    if let Some(mix) = args("color-mix(") {
+        let [_, a, b] = commas(mix)[..] else { return None };
+        // `<colour> 30%`, `30% <colour>` or the colour alone.
+        let part = |s: &str| {
+            let percent = |w: &&str| w.strip_suffix('%').and_then(|p| p.parse::<f32>().ok());
+            let parts = words(s);
+            let share = parts.iter().find_map(percent);
+            let colour = parts.iter().find(|w| percent(w).is_none())?;
+            Some((css_color(colour, tokens, depth + 1)?, share.map(|p| p / 100.)))
+        };
+        let ((a, x), (b, y)) = (part(a)?, part(b)?);
+        let (x, y) = match (x, y) {
+            (Some(x), Some(y)) if x + y <= 0. => return None,
+            (Some(x), Some(y)) => (x, y),
+            (Some(x), None) => (x, 1. - x),
+            (None, Some(y)) => (1. - y, y),
+            (None, None) => (0.5, 0.5),
+        };
+        let t = (y / (x + y)).clamp(0., 1.);
+        // Shares short of 100% leave the rest see-through.
+        let whole = (x + y).min(1.);
+        let lab = |c: Hsla| {
+            let c = gpui::Rgba::from(c);
+            oklab([c.r, c.g, c.b])
+        };
+        let (p, q) = (lab(a), lab(b));
+        // Each weighs as much as it shows, so a clear black doesn't grey the other.
+        let (pa, qa) = (a.a * (1. - t), b.a * t);
+        let all = (pa + qa).max(f32::EPSILON);
+        let [l, u, v] = [0, 1, 2].map(|i| (p[i] * pa + q[i] * qa) / all);
+        let hue = v.atan2(u).to_degrees().rem_euclid(360.);
+        return Some(alpha(oklch(l, u.hypot(v), hue), (pa + qa) * whole));
+    }
+    if let Some(parts) = args("rgb(").or_else(|| args("rgba(")) {
+        let n: Vec<f32> = parts
+            .split(|c: char| c == ',' || c == '/' || c.is_whitespace())
+            .filter(|p| !p.is_empty())
+            .enumerate()
+            .map(|(i, p)| match p.strip_suffix('%') {
+                Some(p) => p.parse::<f32>().ok().map(|p| p / 100.),
+                None => p.parse::<f32>().ok().map(|p| if i < 3 { p / 255. } else { p }),
+            })
+            .collect::<Option<_>>()?;
+        let (rgb, a) = match n[..] {
+            [r, g, b] => ([r, g, b], 1.),
+            [r, g, b, a] => ([r, g, b], a),
+            _ => return None,
+        };
+        let [r, g, b] = rgb.map(|v| v.clamp(0., 1.));
+        return Some(gpui::Rgba { r, g, b, a: a.clamp(0., 1.) }.into());
+    }
+    if value.starts_with('#') {
+        return gpui::Rgba::try_from(value).ok().map(Hsla::from);
+    }
+    color(value, &Vars { tokens: &[], set: &[] })
+}
+
+/// `s` split on the commas outside its parentheses.
+fn commas(s: &str) -> Vec<&str> {
+    let (mut out, mut depth, mut start) = (Vec::new(), 0, 0);
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(&s[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&s[start..]);
+    out
+}
+
+/// Material You's seed from a colour (red, green and blue 0..1): its OKLCH hue, and the chroma its
+/// primary is drawn at against the preset's own (`m3Seed`, `hexToOklch`). A grey keeps the violet.
+pub fn m3_seed([r, g, b]: [f32; 3]) -> (f32, f32) {
+    let [_, ok_a, ok_b] = oklab([r, g, b]);
     let c = ok_a.hypot(ok_b);
     let h = if c < 0.004 { 294. } else { ok_b.atan2(ok_a).to_degrees().rem_euclid(360.) };
     (h, (c / 0.1305).clamp(0.15, 1.35))
@@ -578,6 +737,32 @@ pub struct Palette {
     pub heading: SharedString,
 }
 
+impl Palette {
+    /// These colours under the wallpaper's, while it has the app (`set_paper`).
+    pub fn over_paper(mut self, dark: bool) -> Self {
+        let paper = PAPER.read().unwrap();
+        let Some(paper) = paper.as_ref().map(|p| &p[usize::from(dark)]) else { return self };
+        for (field, name) in [
+            (&mut self.background, "background"),
+            (&mut self.foreground, "foreground"),
+            (&mut self.card, "card"),
+            (&mut self.muted, "muted"),
+            (&mut self.muted_foreground, "muted-foreground"),
+            (&mut self.primary, "primary"),
+            (&mut self.primary_foreground, "primary-foreground"),
+            (&mut self.border, "border"),
+            (&mut self.sidebar, "sidebar"),
+            (&mut self.sidebar_accent, "sidebar-accent"),
+            (&mut self.sidebar_border, "sidebar-border"),
+        ] {
+            if let Some(c) = paper.get(name) {
+                *field = *c;
+            }
+        }
+        self
+    }
+}
+
 pub fn palette(preset: &str, dark: bool, custom: &Custom) -> Palette {
     let all = tokens(preset, dark);
     let get = |name: &str| all.iter().rev().find(|(n, _)| *n == name).map(|(_, v)| *v);
@@ -769,8 +954,21 @@ fn family(name: &str) -> Option<SharedString> {
 /// Draw everything in `preset`, light or dark. An unknown preset is the default one.
 pub fn apply(preset: &str, dark: bool, cx: &mut App) {
     let preset = PRESETS.iter().find(|(id, _)| *id == preset).map_or("default", |(id, _)| id);
-    let custom = custom();
-    let art = *ART.read().unwrap();
+    let mut custom = custom();
+    let mut art = *ART.read().unwrap();
+    let paper = PAPER.read().unwrap();
+    let paper = paper.as_ref().map(|p| &p[usize::from(dark)]);
+    let mut dark = dark;
+    if let Some(paper) = paper {
+        // The wallpaper's palette brings its own accent.
+        (art, custom.accent) = (None, None);
+        // wallust and pywal make one palette for both modes: what is drawn from the mode (inputs,
+        // button hovers) goes by how dark it is, whichever mode the app is set to.
+        if let Some(bg) = paper.get("background") {
+            let bg = gpui::Rgba::from(*bg);
+            dark = brightness([bg.r, bg.g, bg.b]) < 0.5;
+        }
+    }
     // AMOLED stays black in light mode, so the artwork's fills and accent stay in the dark band.
     let art_dark = dark || preset == "amoled";
     // Material You takes the artwork as its seed instead (`setArtVars`): no fills, no accent.
@@ -784,7 +982,10 @@ pub fn apply(preset: &str, dark: bool, cx: &mut App) {
     let get = |name: &str| all.iter().rev().find(|(n, _)| *n == name).map(|(_, v)| *v);
     let set = inline(preset, get("hue").and_then(|h| h.parse().ok()), &custom, art);
     let vars = Vars { tokens: &all, set: &set };
-    let c = |name: &str| vars.color(name).unwrap_or_default();
+    let c = |name: &str| {
+        let own = paper.and_then(|p| p.get(name)).copied();
+        own.or_else(|| vars.color(name)).unwrap_or_default()
+    };
 
     RADIUS.store((rem(&get, &custom) * 16.).to_bits(), Ordering::Relaxed);
     let (sans, heading) = faces(&get, &custom);
@@ -912,6 +1113,64 @@ fn hex(c: Hsla) -> SharedString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The three templates in docs/, filled in as their tools would: every token they write is read,
+    /// and the app has a colour for each.
+    #[test]
+    fn the_palette_templates_read_back() {
+        let fill = |css: &str, open: &str, close: &str| {
+            let (mut out, mut rest) = (String::new(), css);
+            while let Some((before, after)) = rest.split_once(open) {
+                let (name, after) = after.split_once(close).unwrap();
+                let dark = !name.contains("light");
+                let (page, ink) =
+                    if dark { ("#101418", "#e0e2e8") } else { ("#f8f9ff", "#181c20") };
+                let ground = name.contains("background") && !name.contains("on_");
+                out += before;
+                out += if ground { page } else { ink };
+                rest = after;
+            }
+            out + rest
+        };
+        let matugen = fill(include_str!("../../docs/matugen-template.css"), "{{", "}}");
+        let wallust = fill(include_str!("../../docs/wallust-template.css"), "{{", "}}");
+        let pywal = include_str!("../../docs/pywal-template.css");
+        let pywal = pywal.replace("{{", "\u{1}").replace("}}", "\u{2}");
+        let pywal = fill(&pywal, "{", "}").replace('\u{1}', "{").replace('\u{2}', "}");
+        for (css, modes) in [(matugen, 2), (wallust, 1), (pywal, 1)] {
+            let written = css.lines().filter(|l| l.trim().starts_with("--")).count() / modes;
+            let [light, dark] = read_paper(&css);
+            assert_eq!((light.len(), dark.len()), (written, written));
+            let page = |p: &Paper| p["background"].l;
+            assert!(page(&dark) < 0.2);
+            assert_eq!(page(&light) > 0.8, modes == 2);
+            assert!(dark["muted-foreground"].l > 0.5);
+        }
+    }
+
+    #[test]
+    fn a_palette_file_keeps_only_the_colours_it_can_read() {
+        let css = "html.matugen-theme { /* --a: #fff; */ --primary: rgb(255 0 0 / 50%); --ring: \
+                   var(--primary); --card: oklch(1 0 0); --muted: hotpink; --a: var(--b); --b: \
+                   var(--a) } body { --border: #000 } html.matugen-theme.dark{--ring:#0f0}";
+        let [light, dark] = read_paper(css);
+        let mut names: Vec<&str> = light.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["card", "primary", "ring"]);
+        assert_eq!(light["ring"], light["primary"]);
+        assert!((light["primary"].a - 0.5).abs() < 0.01);
+        assert!((dark["ring"].h - 1. / 3.).abs() < 0.01, "{:?}", dark["ring"]);
+        // A mix lands between the two, nearer the bigger share.
+        let mix = css_color("color-mix(in oklab, #fff 25%, #000)", &[], 0).unwrap();
+        assert!(mix.s < 0.02 && (0.1..0.3).contains(&mix.l), "{mix:?}");
+        let read = |css| css_color(css, &[], 0).unwrap();
+        let clear = read("color-mix(in oklab, rgb(100% 100% 100%), rgba(0, 0, 0, 0))");
+        assert!(clear.l > 0.98 && (clear.a - 0.5).abs() < 0.01, "{clear:?}");
+        assert!((read("color-mix(in oklab, #fff 10%, #000 10%)").a - 0.2).abs() < 0.01);
+        assert!(!["", "nonsense", "{", "--x: 1"]
+            .iter()
+            .any(|css| { read_paper(css).iter().any(|mode| !mode.is_empty()) }));
+    }
 
     #[test]
     fn a_font_file_is_named_by_its_family() {
