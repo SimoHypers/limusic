@@ -10,11 +10,10 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
-use std::time::Duration;
 
 use gpui::{
     canvas, div, point, prelude::*, px, AnyElement, App, Context, DragMoveEvent, HitboxBehavior,
-    Pixels, Point, Task, TouchDragEvent, TouchPhase, WeakEntity, Window,
+    Pixels, Point, TouchDragEvent, TouchPhase, WeakEntity, Window,
 };
 use limusic_core::state::is_local_playlist;
 use limusic_core::writes;
@@ -22,12 +21,12 @@ use limusic_core::writes;
 use super::{sort, Data, DetailPage, Page, Row, Then};
 use crate::i18n::{t, tf};
 use crate::ui::sidebar::Dragged;
-use crate::ui::{nav, queue, toast};
+use crate::ui::{motion, nav, queue, toast};
 
-/// How close to the list's top or bottom a held row pulls it along, and how far a frame scrolls it
-/// at the very edge.
+/// How close to the list's top or bottom a held row pulls it along, and how fast at the very
+/// edge, in pixels a second.
 const EDGE: f32 = 56.;
-const PULL: f32 = 18.;
+const PULL: f32 = 1100.;
 /// The column header pinned over the top of the list.
 pub(super) const PINNED: f32 = 40.;
 /// A pen or a finger that travelled no further than this tapped the row.
@@ -57,8 +56,6 @@ pub(super) struct Held {
     pub(super) slot: Option<usize>,
     /// By a pen or a finger: GPUI draws no card for those, so the page does.
     pub(super) touch: bool,
-    /// Scrolls the list while the pointer rests at its edge; stops with the drag.
-    _pull: Task<()>,
 }
 
 /// `n` places with the `moving` ones taken out and put back together in front of place `before`
@@ -72,7 +69,7 @@ fn reordered(n: usize, moving: &BTreeSet<usize>, before: usize) -> Option<Vec<us
     (order.len() == n && order.iter().enumerate().any(|(at, &i)| at != i)).then_some(order)
 }
 
-/// How far to scroll this frame for a row held at `y`: nothing between the edges, faster the closer
+/// How fast to scroll for a row held at `y`: nothing between the edges, faster the closer
 /// it is to one, and at full speed past it.
 fn pull(y: f32, top: f32, bottom: f32) -> f32 {
     let up = ((top + EDGE - y) / EDGE).clamp(0., 1.);
@@ -114,16 +111,16 @@ impl DetailPage {
         rows: BTreeSet<usize>,
         at: Point<Pixels>,
         touch: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let _pull = cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_millis(16)).await;
-            if this.update(cx, |this, cx| this.pull_list(cx)).is_err() {
-                break;
-            }
+        // The pointer may rest at an edge, so the list is pulled each frame until the drag ends.
+        let this = cx.weak_entity();
+        motion::each_frame(window, move |dt, _, cx| {
+            this.update(cx, |this, cx| this.pull_list(dt, cx)).unwrap_or(false)
         });
         self.glide = None;
-        self.held = Some(Held { rows, at, slot: None, touch, _pull });
+        self.held = Some(Held { rows, at, slot: None, touch });
         cx.notify();
     }
 
@@ -173,34 +170,40 @@ impl DetailPage {
         }
     }
 
-    /// Scrolls the list while a held row is at its edge.
-    fn pull_list(&mut self, cx: &mut Context<Self>) {
-        let Some(at) = self.held.as_ref().map(|h| h.at) else { return };
+    /// Scrolls the list while a held row is at its edge. False once none is held.
+    fn pull_list(&mut self, dt: f32, cx: &mut Context<Self>) -> bool {
+        let Some(at) = self.held.as_ref().map(|h| h.at) else { return false };
         let view = self.list.viewport_bounds();
         if at.x < view.left() || at.x > view.right() {
-            return;
+            return true;
         }
         let bottom = view.bottom() - px(crate::ui::foot(cx));
-        let step = pull(f32::from(at.y), f32::from(view.top()) + PINNED, f32::from(bottom));
-        if step == 0. {
-            return;
+        let speed = pull(f32::from(at.y), f32::from(view.top()) + PINNED, f32::from(bottom));
+        if speed == 0. {
+            return true;
         }
-        self.list.scroll_by(px(step));
+        self.list.scroll_by(px(speed * dt));
         // The footer is laid out, so the end is near: only a wheel asks for the next page by itself.
         if self.list.bounds_for_item(self.rows.len() - 1).is_some() {
             self.load_more(cx);
         }
         self.hold_at(at, cx);
         cx.notify();
+        true
     }
 
     /// Songs are dragged somewhere in the window.
-    pub(super) fn drag_moved(&mut self, ev: &DragMoveEvent<Dragged>, cx: &mut Context<Self>) {
+    pub(super) fn drag_moved(
+        &mut self,
+        ev: &DragMoveEvent<Dragged>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let at = ev.event.position;
         if self.held.is_none() && self.movable {
             let handle = ev.drag(cx).song.set_video_id.clone();
             let Some(rows) = handle.and_then(|h| self.lifted(&h)) else { return };
-            self.hold(rows, at, false, cx);
+            self.hold(rows, at, false, window, cx);
         }
         self.hold_at(at, cx);
     }
@@ -434,7 +437,8 @@ pub(super) fn touch_layer(page: WeakEntity<DetailPage>) -> impl IntoElement {
                         let Some(rows) = rows else { return };
                         window.prevent_default();
                         cx.stop_propagation();
-                        let _ = page.update(cx, |p, cx| p.hold(rows, ev.position, true, cx));
+                        let _ =
+                            page.update(cx, |p, cx| p.hold(rows, ev.position, true, window, cx));
                     }
                     _ if !ours => {}
                     TouchPhase::Moved => {

@@ -72,7 +72,16 @@ impl Wave {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
-        crate::model::on_tick(&playback, cx, |_, cx| cx.notify()).detach();
+        crate::model::on_tick(&playback, cx, |this, cx| {
+            // The tick draws a frame for the times beside it, so the wave moves in that one. One
+            // stepped and not drawn yet has a frame coming.
+            if !this.ticking {
+                cx.notify();
+            } else if this.drawn {
+                this.run(cx);
+            }
+        })
+        .detach();
         cx.observe(&seek, |this, _, cx| {
             if this.held {
                 cx.notify()
@@ -105,16 +114,29 @@ impl Wave {
         self.playback.read(cx).playing && !motion::still(cx)
     }
 
-    fn steer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn steer(&mut self, cx: &mut Context<Self>) {
         if self.ticking || !(self.waves(cx) || self.amp > 0.) {
             return;
         }
         self.ticking = true;
         self.last = Instant::now();
-        self.clock = Some(cx.spawn_in(window, async move |this, cx| loop {
-            let Ok(Some(wait)) = this.update(cx, |this, cx| this.step(cx)) else { break };
-            cx.background_executor().timer(wait).await;
-        }));
+        let me = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = me.update(cx, |this, cx| this.run(cx));
+        });
+    }
+
+    /// Steps now, and runs the clock on from here.
+    fn run(&mut self, cx: &mut Context<Self>) {
+        self.clock = self.step(cx).map(|mut wait| {
+            cx.spawn(async move |this, cx| loop {
+                cx.background_executor().timer(wait).await;
+                match this.update(cx, |this, cx| this.step(cx)) {
+                    Ok(Some(next)) => wait = next,
+                    _ => break,
+                }
+            })
+        });
     }
 
     /// One frame of the clock: the swell and the travel. How long until the next, or none when
@@ -133,6 +155,7 @@ impl Wave {
             self.phase = (self.phase + dt / PERIOD * TAU) % TAU;
         }
         cx.notify();
+        self.playback.update(cx, |_, cx| cx.emit(crate::model::Beat));
         if target == 0. && self.amp == 0. {
             self.ticking = false;
             return None;
@@ -153,7 +176,7 @@ fn swell(amp: f32, target: f32, dt: f32) -> f32 {
 impl Render for Wave {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.drawn = true;
-        self.steer(window, cx);
+        self.steer(cx);
         let pb = self.playback.read(cx);
         let can_seek = pb.duration > 0. && !pb.live;
         // Held, the thumb is where it is dragged; else where the song is, run on between mpv's

@@ -18,15 +18,16 @@ use innertube::SongItem;
 
 use super::widgets::cover_src;
 use super::{hover, motion, room};
-use crate::model::Playback;
+use crate::model::{Beat, Playback};
 
 /// The header's height (`h-[30rem]`) and the part the cover's light fills (`bottom-16`).
 pub const HERO_H: f32 = 480.;
 const HERO_ART: f32 = 416.;
 /// How fast the light scrolls against the page.
 const PARALLAX: f32 = 0.5;
-/// How often the light moves while it drifts. Its pools move under 2px a step at this rate, which
-/// over edges this soft shows no steps, and each step redraws the shell (D23): 10 a second, not 60.
+/// About how often the light moves while it drifts, in the frames the seek bar draws anyway
+/// ([`Beat`]). Its pools move under 2px a step at this rate, which over edges this soft shows no
+/// steps, and each step redraws the shell (D23): 10 a second, not 60.
 const TICK: Duration = Duration::from_millis(100);
 /// A song change's crossfade.
 const FADE: Duration = Duration::from_millis(1200);
@@ -65,8 +66,8 @@ pub struct Sky {
     /// Seconds the light has drifted: it moves only while music plays, and resumes where it stopped.
     clock: f32,
     at: Instant,
-    /// A tick is on its way.
-    queued: bool,
+    /// It drifts, so the song's next [`Beat`] draws it again.
+    drifting: bool,
     /// Pictures let go of, dropped a frame later: the hover layer may still draw them this frame.
     spent: Vec<Arc<RenderImage>>,
     /// The light takes the playing cover's colours (Edit Home); off, the theme's own light.
@@ -91,6 +92,13 @@ impl Sky {
             }
         })
         .detach();
+        cx.subscribe(playback, |this, _, _: &Beat, cx| {
+            if this.drifting && this.at.elapsed() > TICK / 2 {
+                this.drifting = false;
+                cx.notify();
+            }
+        })
+        .detach();
         let pb = playback.read(cx);
         Sky {
             list,
@@ -102,7 +110,7 @@ impl Sky {
             veil: None,
             clock: 0.,
             at: Instant::now(),
-            queued: false,
+            drifting: false,
             spent: Vec::new(),
             cover,
         }
@@ -206,19 +214,8 @@ impl Render for Sky {
         if drifting {
             // At most two ticks' worth: a window that slept does not leap.
             self.clock += now.duration_since(self.at).min(TICK * 2).as_secs_f32();
-            if !self.queued {
-                self.queued = true;
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(TICK).await;
-                    let _ = this.update(cx, |s, cx| {
-                        s.queued = false;
-                        cx.notify();
-                    });
-                })
-                .detach();
-            }
         }
-        self.at = now;
+        (self.at, self.drifting) = (now, drifting);
 
         let clock = self.clock;
         let list = self.list.clone();
