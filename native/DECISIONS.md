@@ -3605,7 +3605,8 @@ that one row (`place::opening`), so nothing passes bounds around.
 **The screen goes with the spot:** macOS counts a window's spot from its own screen's corner and Windows needs to be told the screen, or the
 window falls back to the main one. Without it a window on a second screen also came back from the tray on the first.
 **When it can't:** a window whose middle is on no screen any more opens centered on the main one (#459); one too big for its screen is shrunk to it
-(#984). A fullscreen window comes back as a plain one. Wayland tells no window its spot, so there it is the size and the maximized state.
+(#984). One whose own screen moved opens in the middle of that screen. A fullscreen window comes back as it was before. Wayland tells no window its
+spot, so there it is the size and the maximized state.
 **Without the shadow (Wayland):** the size kept is the window's own (`inner_window_bounds`), and the vendored Linux backend puts the shadow the app
 draws on top of the size a window opens at (`LIMUSIC` in `wayland/window.rs`). With the shadow counted, the window grew by 40 px a launch on one
 desktop or shrank by it on the other.

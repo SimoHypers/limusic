@@ -39,9 +39,9 @@ impl Place {
     }
 
     /// Which of `screens` (its id, all of it, and all but its panels) the window goes on, and
-    /// where: as it was, or shrunk to a screen it is now too big for (#984). None when its middle
-    /// is on no screen, one having been unplugged: a corner alone could be on one with nothing of
-    /// the window in sight (#459).
+    /// where: as it was, shrunk to a screen it is now too big for (#984), or in the middle of its
+    /// own screen when that one moved. None when its middle is on no screen, one having been
+    /// unplugged: a corner alone could be on one with nothing of the window in sight (#459).
     fn on(
         &self,
         screens: &[(String, Bounds<Pixels>, Bounds<Pixels>)],
@@ -49,10 +49,13 @@ impl Place {
         let holds = |all: &Bounds<Pixels>| all.contains(&self.at.center());
         let i = screens
             .iter()
-            .position(|(id, all, _)| *id == self.screen && holds(all))
+            .position(|(id, ..)| !id.is_empty() && *id == self.screen)
             .or_else(|| screens.iter().position(|(_, all, _)| holds(all)))?;
-        let room = screens[i].2;
+        let (_, all, room) = &screens[i];
         let mut at = Bounds { size: fit(self.at.size, room.size), ..self.at };
+        if !holds(all) {
+            return Some((i, Bounds::centered_at(room.center(), at.size)));
+        }
         if at.size.width < self.at.size.width {
             at.origin.x = room.origin.x;
         }
@@ -69,30 +72,31 @@ fn fit(s: Size<Pixels>, room: Size<Pixels>) -> Size<Pixels> {
 }
 
 fn id_of(d: &dyn PlatformDisplay) -> String {
-    d.uuid().map(|u| u.to_string()).unwrap_or_default()
+    // X11 has one display for every screen, and gives it no id but zeros.
+    d.uuid().ok().filter(|u| !u.is_nil()).map(|u| u.to_string()).unwrap_or_default()
 }
 
 fn kept(cx: &App) -> Option<Place> {
     Place::read(&nav::state(cx).db.get_setting(KEY)?)
 }
 
-/// Keep where `window`, the main one, is now.
+/// Keep where `window`, the main one, is now. Fullscreen is theater mode's, which the next window
+/// does not open in: what it was before stays kept.
 pub(super) fn keep(window: &Window, cx: &App) {
+    if window.is_fullscreen() {
+        return;
+    }
     let screen = window.display(cx);
     let wayland = cx.compositor_name() == "Wayland";
     // A Wayland window's own size counts the shadow round it, and the next window would add
     // another: it grew by 40 px every time.
     let bounds = if wayland { window.inner_window_bounds() } else { window.window_bounds() };
-    let (mut at, plain, maximized) = match bounds {
-        WindowBounds::Windowed(b) => (b, true, false),
-        // Theater mode's, which the next window does not open in.
-        WindowBounds::Fullscreen(b) => (b, false, false),
-        WindowBounds::Maximized(b) => (b, false, true),
-    };
+    let maximized = matches!(bounds, WindowBounds::Maximized(_));
+    let mut at = bounds.get_bounds();
     let was = kept(cx);
     // Linux has no honest size to go back to from there: X11 gives the big one, Wayland the plain
     // one with its shadow.
-    if let Some(was) = was.as_ref().filter(|_| cfg!(target_os = "linux") && !plain) {
+    if let Some(was) = was.as_ref().filter(|_| cfg!(target_os = "linux") && maximized) {
         at = was.at;
     }
     if wayland {
@@ -102,7 +106,7 @@ pub(super) fn keep(window: &Window, cx: &App) {
     // nowhere on a screen.)
     let live = window.bounds();
     if cfg!(windows)
-        && plain
+        && !maximized
         && live.size != at.size
         && cx.displays().iter().any(|d| d.bounds().contains(&live.center()))
     {
@@ -188,6 +192,10 @@ mod tests {
         assert_eq!(over.on(&two), Some((0, over.at)));
         // That screen is gone, and with it the spot.
         assert_eq!(side.on(&two[..1]), None);
+        // It moved over and another took its spot: the middle of its own.
+        let moved =
+            [two[0].clone(), screen("new", two[1].1), screen("side", at(4480., 0., 2560., 1440.))];
+        assert_eq!(side.on(&moved), Some((2, at(5160., 300., 1200., 800.))));
         // Bigger than the screen left (#984): shrunk to it, clear of its panel.
         let big = place(at(0., 0., 1900., 1300.), "main");
         assert_eq!(big.on(&two[..1]), Some((0, at(0., 0., 1900., 1040.))));
