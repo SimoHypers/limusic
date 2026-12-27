@@ -1070,7 +1070,7 @@ fn body(
 
 #[cfg(test)]
 mod tests {
-    use super::{clock, pieces, shrink, thumb, zoomed};
+    use super::{clock, pieces, roomy, shrink, thumb, zoomed};
     use gpui::{point, px, size, Bounds, DevicePixels};
 
     #[test]

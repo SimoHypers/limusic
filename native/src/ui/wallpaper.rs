@@ -59,8 +59,11 @@ fn stamp(path: &Path) -> Stamp {
 }
 
 /// The stamp is taken before the read: a file caught half written has another one the next time.
+/// One that would not read has none, so it is tried again.
 fn read(path: &Path) -> (Stamp, Option<String>) {
-    (stamp(path), std::fs::read_to_string(path).ok())
+    let stamp = stamp(path);
+    let css = std::fs::read_to_string(path).ok();
+    (stamp.filter(|_| css.is_some()), css)
 }
 
 fn follow(state: &Arc<AppState>, cx: &mut App) {
@@ -74,6 +77,9 @@ fn follow(state: &Arc<AppState>, cx: &mut App) {
         let look = async move { (stamp(&at) != was).then(|| read(&at)) };
         let Some((now, css)) = cx.background_executor().spawn(look).await else { continue };
         seen = now;
+        if css.is_none() && !theme::has_paper() {
+            continue;
+        }
         cx.update(|cx| {
             theme::set_paper(css.as_deref());
             theme::apply_saved(&state.db, cx);

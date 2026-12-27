@@ -526,9 +526,17 @@ impl Palette {
             return;
         }
         let was = self.own.len();
+        let lit = self.active.checked_sub(was).filter(|_| self.active > 0);
+        let id = lit.and_then(|i| Some(self.items().get(i)?.id.clone()));
+        let below = self.items().len();
         self.own = matching(&self.cards, &self.known, &self.query);
-        if self.active > 0 && self.active >= was {
-            self.active = self.active - was + self.own.len();
+        if let Some(i) = lit {
+            let (own, items) = (self.own.len(), self.items());
+            let same = |it: &BrowseItem| Some(&it.id) == id.as_ref();
+            let at = self.own.iter().position(|o| same(&o.item));
+            let at = at.or_else(|| items.iter().position(|it| same(it)).map(|i| own + i));
+            // One of the rows under YouTube's: as far from the end as it was.
+            self.active = at.unwrap_or(own + items.len() + i.saturating_sub(below));
         }
         self.active = self.active.min(self.picks().len().saturating_sub(1));
         cx.notify();

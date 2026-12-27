@@ -3,7 +3,7 @@
 //! covers, local albums), so the two apps show the same page for the same id.
 
 use std::cmp::Reverse;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use innertube::{AlbumPage, BrowseItem, PlaylistPage, PlaylistSort, SongItem};
@@ -147,7 +147,8 @@ pub fn on_repeat_songs(state: &Arc<AppState>) -> Vec<SongItem> {
 /// them: only its id is.
 pub fn known_here(db: &Db) -> crate::local::LocalLibrary {
     let mut lib = crate::local::stored(db);
-    let files: HashSet<String> = lib.songs.iter().map(|s| s.video_id.clone()).collect();
+    let files: HashMap<String, SongItem> =
+        lib.songs.iter().map(|s| (s.video_id.clone(), s.clone())).collect();
     let blocked = crate::blocked::block_list(db);
     let mut heard = db.song_heard();
     heard.sort_by_key(|(_, plays, last)| Reverse((*plays, *last)));
@@ -159,8 +160,11 @@ pub fn known_here(db: &Db) -> crate::local::LocalLibrary {
         .map(|(json, ..)| json)
         .chain(kept.map(|(_, json, _)| json))
         .filter_map(|json| serde_json::from_str::<SongItem>(&json).ok())
-        // A file since deleted, or no longer in a watched folder.
-        .filter(|s| !crate::local::is_local_song(&s.video_id) || files.contains(&s.video_id))
+        // A file as its tags read now; gone when it is deleted or out of the watched folders.
+        .filter_map(|s| match crate::local::is_local_song(&s.video_id) {
+            true => files.get(&s.video_id).cloned(),
+            false => Some(s),
+        })
         .filter(|s| !blocked.blocks_song(s))
         .map(shed_queue_context)
         .chain(std::mem::take(&mut lib.songs))
@@ -428,7 +432,8 @@ mod tests {
             serde_json::to_string(&song).unwrap()
         };
         let gone = "LOCAL:/music/gone.mp3";
-        for (id, at) in [("once", 1), ("twice", 100), ("twice", 200), (gone, 300)] {
+        let here = "LOCAL:/music/here.mp3";
+        for (id, at) in [("twice", 100), ("twice", 200), ("once", 1), (here, 0), (gone, 300)] {
             db.record_listen(id, &json(id), at, 30);
         }
         let list = db.create_local_playlist("Mine", 1).unwrap();
@@ -449,7 +454,8 @@ mod tests {
         }]);
         let known = known_here(&db);
         let ids: Vec<&str> = known.songs.iter().map(|s| s.video_id.as_str()).collect();
-        assert_eq!(ids, ["twice", "once", "kept", "LOCAL:/music/here.mp3"]);
+        assert_eq!(ids, ["twice", "once", here, "kept"]);
+        assert_eq!(known.songs[2].title, "Here", "its tags, not what it was played as");
         assert_eq!((known.albums.len(), known.artists.len()), (1, 1));
     }
 

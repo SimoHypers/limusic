@@ -341,28 +341,35 @@ fn css_color(value: &str, tokens: &[(&str, &str)], depth: u8) -> Option<Hsla> {
         };
         let ((a, x), (b, y)) = (part(a)?, part(b)?);
         let (x, y) = match (x, y) {
+            (Some(x), Some(y)) if x + y <= 0. => return None,
             (Some(x), Some(y)) => (x, y),
             (Some(x), None) => (x, 1. - x),
             (None, Some(y)) => (1. - y, y),
             (None, None) => (0.5, 0.5),
         };
         let t = (y / (x + y)).clamp(0., 1.);
+        // Shares short of 100% leave the rest see-through.
+        let whole = (x + y).min(1.);
         let lab = |c: Hsla| {
             let c = gpui::Rgba::from(c);
             oklab([c.r, c.g, c.b])
         };
         let (p, q) = (lab(a), lab(b));
-        let [l, u, v] = [0, 1, 2].map(|i| p[i] + (q[i] - p[i]) * t);
+        // Each weighs as much as it shows, so a clear black doesn't grey the other.
+        let (pa, qa) = (a.a * (1. - t), b.a * t);
+        let all = (pa + qa).max(f32::EPSILON);
+        let [l, u, v] = [0, 1, 2].map(|i| (p[i] * pa + q[i] * qa) / all);
         let hue = v.atan2(u).to_degrees().rem_euclid(360.);
-        return Some(alpha(oklch(l, u.hypot(v), hue), a.a + (b.a - a.a) * t));
+        return Some(alpha(oklch(l, u.hypot(v), hue), (pa + qa) * whole));
     }
     if let Some(parts) = args("rgb(").or_else(|| args("rgba(")) {
         let n: Vec<f32> = parts
             .split(|c: char| c == ',' || c == '/' || c.is_whitespace())
             .filter(|p| !p.is_empty())
-            .map(|p| match p.strip_suffix('%') {
+            .enumerate()
+            .map(|(i, p)| match p.strip_suffix('%') {
                 Some(p) => p.parse::<f32>().ok().map(|p| p / 100.),
-                None => p.parse().ok(),
+                None => p.parse::<f32>().ok().map(|p| if i < 3 { p / 255. } else { p }),
             })
             .collect::<Option<_>>()?;
         let (rgb, a) = match n[..] {
@@ -370,7 +377,7 @@ fn css_color(value: &str, tokens: &[(&str, &str)], depth: u8) -> Option<Hsla> {
             [r, g, b, a] => ([r, g, b], a),
             _ => return None,
         };
-        let [r, g, b] = rgb.map(|v| (v / 255.).clamp(0., 1.));
+        let [r, g, b] = rgb.map(|v| v.clamp(0., 1.));
         return Some(gpui::Rgba { r, g, b, a: a.clamp(0., 1.) }.into());
     }
     if value.starts_with('#') {
@@ -1156,6 +1163,10 @@ mod tests {
         // A mix lands between the two, nearer the bigger share.
         let mix = css_color("color-mix(in oklab, #fff 25%, #000)", &[], 0).unwrap();
         assert!(mix.s < 0.02 && (0.1..0.3).contains(&mix.l), "{mix:?}");
+        let read = |css| css_color(css, &[], 0).unwrap();
+        let clear = read("color-mix(in oklab, rgb(100% 100% 100%), rgba(0, 0, 0, 0))");
+        assert!(clear.l > 0.98 && (clear.a - 0.5).abs() < 0.01, "{clear:?}");
+        assert!((read("color-mix(in oklab, #fff 10%, #000 10%)").a - 0.2).abs() < 0.01);
         assert!(!["", "nonsense", "{", "--x: 1"]
             .iter()
             .any(|css| { read_paper(css).iter().any(|mode| !mode.is_empty()) }));

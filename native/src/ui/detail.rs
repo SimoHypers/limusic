@@ -797,6 +797,8 @@ impl DetailPage {
         let id = id.clone();
         let Some(song) = self.take(at) else { return };
         self.singles += 1;
+        // Rows on their way from before this still have the song.
+        self.sort_gen += 1;
         cx.notify();
         let (this, video) = (cx.entity().downgrade(), song.video_id.clone());
         let done = move |ok: bool, cx: &mut App| {
@@ -960,6 +962,7 @@ impl DetailPage {
         gone.reverse();
         self.picked.clear();
         self.removing = true;
+        self.sort_gen += 1;
         cx.notify();
         if liked {
             return self.unlike(gone, cx);

@@ -142,8 +142,12 @@ fn entries(path: &Path) -> Result<Vec<Entry>, Refused> {
     let ends = |n: &str, ext: &str| n.to_lowercase().ends_with(ext);
     let mut out = Vec::new();
     for name in names.iter().filter(|n| ends(n, ".json")) {
-        if let Some(part) = zip.by_name(name).ok().and_then(|f| parse(f).ok()) {
-            out.extend(part);
+        match parse(zip.by_name(name).map_err(|_| Refused::Broken)?) {
+            Ok(part) => out.extend(part),
+            // Another kind of file.
+            Err(e) if e.is_data() => {}
+            // One that breaks off: half a history must not pass for all of it.
+            Err(_) => return Err(Refused::Broken),
         }
     }
     // Every Takeout has this page, whatever format was picked.
@@ -186,10 +190,10 @@ fn plan(
     let (before, after) = wrapping(&watched);
 
     let mut out = Import::default();
-    let mut last = None;
+    let mut seen = HashSet::new();
     for (i, &(at, id, e)) in watched.iter().enumerate() {
         // Two exports in one zip hold the same play twice.
-        if !music(e) || last.replace((at, id)) == Some((at, id)) {
+        if !music(e) || !seen.insert((at, id)) {
             continue;
         }
         let title = e.title.strip_prefix(&*before).unwrap_or(&e.title);
@@ -261,15 +265,21 @@ fn video(url: &str) -> Option<&str> {
     (id.len() == 11 && id.chars().all(ok)).then_some(id)
 }
 
+const ENGLISH: &str = "Watched ";
+
 /// What stands before and after every title, which is written as a sentence in the account's
 /// language: "Watched …", "… angesehen". Read off the file, since nine in ten names have nothing
 /// else in common; from too few of them it is taken to be English.
 fn wrapping(watched: &[(i64, &str, &Entry)]) -> (String, String) {
     let titles: HashSet<&str> = watched.iter().map(|w| w.2.title.as_str()).take(5000).collect();
     if titles.len() < 20 {
-        return ("Watched ".into(), String::new());
+        return (ENGLISH.into(), String::new());
     }
     let before = common(titles.iter().map(|t| t.chars().collect()).collect());
+    // Known to the letter, so names that all start alike keep their start.
+    if before.starts_with(&ENGLISH.chars().collect::<Vec<_>>()) {
+        return (ENGLISH.into(), String::new());
+    }
     let after = common(titles.iter().map(|t| t.chars().rev().collect()).collect());
     (before.into_iter().collect(), after.into_iter().rev().collect())
 }
@@ -385,6 +395,22 @@ mod tests {
         assert_eq!(got.plays.len(), 25);
         let s: SongItem = serde_json::from_str(&got.songs["aaaaaaaaa02"]).unwrap();
         assert_eq!((&*s.title, s.is_video), ("Über2", true));
+
+        let row = |i: usize| {
+            let time = format!("2024-03-01T10:{:02}:00Z", i * 2);
+            entry(
+                M,
+                &format!("Watched Symphony No. {i}"),
+                &format!("aaaaaaaaa{i:02}"),
+                "Ann",
+                &time,
+            )
+        };
+        let twice = (0..50).map(|i| row(i % 25)).collect();
+        let got = plan(&list(twice), &HashMap::new(), &[]).unwrap();
+        assert_eq!(got.plays.len(), 25, "two exports of the same plays");
+        let s: SongItem = serde_json::from_str(&got.songs["aaaaaaaaa03"]).unwrap();
+        assert_eq!(s.title, "Symphony No. 3");
     }
 
     #[test]
@@ -441,6 +467,8 @@ mod tests {
         assert_eq!(why("c.zip", &web), Refused::Html);
         assert_eq!(why("d.html", b"\n<html>"), Refused::Html);
         assert_eq!(why("e.zip", &packed(&[page])), Refused::Unknown);
+        let half = packed(&[("a/1.json", &history), ("a/2.json", &history[..history.len() - 9])]);
+        assert_eq!(why("i.zip", &half), Refused::Broken);
         assert_eq!(why("f.json", b"{\"tracks\": []}"), Refused::Unknown);
         assert_eq!(why("g.json", b"[{\"header\": \"You"), Refused::Broken);
         let video = entry("YouTube", "Watched V", "aaaaaaaaaa3", "C", "2024-03-01T10:00:00Z");
