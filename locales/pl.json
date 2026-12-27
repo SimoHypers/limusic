@@ -22,7 +22,9 @@
 		"remove_confirm": "Usunąć {count}?",
 		"playlists_partial": "Dodano do {done} z {total} playlist. {error}",
 		"play_on_repeat": "Odtwarzaj tylko te, w pętli",
-		"unlike_max": "Polubione piosenki są usuwane po kolei, więc wybierz do {count}."
+		"unlike_max": "Polubione piosenki są usuwane po kolei, więc wybierz do {count}.",
+		"unliking": "Usuwanie {count} polubionych piosenek, z odstępem kilku sekund. Nie zamykaj Limusic.",
+		"unlike_switched": "Zatrzymano usuwanie polubionych piosenek, ponieważ zostało zmienione konto."
 	},
 	"common": {
 		"loading": "Ładowanie...",
@@ -90,7 +92,14 @@
 		"top_result": "Najlepszy wynik",
 		"all_results_for": "Wszystkie wyniki dla „{query}”",
 		"videos": "Filmy",
-		"restore": "Przywróć"
+		"restore": "Przywróć",
+		"cut": "Przytnij",
+		"paste": "Wklej",
+		"private": "Prywatny",
+		"unlisted": "Ukryty",
+		"played_once": "Odtworzono raz",
+		"played_times": "Odtworzono {count} razy",
+		"updated_on": "Zaaktualizowano {date}"
 	},
 	"nav": {
 		"home": "Strona główna",
@@ -115,7 +124,15 @@
 		"history": "Historia",
 		"no_channels": "YouTube nie zwrócił żadnych kanałów do wyboru.",
 		"stats": "Statystyki",
-		"discord": "Dołącz do serwera Discord Limusic"
+		"discord": "Dołącz do serwera Discord Limusic",
+		"sign_in_window": "Zaloguj się do YouTube Music",
+		"signing_in": "Logowanie sie...",
+		"finish_in_window": "Dokończ logowanie do Google w oknie, które się własnie otworzyło.",
+		"use_cookie": "Zaloguj sie używając cookie",
+		"cookie_title": "Zaloguj sie używając cookie",
+		"cookie_window_failed": "Okno logowania się nie mogło się otworzyć na tym komputerze.",
+		"cookie_desc": "Otwórz music.youtube.com w swojej przeglądarce gdy jesteś zalogowany, skopiuj header Cookie z dowolnego żądania które ono wywoła w narzędziach deweloperskich, i wklej go tutaj.",
+		"cookie_placeholder": "Header cookie"
 	},
 	"player": {
 		"play": "Odtwórz",
@@ -1304,13 +1321,17 @@
 		"unreachable": "Nie można połączyć się z YouTube Music. Sprawdź połączenie.",
 		"offline_title": "Brak połączenia",
 		"offline_body": "Limusic nie może połączyć się z YouTube Music. Sprawdź połączenie z internetem i spróbuj ponownie.",
-		"generic_title": "Coś poszło nie tak"
+		"generic_title": "Coś poszło nie tak",
+		"streams_unreachable": "Serwery audio YouTube nie odpowiedziały. Sprawdź swoje połączenie, VPN albo firewall, i spróbuj ponownie.",
+		"not_offered": "Wygląda na to, że YouTube Music jest niedostępne z miejsca z którego sie łączysz, najpewniej przez twój kraj lub VPN.",
+		"not_offered_skip": "Wygląda na to, że YouTube Music jest tu nie dostępne, najpewniej przez twój kraj lub VPN. Pominięto {title}."
 	},
 	"search": {
 		"recent": "Ostatnie wyszukiwania",
 		"clear_recent": "Wyczyść",
 		"forget": "Usuń „{query}” z ostatnich wyszukiwań",
-		"filters": "Typy wyników"
+		"filters": "Typy wyników",
+		"no_results_hint": "Sprawdź słownictwo, lub spróbuj mniej słów."
 	},
 	"add_playlist": {
 		"confirm": "Dodaj do playlist",
@@ -2147,5 +2168,16 @@
 		"empty_title": "Jeszcze nie ma nic, do czego można wrócić",
 		"empty": "Słuchaj muzyki w Limusic a twój Recap z {year} tutaj sie wypełni.",
 		"active_days_of": "z {count}"
+	},
+	"sidebar": {
+		"your_library": "Twoja biblioteka",
+		"pinned": "Przypięte",
+		"recent": "Ostatnio odtwarzane",
+		"find": "Znajdź w swojej bibliotece",
+		"find_placeholder": "Znajdź w swojej bibliotece…",
+		"sort_library": "Układ biblioteki",
+		"sort_recent": "Ostatnio odtwarzane",
+		"sort_az": "od A do Z",
+		"customize": "Personalizuj pasek boczny"
 	}
 }
