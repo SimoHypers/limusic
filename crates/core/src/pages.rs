@@ -2,6 +2,8 @@
 //! YouTube answers plus what lives only on this machine (On Repeat, playlists kept here, custom
 //! covers, local albums), so the two apps show the same page for the same id.
 
+use std::cmp::Reverse;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use innertube::{AlbumPage, BrowseItem, PlaylistPage, PlaylistSort, SongItem};
@@ -12,7 +14,7 @@ use crate::state::{
     ON_REPEAT_WINDOW_SECS,
 };
 
-use crate::db::now_secs;
+use crate::db::{now_secs, Db};
 
 pub fn metadata_client(state: &Arc<AppState>) -> Result<&innertube::YouTubeClient, String> {
     state.clients.get(innertube::METADATA_CLIENT).ok_or_else(|| "metadata client missing".into())
@@ -137,6 +139,34 @@ pub fn on_repeat_songs(state: &Arc<AppState>) -> Vec<SongItem> {
         .filter_map(|(json, _plays)| serde_json::from_str(&json).ok())
         .map(shed_queue_context)
         .collect()
+}
+
+/// What this machine knows as the listener's own, for Ctrl+K (#834): the watched folders, and as its
+/// songs every one heard here (most played first), then those in the playlists kept here, then the
+/// files. All from SQLite, nothing is asked of YouTube. A liked song never played here is not among
+/// them: only its id is.
+pub fn known_here(db: &Db) -> crate::local::LocalLibrary {
+    let mut lib = crate::local::stored(db);
+    let files: HashSet<String> = lib.songs.iter().map(|s| s.video_id.clone()).collect();
+    let blocked = crate::blocked::block_list(db);
+    let mut heard = db.song_heard();
+    heard.sort_by_key(|(_, plays, last)| Reverse((*plays, *last)));
+    let kept = db.local_playlists();
+    let kept = kept.iter().flat_map(|p| db.local_playlist_tracks(p.id));
+    let mut seen = HashSet::new();
+    lib.songs = heard
+        .into_iter()
+        .map(|(json, ..)| json)
+        .chain(kept.map(|(_, json, _)| json))
+        .filter_map(|json| serde_json::from_str::<SongItem>(&json).ok())
+        // A file since deleted, or no longer in a watched folder.
+        .filter(|s| !crate::local::is_local_song(&s.video_id) || files.contains(&s.video_id))
+        .filter(|s| !blocked.blocks_song(s))
+        .map(shed_queue_context)
+        .chain(std::mem::take(&mut lib.songs))
+        .filter(|s| seen.insert(s.video_id.clone()))
+        .collect();
+    lib
 }
 
 /// A play record is the whole `SongItem` as it sat in the queue, so it carries that slot's queue
@@ -388,6 +418,40 @@ pub fn norm(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #834: heard songs by plays, then the ones only in a playlist here, then files; each once.
+    #[test]
+    fn known_songs_lead_with_the_most_played() {
+        let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+        let json = |id: &str| {
+            let song = SongItem { video_id: id.into(), title: id.into(), ..Default::default() };
+            serde_json::to_string(&song).unwrap()
+        };
+        let gone = "LOCAL:/music/gone.mp3";
+        for (id, at) in [("once", 1), ("twice", 100), ("twice", 200), (gone, 300)] {
+            db.record_listen(id, &json(id), at, 30);
+        }
+        let list = db.create_local_playlist("Mine", 1).unwrap();
+        let rows = ["once", "kept"].map(|id| (id.to_owned(), json(id)));
+        db.add_local_playlist_tracks(list, &rows, 1).unwrap();
+        db.put_local_tracks(&[crate::db::LocalTrack {
+            path: "/music/here.mp3".into(),
+            title: "Here".into(),
+            artist: "Someone".into(),
+            album: "Album".into(),
+            album_key: "k".into(),
+            album_artist: None,
+            track_no: 1,
+            disc_no: 0,
+            duration_secs: 60,
+            cover: None,
+            mtime: 1,
+        }]);
+        let known = known_here(&db);
+        let ids: Vec<&str> = known.songs.iter().map(|s| s.video_id.as_str()).collect();
+        assert_eq!(ids, ["twice", "once", "kept", "LOCAL:/music/here.mp3"]);
+        assert_eq!((known.albums.len(), known.artists.len()), (1, 1));
+    }
 
     #[test]
     fn on_repeat_rows_shed_the_queue_slot_they_were_played_from() {

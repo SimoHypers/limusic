@@ -1,9 +1,12 @@
 //! Ctrl+K: search from any page without leaving it (`CommandPalette.svelte`). It asks for the same
 //! suggestions Search's typeahead asks for and draws its rows with the same face.
 //!
+//! The listener's own music leads (#834): the library's cards and the songs this computer knows
+//! ([`pages::known_here`]), matched here as each letter lands, with nothing asked of YouTube.
+//!
 //! Some row is always lit, the first after every answer, as bits-ui keeps it: Enter takes the best
-//! match, never a completion of what was typed. The pointer lights the row it moves over. The rows
-//! come back ranked by YouTube and are never filtered again here.
+//! match, never a completion of what was typed. The pointer lights the row it moves over. YouTube's
+//! rows come back ranked by it and are never filtered again here, but for one already shown above.
 //!
 //! It is also the way in by link (`LinkDialog.svelte`, #63): a pasted YouTube Music or room link
 //! is one row that opens it, and a link already on the clipboard is offered before anything is
@@ -11,6 +14,7 @@
 //! while a queue is there to lose ([`How`]).
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::time::Duration;
 
 use gpui::{
@@ -23,7 +27,7 @@ use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::skeleton::Skeleton;
 use gpui_component::{ActiveTheme as _, WindowExt as _};
 use innertube::models::browse::SearchSuggestions;
-use innertube::SongItem;
+use innertube::{BrowseItem, SongItem};
 use limusic_core::listentogether::invite;
 use limusic_core::pages;
 use limusic_core::spotify;
@@ -32,10 +36,14 @@ use limusic_core::ytlink::{self, LinkTarget};
 use super::cards;
 use super::nav::{self, fetch, Page};
 use super::search::suggest_face;
-use super::together;
 use super::widgets::icon;
+use super::{library, together, tracks};
 use crate::i18n::{t, tf};
+use crate::model::{hidden, Library};
 use crate::theme;
+
+/// The most rows of the listener's own music, so YouTube's still show under them.
+const MOST_OWN: usize = 5;
 
 thread_local! {
     /// Alive while the palette is open: its dialog holds the only strong handle.
@@ -94,19 +102,21 @@ fn open(offered: Option<Offer>, window: &mut Window, cx: &mut App) {
 enum Pick {
     /// The link typed, or the one offered while nothing is, opened this way.
     Link(How),
+    Own(usize),
     Item(usize),
     Query(usize),
     All,
 }
 
-/// The rows: matching items, then completions, then "All results" once a search can run. A link's
-/// (`hows`) are the only ones: searching YouTube for a URL finds nothing.
-fn picks(hows: &[How], items: usize, queries: usize, searchable: bool) -> Vec<Pick> {
+/// The rows: the listener's own, YouTube's items, then completions, then "All results" once a search
+/// can run. A link's (`hows`) are the only ones: searching YouTube for a URL finds nothing.
+fn picks(hows: &[How], own: usize, items: usize, queries: usize, searchable: bool) -> Vec<Pick> {
     if !hows.is_empty() {
         return hows.iter().copied().map(Pick::Link).collect();
     }
-    (0..items)
-        .map(Pick::Item)
+    (0..own)
+        .map(Pick::Own)
+        .chain((0..items).map(Pick::Item))
         .chain((0..queries).map(Pick::Query))
         .chain(searchable.then_some(Pick::All))
         .collect()
@@ -359,12 +369,84 @@ pub(super) fn step(active: usize, n: usize, down: bool) -> usize {
     }
 }
 
+/// Something of the listener's own, with what a query is matched against ([`pages::norm`]: no
+/// capitals, accents or punctuation, so "beyonce" finds Beyoncé).
+#[derive(Clone)]
+struct Own {
+    name: String,
+    hay: String,
+    item: BrowseItem,
+    /// A song as this computer knows it, album included: a card carries less.
+    song: Option<SongItem>,
+}
+
+impl Own {
+    /// A card is found by its name, and an album by its artist too.
+    fn card(item: &BrowseItem, album: bool) -> Self {
+        let name = pages::norm(&item.title);
+        let by = item.subtitle.as_deref().filter(|_| album).map(artist_of).unwrap_or_default();
+        let hay = format!("{name} {}", pages::norm(&by));
+        Own { name, hay, item: item.clone(), song: None }
+    }
+
+    fn song(song: SongItem) -> Self {
+        let name = pages::norm(&song.title);
+        let rest = format!("{} {}", song.artists, song.album.as_deref().unwrap_or(""));
+        let hay = format!("{name} {}", pages::norm(&rest));
+        Own { name, hay, item: super::home::song_card(song.clone()), song: Some(song) }
+    }
+}
+
+/// The artist in an album card's second line ("Album • Artist • 2020", "Artist • 3 songs"): a short
+/// query must not find every album by its kind or its count.
+fn artist_of(line: &str) -> String {
+    let mut parts: Vec<&str> = line.split(" • ").collect();
+    if parts.len() > 1 && parts.last().is_some_and(|p| p.starts_with(|c: char| c.is_numeric())) {
+        parts.pop();
+    }
+    parts[usize::from(parts.len() > 1)..].join(" ")
+}
+
+/// The library's cards as they are now, each once.
+fn library_cards(lib: &Library) -> Vec<Own> {
+    let mut seen = HashSet::new();
+    let lists = [
+        (&lib.playlists, false),
+        (&lib.albums, true),
+        (&lib.artists, false),
+        (&lib.subscriptions, false),
+    ];
+    lists
+        .into_iter()
+        .flat_map(|(list, album)| list.iter().map(move |i| (i, album)))
+        .filter(|(i, _)| !hidden(&i.id) && seen.insert(i.id.as_str()))
+        .map(|(i, album)| Own::card(i, album))
+        .collect()
+}
+
+/// The best few of `own` for `query`, a card before a song it ties with.
+fn matching(cards: &[Own], songs: &[Own], query: &str) -> Vec<Own> {
+    let q = pages::norm(query);
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let all: Vec<&Own> = cards.iter().chain(songs).collect();
+    let hits = library::ranked(&all, &q, |o| (o.name.as_str(), o.hay.as_str()));
+    hits.into_iter().take(MOST_OWN).cloned().collect()
+}
+
 struct Palette {
     input: Entity<InputState>,
     /// What the field holds, trimmed: the query `found` answers or is being asked for.
     query: String,
     loading: bool,
     found: SearchSuggestions,
+    /// The library's cards, and what this computer knows besides (`pages::known_here`), read as the
+    /// palette opens and dropped with it.
+    cards: Vec<Own>,
+    known: Vec<Own>,
+    /// What of those the query finds.
+    own: Vec<Own>,
     /// What the field holds, when it is a link.
     link: Option<Offer>,
     /// The link the palette opened with, off the clipboard or from outside, offered while the
@@ -376,18 +458,43 @@ struct Palette {
     reveal: bool,
     scroll: ScrollHandle,
     _debounce: Option<Task<()>>,
-    _sub: Subscription,
+    _subs: [Subscription; 2],
 }
 
 impl Palette {
     fn new(offered: Option<Offer>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("common.search_placeholder")));
-        let _sub = cx.subscribe_in(&input, window, |this, input, ev: &InputEvent, _, cx| {
+        let typing = cx.subscribe_in(&input, window, |this, input, ev: &InputEvent, _, cx| {
             if let InputEvent::Change = ev {
                 let q = input.read(cx).value().trim().to_owned();
                 this.typed(q, cx);
             }
+        });
+        let library = cx.global::<nav::Ui>().library.clone();
+        let cards = library_cards(library.read(cx));
+        let changing = cx.observe(&library, |this: &mut Self, lib, cx| {
+            this.cards = library_cards(lib.read(cx));
+            this.find(cx);
+        });
+        let st = nav::state(cx);
+        // The albums and artists load with the Library page: a palette opened first asks for them,
+        // once a run.
+        library.update(cx, |l, cx| {
+            if st.it.is_logged_in() && !l.extras_loaded && l.extras_error.is_none() {
+                l.load_extras(&st, cx);
+            }
+        });
+        let read = async move {
+            let here = pages::known_here(&st.db);
+            let mut known: Vec<Own> = here.albums.iter().map(|a| Own::card(a, true)).collect();
+            known.extend(here.artists.iter().map(|a| Own::card(a, false)));
+            known.extend(here.songs.into_iter().map(Own::song));
+            known
+        };
+        fetch(cx, read, |this: &mut Self, known, cx| {
+            this.known = known;
+            this.find(cx);
         });
         // Deferred: the dialog takes the focus as it opens, after this constructor runs.
         cx.defer_in(window, |this: &mut Self, window, cx| {
@@ -398,14 +505,38 @@ impl Palette {
             query: String::new(),
             loading: false,
             found: SearchSuggestions::default(),
+            cards,
+            known: Vec::new(),
+            own: Vec::new(),
             link: None,
             offered,
             active: 0,
             reveal: false,
             scroll: ScrollHandle::new(),
             _debounce: None,
-            _sub,
+            _subs: [typing, changing],
         }
+    }
+
+    /// What of the listener's own the query finds, once more after either half of it changed. A row
+    /// of YouTube's the arrows went to stays lit as the rows above it come and go.
+    fn find(&mut self, cx: &mut Context<Self>) {
+        if self.query.is_empty() || self.link.is_some() {
+            return;
+        }
+        let was = self.own.len();
+        self.own = matching(&self.cards, &self.known, &self.query);
+        if self.active > 0 && self.active >= was {
+            self.active = self.active - was + self.own.len();
+        }
+        self.active = self.active.min(self.picks().len().saturating_sub(1));
+        cx.notify();
+    }
+
+    /// YouTube's items, less what the rows above already show.
+    fn items(&self) -> Vec<&BrowseItem> {
+        let own = |i: &&BrowseItem| !self.own.iter().any(|o| o.item.id == i.id);
+        self.found.items.iter().filter(own).collect()
     }
 
     fn searchable(&self) -> bool {
@@ -419,7 +550,8 @@ impl Palette {
 
     fn picks(&self) -> Vec<Pick> {
         let hows = self.shown_link().map_or(&[][..], |o| &o.hows);
-        picks(hows, self.found.items.len(), self.found.queries.len(), self.searchable())
+        let (own, items) = (self.own.len(), self.items().len());
+        picks(hows, own, items, self.found.queries.len(), self.searchable())
     }
 
     /// Nothing is asked until typing pauses for 300 ms (opening is itself a keystroke). The old
@@ -431,6 +563,10 @@ impl Palette {
         self.query = query.clone();
         self.link = Offer::typed(&query, cx);
         self.found = SearchSuggestions::default();
+        self.own = match self.link {
+            Some(_) => Vec::new(),
+            None => matching(&self.cards, &self.known, &query),
+        };
         self.active = 0;
         self.loading = self.searchable();
         self._debounce = None;
@@ -454,7 +590,10 @@ impl Palette {
                     }
                     this.loading = false;
                     this.found = got.unwrap_or_default();
-                    this.active = 0;
+                    // A row of the listener's own stays lit where the arrows left it.
+                    if this.active >= this.own.len() {
+                        this.active = 0;
+                    }
                     cx.notify();
                 })
             });
@@ -488,8 +627,17 @@ impl Palette {
                 open_link(link, how, window, cx);
                 return;
             }
+            Pick::Own(i) => {
+                let Own { item, song, .. } = self.own[i].clone();
+                window.close_dialog(cx);
+                match song {
+                    Some(song) => cards::play_song(song, cx),
+                    None => cards::open_item(&item, cx),
+                }
+                return;
+            }
             Pick::Item(i) => {
-                let item = self.found.items[i].clone();
+                let item = self.items()[i].clone();
                 window.close_dialog(cx);
                 cards::open_item(&item, cx);
                 return;
@@ -576,13 +724,22 @@ impl Render for Palette {
         let theme = cx.theme();
         let (fg, muted, field) = (theme.foreground, theme.muted_foreground, theme.input);
         let picks = self.picks();
+        let items = self.items();
         let mut rows: Vec<AnyElement> = Vec::new();
         // The scroller's child the lit row is, for `reveal`.
         let mut lit_child = None;
+        let heading = |key: &str| {
+            div()
+                .px_3()
+                .py_2()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(muted)
+                .child(t(key))
+                .into_any_element()
+        };
 
-        if self.loading {
-            rows.extend(Self::skeleton());
-        } else if picks.iter().all(|p| *p == Pick::All) {
+        if !self.loading && picks.iter().all(|p| *p == Pick::All) {
             let msg =
                 if self.searchable() { "common.nothing_quick" } else { "common.type_to_search" };
             rows.push(
@@ -593,18 +750,6 @@ impl Render for Palette {
                     .text_sm()
                     .text_color(muted)
                     .child(t(msg))
-                    .into_any_element(),
-            );
-        }
-        if !self.found.items.is_empty() {
-            rows.push(
-                div()
-                    .px_3()
-                    .py_2()
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(muted)
-                    .child(t("common.results"))
                     .into_any_element(),
             );
         }
@@ -623,6 +768,13 @@ impl Render for Palette {
             );
         }
         for (k, pick) in picks.iter().enumerate() {
+            match pick {
+                Pick::Own(0) => rows.push(heading("sidebar.your_library")),
+                Pick::Item(0) => rows.push(heading("common.results")),
+                // YouTube's rows are on their way, between the listener's own and the last one.
+                Pick::All if self.loading => rows.extend(Self::skeleton()),
+                _ => {}
+            }
             let gap = match pick {
                 Pick::Query(0) | Pick::All => !rows.is_empty(),
                 _ => false,
@@ -646,8 +798,22 @@ impl Render for Palette {
                     .py_2()
                     .children(how_face(how, 40., if on { fg } else { muted }, cx))
                     .into_any_element(),
+                Pick::Own(i) => {
+                    let Own { item, song, .. } = self.own[i].clone();
+                    let (pic, text) = suggest_face(&item, cx);
+                    self.row(("palette-own", i), k, cx)
+                        .gap_3()
+                        .py_1p5()
+                        .child(pic)
+                        .child(text)
+                        .context_menu(move |m, window, cx| match &song {
+                            Some(s) => tracks::track_menu(m, s, tracks::From::List, window, cx),
+                            None => cards::item_menu(m, &item, window, cx),
+                        })
+                        .into_any_element()
+                }
                 Pick::Item(i) => {
-                    let item = &self.found.items[i];
+                    let item = items[i];
                     let menu_item = item.clone();
                     let (pic, text) = suggest_face(item, cx);
                     self.row(("palette-item", i), k, cx)
@@ -753,13 +919,43 @@ mod tests {
 
     #[test]
     fn items_lead_and_all_results_needs_a_query() {
-        assert_eq!(picks(&[], 2, 1, true), vec![Item(0), Item(1), Query(0), All]);
-        assert_eq!(picks(&[], 0, 0, false), vec![]);
-        assert_eq!(picks(&[], 0, 0, true), vec![All]);
+        assert_eq!(picks(&[], 1, 2, 1, true), [Own(0), Item(0), Item(1), Query(0), All]);
+        assert_eq!(picks(&[], 0, 0, 0, false), []);
+        assert_eq!(picks(&[], 0, 0, 0, true), [All]);
         assert_eq!(
-            picks(&[How::Next, How::Last], 2, 1, true),
-            vec![Link(How::Next), Link(How::Last)]
+            picks(&[How::Next, How::Last], 3, 2, 1, true),
+            [Link(How::Next), Link(How::Last)]
         );
+    }
+
+    #[test]
+    fn your_own_music_is_found_whatever_its_accents_and_cards_go_first() {
+        let card =
+            |title: &str| super::Own::card(&crate::ui::home::song_card(song(title, "")), true);
+        fn song(title: &str, artists: &str) -> SongItem {
+            SongItem { title: title.into(), artists: artists.into(), ..Default::default() }
+        }
+        let cards = [card("Road trip"), card("Halo")];
+        let songs = [("Halo", "Beyoncé"), ("Trip", "Ella Mai"), ("Déjà Vu", "Beyoncé")]
+            .map(|(t, a)| super::Own::song(song(t, a)));
+        let titles = |q: &str| {
+            matching(&cards, &songs, q)
+                .into_iter()
+                .map(|o| (o.item.title, o.song.is_some()))
+                .collect::<Vec<_>>()
+        };
+        let own = |rows: &[(&str, bool)]| {
+            rows.iter().map(|(t, s)| ((*t).to_owned(), *s)).collect::<Vec<_>>()
+        };
+        assert_eq!(titles("halo"), own(&[("Halo", false), ("Halo", true)]));
+        assert_eq!(titles("BEYONCE deja"), own(&[("Déjà Vu", true)]));
+        assert_eq!(titles("trip"), own(&[("Trip", true), ("Road trip", false)]));
+        assert_eq!(titles("!?"), [], "nothing left to look for");
+        assert_eq!(super::artist_of("Album • Maroon 5 • 2020"), "Maroon 5");
+        assert_eq!(super::artist_of("Lowlight • 3 songs"), "Lowlight");
+        assert_eq!(super::artist_of("50 Cent"), "50 Cent");
+        let many: Vec<_> = (0..9).map(|_| super::Own::song(song("Same", "x"))).collect();
+        assert_eq!(matching(&[], &many, "same").len(), MOST_OWN);
     }
 
     #[test]
