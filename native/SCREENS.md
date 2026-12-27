@@ -158,7 +158,9 @@ the pinned crate.
    pointer, and anything that animates continuously is its own small view the shell draws beside
    or above the page, never inside it (D30, D44). Every frame repaints the whole window on the
    GPU, so a slow, long motion (a marquee, a drift) asks for its next frame when it has moved a
-   screen pixel or at a fixed tick, never `request_animation_frame` for as long as it runs (D102).
+   layout pixel or at a fixed tick, never `request_animation_frame` for as long as it runs (D102).
+   What moves while a song plays steps on `model::Beat`, in the seek bar's frames, with no timer of
+   its own (D199).
 3. **Card and row hovers go through the hover layer** (D24, D25): the surface calls
    `hover::report(el, key, draw)` and draws its face at rest from the same function that draws the
    lit copy. The resting surface holds no kit control and no `.hover()` style. Its margin goes on

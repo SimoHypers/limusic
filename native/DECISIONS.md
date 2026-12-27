@@ -3627,3 +3627,26 @@ steps on the frame). Elsewhere an 8 ms clock beside a 60, 144 or 165 Hz screen g
 not, so the timer that was there for this is not needed.
 **A window that closes** takes its callbacks along: state kept outside it (the wheel's `GLIDE`) starts over when another window's comes.
 **Still on timers:** what is slower than a frame on purpose (the seek fill, Home's light, the wave, the marquee: D58, D102).
+
+### D199. What moves while a song plays shares the seek bar's frames (2026-12-27, #1056)
+**Decision:** the seek bar's clock is the only one that asks for frames while a song plays and nothing is touched. At each step it emits
+`model::Beat`; Home's light moves on that, and mpv's position tick takes a step's place where it used to add a frame. Material You's wave
+does the same with its own 24 a second. Distances that decide when the next frame is due (the seek fill, the scrolling title) count in the
+layout's pixels, not the screen's. The window's background is painted once: the shell paints its own only where it differs from the kit's root.
+**Why:** every frame repaints the whole window on the GPU. Three clocks that knew nothing of each other (the fill 10 a second, the light 10, the
+ticks 4) drew at different moments. A user's Intel HD 620 at 2x sat at 65% busy, one frame taking it about 26 ms. At 2x a quarter of a *screen*
+pixel also came twice as soon, for frames four times the size. Measured offline on the window's own commits, playing on Home, nothing touched:
+
+| Frames a second | 2.0.1 | Now |
+|---|---|---|
+| Default theme, 1x and 2x | 23.0 | 11.1 |
+| Material You, 2x | 36.9 | 24.6 |
+| Player view, 2x, a long title scrolling in the bar | 39.8 | 26.3 |
+| Nothing playing | 0 | 0 |
+
+One of those frames took the GPU 3.8 ms at 2800x1920 and takes 3.0 with the second background gone, which was 1.0 of the 3.6 windows' worth of
+pixels it painted.
+**Refines** D72 (the fill's step), D58 (the light's own tick) and D102 (a marquee steps by a layout pixel).
+**Binds:** something new that moves slowly while music plays subscribes to `Beat` and starts no timer of its own. A page or panel that covers the
+window paints no background the root has already painted.
+**Left:** a frame still repaints everything. Redrawing only what changed would take a change to the renderer.

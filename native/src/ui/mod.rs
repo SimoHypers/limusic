@@ -1456,12 +1456,14 @@ impl Shell {
 
     /// The window's root: its focus, keys and the mouse's back and forward buttons.
     fn root(&self, bg: gpui::Hsla, fg: gpui::Hsla, cx: &mut Context<Self>) -> gpui::Div {
+        // The kit's root under this one paints the page's colour already, over the whole window.
+        let own = gpui::Background::from(bg) != cx.theme().tokens.background.into();
         div()
             .size_full()
             .relative()
             .flex()
             .flex_col()
-            .bg(bg)
+            .when(own, |d| d.bg(bg))
             .text_color(fg)
             .track_focus(&self.focus)
             .on_drop(files_dropped)
