@@ -13,7 +13,7 @@ use gpui::{
     ElementId, FontWeight, Pixels, Point, SharedString, Transformation, Window,
 };
 use gpui_component::button::ButtonVariants as _;
-use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _};
+use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
 use innertube::{BrowseItem, SongItem};
@@ -24,7 +24,7 @@ use super::super::nav::{self, Page};
 use super::super::tracks::Hi;
 use super::super::widgets::{button, ghost, icon};
 use super::super::{motion, queue};
-use super::{order, since, Dragged, Landing, Part, Row, Sidebar, ROW_H};
+use super::{order, own, since, Dragged, Landing, Part, Row, Sidebar, ROW_H};
 use crate::i18n::t;
 use crate::model::Library;
 
@@ -136,7 +136,7 @@ impl Sidebar {
     ) -> Vec<Row> {
         let mut out = Vec::new();
         if self.rail {
-            for f in folders::kids(all, None) {
+            for f in self.folder_kids(all, None) {
                 if filtering && !holds_match(all, f, lib, keep, query) {
                     continue;
                 }
@@ -172,7 +172,7 @@ impl Sidebar {
         seen: &mut HashSet<String>,
         out: &mut Vec<Row>,
     ) {
-        for f in folders::kids(all, parent) {
+        for f in self.folder_kids(all, parent) {
             // A cycle written by hand into the setting stops here instead of looping.
             if !seen.insert(f.id.clone()) {
                 continue;
@@ -202,7 +202,8 @@ impl Sidebar {
             let leave = leaving.or(shutting.then_some(f.id.as_str()));
             let deeper = depth.saturating_add(1);
             self.walk(all, lib, keep, filtering, query, Some(&f.id), deeper, leave, seen, out);
-            let items = order(&folders::shown(f, lib), self.sort, &self.recents);
+            let items =
+                order(&folders::shown(f, lib), self.sort, &self.recents, self.own.get(&f.id));
             out.extend(items.into_iter().filter(|i| keep(i)).map(|i| {
                 let nest = Nest {
                     depth: deeper,
@@ -467,6 +468,15 @@ impl Sidebar {
         };
         let id = f.id.clone();
         let rail = self.rail;
+        let menu = {
+            let (id, me) = (id.clone(), cx.entity().downgrade());
+            let at = own::spot(&Row::Folder(f.clone()));
+            move |m: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
+                let what = Moving::Folder(id.clone());
+                let steps = at.as_ref().map(|at| Self::steps(&me, &what, at, cx));
+                folders::folder_menu(m, &id, steps.unwrap_or_default(), window, cx)
+            }
+        };
         let row = if rail {
             div()
                 .id(el.clone())
@@ -520,7 +530,7 @@ impl Sidebar {
                     })
             });
             let more = {
-                let id = id.clone();
+                let menu = menu.clone();
                 button(motion::key(el.clone(), "more"))
                     .custom(ghost(muted, cx))
                     .icon(Icon::new(Hi("MoreHorizontalIcon")))
@@ -528,9 +538,7 @@ impl Sidebar {
                     .size(px(28.))
                     .tooltip(t("a11y.more_options"))
                     .on_click(|_, _, cx| cx.stop_propagation())
-                    .dropdown_menu_with_anchor(Anchor::TopRight, move |m, window, cx| {
-                        folders::folder_menu(m, &id, window, cx)
-                    })
+                    .dropdown_menu_with_anchor(Anchor::TopRight, menu)
             };
             let chevron = icon("ArrowDown01Icon")
                 .size(px(14.))
@@ -626,9 +634,9 @@ impl Sidebar {
             })
             // Dragged onto: a card, a folder or songs go in; resting here springs it open.
             .drag_over::<Moved>({
-                let id = id.clone();
+                let (id, between) = (id.clone(), self.aiming());
                 move |s, d, _, cx| {
-                    if folders::takes(&folders::model(cx).read(cx).all, &d.what, &id) {
+                    if !between && folders::takes(&folders::model(cx).read(cx).all, &d.what, &id) {
                         s.bg(lit)
                     } else {
                         s
@@ -637,12 +645,18 @@ impl Sidebar {
             })
             .on_drop(cx.listener({
                 let id = id.clone();
-                move |this, d: &Moved, window, cx| this.drop_in(&id, d, window.mouse_position(), cx)
+                move |this, d: &Moved, window, cx| {
+                    let at = window.mouse_position();
+                    if !this.drop_between(d, at, cx) {
+                        this.drop_in(&id, d, at, cx)
+                    }
+                }
             }))
             .on_drag_move::<Moved>(cx.listener({
                 let id = id.clone();
                 move |this, ev: &DragMoveEvent<Moved>, _, cx| {
-                    this.spring_over(&id, ev.bounds.contains(&ev.event.position), cx)
+                    let inside = ev.bounds.contains(&ev.event.position) && !this.aiming();
+                    this.spring_over(&id, inside, cx)
                 }
             }))
             .drag_over::<Dragged>(move |s, _, _, _| s.bg(lit))
@@ -669,10 +683,7 @@ impl Sidebar {
                 cx.new(|_| queue::Ghost { song: d.card.clone(), grab })
             })
         };
-        hover
-            .track(row)
-            .context_menu(move |m, window, cx| folders::folder_menu(m, &id, window, cx))
-            .into_any_element()
+        hover.track(row).context_menu(menu).into_any_element()
     }
 }
 

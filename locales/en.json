@@ -376,6 +376,7 @@
 		"sort_library": "Library order",
 		"sort_recent": "Recently played",
 		"sort_az": "A to Z",
+		"sort_own": "My order",
 		"customize": "Customize sidebar",
 		"customize_hint": "Changes show in the sidebar as you make them. Drag a row to move it. Whatever you switch off stays in your library, and Find still reaches it.",
 		"links": "Links",

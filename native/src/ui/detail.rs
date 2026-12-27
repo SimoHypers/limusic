@@ -41,6 +41,7 @@ use crate::theme;
 pub(super) mod picks;
 mod playing;
 mod reorder;
+pub(super) use reorder::pull;
 
 /// A song row's height (`tracks::row_face`): every one is as tall, so what a long list has never
 /// drawn can still be placed.

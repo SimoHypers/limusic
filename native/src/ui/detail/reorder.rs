@@ -71,7 +71,7 @@ fn reordered(n: usize, moving: &BTreeSet<usize>, before: usize) -> Option<Vec<us
 
 /// How fast to scroll for a row held at `y`: nothing between the edges, faster the closer
 /// it is to one, and at full speed past it.
-fn pull(y: f32, top: f32, bottom: f32) -> f32 {
+pub(in crate::ui) fn pull(y: f32, top: f32, bottom: f32) -> f32 {
     let up = ((top + EDGE - y) / EDGE).clamp(0., 1.);
     let down = ((y - (bottom - EDGE)) / EDGE).clamp(0., 1.);
     PULL * (down - up)
