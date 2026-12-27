@@ -3585,7 +3585,7 @@ way to mix two files (`lavfi-complex`) starts the song over at each change. One 
 makes room.
 **Known limit:** a listener's own 5.1 file played while karaoke is on has its back channels at the vocals' level.
 **Binds:** nothing may hand mpv a prepared song before `Player::set_vocals`: without the filter its vocals play in full. The filter's text
-never holds the level (D150's rule).
+never holds the level (D150's rule). It comes before the track's gain, whose limiter has to see the peaks of music and vocals together.
 
 ### D169. The engine writes English, and the sentence itself is its key (2026-12-27)
 **Decision:** a message from the engine or the Listen Together server stays the English sentence it is. The window looks it up in

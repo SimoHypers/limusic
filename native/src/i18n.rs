@@ -174,8 +174,10 @@ pub fn tf(key: &str, params: &[(&str, &str)]) -> String {
 /// one as it is written there, `{name}` where a title or a name goes, and the longest that fits is
 /// the one. `None` for a sentence that is not listed, and always in English.
 pub fn engine(said: &str) -> Option<String> {
-    let c = CATALOG.read().unwrap();
-    let c = c.as_ref().filter(|c| c.active.is_some())?;
+    engine_in(CATALOG.read().unwrap().as_ref().filter(|c| c.active.is_some())?, said)
+}
+
+fn engine_in(c: &Catalogs, said: &str) -> Option<String> {
     let listed = c.en.get("engine")?.as_object()?;
     let (key, parts) = (listed.iter())
         .filter_map(|(key, english)| Some((key, parts(english.as_str()?, said)?)))
@@ -184,7 +186,7 @@ pub fn engine(said: &str) -> Option<String> {
     let mut s = lookup(c.active.as_ref()?, &format!("engine.{key}"))?.to_owned();
     for (name, value) in parts {
         // An error inside an error has words of its own.
-        let inner = if name == "error" { engine(value) } else { None };
+        let inner = if name == "error" { engine_in(c, value) } else { None };
         s = s.replace(&format!("{{{name}}}"), inner.as_deref().unwrap_or(value));
     }
     Some(s)

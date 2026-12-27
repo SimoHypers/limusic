@@ -777,7 +777,7 @@ fn apply_rule(re: &regex::Regex, field: &str, replace: &str, r: &mut Resolved) -
 
 /// "Artist - Song" out of a video title: the first dash with spaces around it (hyphen, en or em
 /// dash) and text on both sides.
-fn split_title(title: &str) -> Option<(String, String)> {
+pub(crate) fn split_title(title: &str) -> Option<(String, String)> {
     let (at, sep) =
         [" - ", " – ", " — "].iter().filter_map(|s| title.find(s).map(|i| (i, *s))).min()?;
     let (artist, song) = (title[..at].trim(), title[at + sep.len()..].trim());

@@ -614,11 +614,11 @@ pub(crate) async fn song_of(state: &AppState, video: &SongItem) -> Option<SongIt
 fn track_of(video: &SongItem) -> SourceTrack {
     let artist = crate::lastfm::primary_artist(&video.artists, false, &video.artist_runs);
     // "Artist - Song (Official Video)", as some channels title theirs.
-    let title = match video.title.split_once(" - ") {
-        Some((before, song)) if norm(before) == norm(&artist) => song,
-        _ => &video.title,
+    let title = match crate::lastfm::split_title(&video.title) {
+        Some((before, song)) if norm(&before) == norm(&artist) => song,
+        _ => video.title.clone(),
     };
-    SourceTrack { title: title.to_owned(), artists: vec![artist], ..Default::default() }
+    SourceTrack { title, artists: vec![artist], ..Default::default() }
 }
 
 fn best(src: &SourceTrack, songs: Vec<SongItem>) -> Answer {
@@ -2146,6 +2146,7 @@ mod tests {
         let found = (Tier::Matched, Some("song".to_owned()));
         assert_eq!(of("Paper Boats (Official Music Video)", "Nora Vale"), found);
         assert_eq!(of("Nora Vale - Paper Boats (Official HD Video) [4K]", "Nora Vale"), found);
+        assert_eq!(of("Nora Vale \u{2013} Paper Boats (Official Video)", "Nora Vale"), found);
         assert_eq!(of("Paper Boats", "Nora Vale, Someone Else"), found);
         assert_eq!(of("Paper Boats (Live)", "Nora Vale").1.as_deref(), Some("live"));
         // Someone's own upload, and a video of another song: they stay the video.

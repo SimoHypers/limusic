@@ -2634,17 +2634,19 @@ impl AppState {
         if wants_video(&self.db) || self.lt.is_guest().await {
             return;
         }
-        let (video, epoch) = {
+        let gen = self.generation.load(Ordering::SeqCst);
+        let (video, epoch, starting) = {
             let q = self.queue.lock().await;
             let Some(row) = q.items.get(index) else { return };
             // A queue of one comes round to the row that plays: never under the listener's ears.
-            if index == q.current && !self.current_loading() {
+            let starting = index == q.current;
+            if starting && !self.current_loading() {
                 return;
             }
             if !is_mix(q.source_id.as_deref()) || !lists_a_video(row) {
                 return;
             }
-            (row.clone(), q.epoch)
+            (row.clone(), q.epoch, starting)
         };
         // Half heard as the video before a restart: the saved position is the video's.
         if self.pending_seek.lock().unwrap().as_ref().is_some_and(|(id, _)| *id == video.video_id) {
@@ -2661,12 +2663,22 @@ impl AppState {
             if q.epoch != epoch || q.lookahead_loaded == Some(index) {
                 return; // another queue, or the player holds the video already
             }
-            let is_it = |i: &&mut SongItem| i.video_id == video.video_id;
-            let Some(row) = q.items.get_mut(index).filter(is_it) else { return };
+            // Its turn came while this was asked. The start that plays it asks for itself, and may
+            // have loaded the video by now.
+            let superseded = !starting || self.generation.load(Ordering::SeqCst) != gen;
+            if index == q.current && superseded {
+                return;
+            }
+            let is_it = |i: &SongItem| i.video_id == video.video_id;
+            let Some(row) = q.items.get_mut(index).filter(|i| is_it(i)) else { return };
             take_song(row, &song);
-            // Un-shuffling rebuilds the queue from this copy, which would bring the video back.
-            if let Some(row) = q.shuffle_orig.iter_mut().flatten().find(is_it) {
-                take_song(row, &song);
+            // Un-shuffling rebuilds the queue from this copy, which would bring the video back. The
+            // same video can be there twice, once queued by hand: this row's own copy first.
+            if let Some(orig) = q.shuffle_orig.as_mut() {
+                let own = orig.iter().position(|i| *i == video);
+                if let Some(at) = own.or_else(|| orig.iter().position(is_it)) {
+                    take_song(&mut orig[at], &song);
+                }
             }
         }
         self.emit_queue().await;

@@ -1353,12 +1353,14 @@ fn ensure_reverb_asset(decks: &Decks, preset: u8) -> Result<std::path::PathBuf, 
 
 fn apply_filters(decks: &Decks, deck: usize, af: &AudioFilters) -> Result<(), Error> {
     let Some(mpv) = decks.mpv(deck) else { return Ok(()) };
-    let mut chain = af_chain(af.gain[deck], 0, 1.0);
-    if af.vocals {
+    // The vocals go in before the gain: its limiter has to see the peaks of both together.
+    let mut chain = if af.vocals { vocals::entry(decks) } else { String::new() };
+    let gain = af_chain(af.gain[deck], 0, 1.0);
+    if !gain.is_empty() {
         if !chain.is_empty() {
             chain.push(',');
         }
-        chain.push_str(&vocals::entry(decks));
+        chain.push_str(&gain);
     }
     if !af.eq.is_empty() {
         if !chain.is_empty() {

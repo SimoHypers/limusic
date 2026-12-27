@@ -159,6 +159,11 @@ mod tests {
         near(level(&p, vocals), flat, "all of the vocals");
         p.set_vocals(0.0).unwrap();
         assert!(level(&p, vocals) < -34.0, "back to 0");
+        // A quiet song is lifted after its two halves are one, so the limiter sees their peaks.
+        p.set_gain(Some(6.0)).unwrap();
+        let af = p.mpv().get_property::<String>("af").unwrap();
+        assert!(af.contains("@vocals") && af.find("@vocals") < af.find("alimiter"), "{af}");
+        p.set_gain(None).unwrap();
         p.drop_vocals();
         load(&stereo);
         near(level(&p, vocals), flat, "karaoke off");
