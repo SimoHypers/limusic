@@ -65,7 +65,14 @@
 		"all_results_for": "\"{query}\" sorgusu için bütün sonuçlar",
 		"refresh": "Yenile",
 		"videos": "Videolar",
-		"restore": "Geri al"
+		"restore": "Geri al",
+		"cut": "Kes",
+		"paste": "Yapıştır",
+		"private": "Gizli",
+		"unlisted": "Listelenmemiş",
+		"played_once": "Bir kez dinlendi",
+		"played_times": "{count} kez dinlendi",
+		"updated_on": "{date} tarihinde güncellendi"
 	},
 	"nav": {
 		"home": "Ana Sayfa",
@@ -90,7 +97,15 @@
 		"saved_accounts_hint": "Geçmek için kaydedilmiş bir hesabı seçin.",
 		"no_channels": "YouTube seçilebilir bir kanal döndürmedi.",
 		"stats": "İstatistikler",
-		"discord": "Limusic Discord sunucusuna katıl"
+		"discord": "Limusic Discord sunucusuna katıl",
+		"sign_in_window": "Youtube Music'te oturum açın",
+		"signing_in": "Giriş yapılıyor...",
+		"finish_in_window": "Açılan pencerede Google'da oturum açma işlemini tamamlayın.",
+		"use_cookie": "Bunun yerine çerezle oturum açın",
+		"cookie_title": "Çerezle oturum aç",
+		"cookie_window_failed": "Oturum açma penceresi bu bilgisayarda açılamıyor.",
+		"cookie_desc": "Oturumunuz açıkken tarayıcınızda music.youtube.com adresini açın, geliştirici araçlarından sitenin yaptığı herhangi bir isteğin “Cookie” başlığını kopyalayın ve buraya yapıştırın.",
+		"cookie_placeholder": "“Cookie” başlığı"
 	},
 	"player": {
 		"play": "Oynat",
@@ -203,7 +218,7 @@
 		"card_small": "Küçük",
 		"card_medium": "Orta",
 		"card_large": "Büyük",
-		"mood_chips": "Ruh hali filtreleli",
+		"mood_chips": "Ruh hali filtreleri",
 		"mood_chips_desc": "Akışın üstünde yer alan ve onu tek bir ruh haline veya türe daraltan filtre çipleri satırı.",
 		"artwork_backdrop": "Selamlamanın arkasında albüm kapağı",
 		"artwork_backdrop_desc": "Başlığı, o an çalan parçanın kapak resmiyle renklendirir.",
@@ -497,8 +512,7 @@
 			"player_album": "Başlık altında albüm ve yıl",
 			"match": "Diğer cihazlarım ile eşleştir",
 			"cover_lyric_hint": "Sözleri senkronize edilmiş şarkılarda, kapak görseli ile şarkı başlığının arasında söylenen şarkı sözü satırını gösterir. Üzerine tıklandığında şarkı sözleri açılır. Yalnızca yeni düzen için geçerlidir.",
-			"player_album_hint": "Sanatçı adlarının yanında şarkının yer aldığı albümü ve yayınlanma yılını gösterir. Tıklandığında albüm açılır. Yalnızca yeni düzen için geçerlidir.",
-			"match_hint": "Bağlı telefonunuzun temasını seçin ve değişiklikleri takip edin. Telefonunuzda da bu özelliği etkinleştirin; böylece buradaki değişiklikler telefona yansıtılır."
+			"player_album_hint": "Sanatçı adlarının yanında şarkının yer aldığı albümü ve yayınlanma yılını gösterir. Tıklandığında albüm açılır. Yalnızca yeni düzen için geçerlidir."
 		},
 		"playback": {
 			"audio_quality": "Ses kalitesi",
@@ -1365,7 +1379,8 @@
 		"recent": "Son aramalar",
 		"clear_recent": "Temizle",
 		"forget": "\"{query}\" sorgusunu son aramalardan kaldır",
-		"filters": "Sonuç türleri"
+		"filters": "Sonuç türleri",
+		"no_results_hint": "Yazımını kontrol edin ya da daha az kelime kullanmayı deneyin."
 	},
 	"add_playlist": {
 		"confirm": "Çalma listelerine ekle",
@@ -2146,7 +2161,7 @@
 		"open": "Özeti Aç",
 		"save_image": "Fotoğrafı kaydet",
 		"copy_image": "Fotoğrafı kopyala",
-		"saved": "Özzet fotoğrafı kaydedildi",
+		"saved": "Özet fotoğrafı kaydedildi",
 		"copied": "Özet fotoğrafı kopyalandı",
 		"again": "Tekrar izle",
 		"card_alt": "Özet kartınız",
@@ -2198,7 +2213,7 @@
 		"biggest_day": "En önemli gün",
 		"biggest_day_hint": "O gün ne yaşadın?",
 		"active_days": "Müzikle geçen günler",
-		"active_days_of": "/80",
+		"active_days_of": "/{count}",
 		"every_day": "Her bir gün.",
 		"longest_streak": "En uzun seri",
 		"song_streak": "En yoğun zamanında {days} gün üst üste",
@@ -2289,5 +2304,36 @@
 		"failed": "Yeni Limusic'e geçiş yapılamadı: {error}",
 		"download": "İndir",
 		"downloading": "Yeni Limusic indiriliyor, {percent}%"
+	},
+	"sidebar": {
+		"your_library": "Kütüphaneniz",
+		"pinned": "Sabitlenmiş",
+		"recent": "Son çalınanlar",
+		"find": "Kütüphanende ara",
+		"find_placeholder": "Kütüphanende ara…",
+		"sort_library": "Kütüphane sırası",
+		"sort_recent": "Son çalınanlar",
+		"sort_az": "A'dan Z'ye",
+		"customize": "Kenar çubuğunu özelleştir",
+		"customize_hint": "Değişiklikler kenar çubuğunda görünür. Bir satırı sürükleyerek yerini değiştirebilirsiniz. Devre dışı bıraktığınız öğeler kütüphanenizde kalır ve arayarak bu öğelere hâlâ erişebilirsiniz.",
+		"links": "Linkler",
+		"buttons": "Düğmeler",
+		"light_dark": "Aydınlık veya karanlık",
+		"filters": "Kütüphane filtreleri",
+		"settings_stays": "Herzaman görünür, böylece buraya geri dönebilirsiniz",
+		"hidden_cards": "Gizli",
+		"hidden_cards_hint": "Bir çalma listesi, albüm veya sanatçıyı gizlemek için kenar çubuğuna sağ tıklayın. Siz tekrar görünür yapana kadar burada listelenir.",
+		"show": "Göster",
+		"show_named": "{name} öğesini kenar çubuğunda göster",
+		"hide_named": "Gizle: {name}",
+		"hide_card": "Kenar çubuğunda gizle",
+		"show_card": "Kenar çubuğunda göster",
+		"hidden_toast": "{name} gizlendi. Özelleştirme ayarlarlarından geri getirilebilir."
+	},
+	"customize": {
+		"title": "Düzen özelleştirme",
+		"sidebar": "Kenar çubuğu",
+		"topbar": "Üst çubuk",
+		"topbar_menu": "Üst çubuğu özelleştir"
 	}
 }
