@@ -468,7 +468,7 @@ pub struct LyricsView {
     /// The user scrolled: the view stays where they put it until then.
     hands_off_until: Instant,
     /// What was last drawn, so a position tick that moves nothing re-renders nothing.
-    drawn: (isize, isize, bool),
+    drawn: (isize, isize, bool, i64),
     looks: Looks,
     /// The runs of words that can sweep or glow now (the lines sung and just sung), by line and
     /// part: views of their own, so a sweep's frame redraws them alone, not every line.
@@ -588,7 +588,7 @@ impl LyricsView {
             // `SCROLL_EASE`: a slow start, a quick middle, a long settle.
             scroll_ease: Easing::cubic_bezier(0.86, 0., 0.2, 1.).expect("a valid curve"),
             hands_off_until: Instant::now(),
-            drawn: (-2, -2, false),
+            drawn: (-2, -2, false, 0),
             looks: Looks::new(prefs),
             runs: HashMap::new(),
             wake: None,
@@ -757,14 +757,16 @@ impl LyricsView {
             )
     }
 
-    /// The line sung, the line to scroll to, or playing, changed since the last render.
+    /// The line sung, the line to scroll to, playing, or how late the lyrics show (it grows with the
+    /// speed) changed since the last render.
     fn moved(&self, cx: &App) -> bool {
         let pb = self.playback.read(cx);
         let l = self.lyrics.read(cx);
         // Nothing timed on screen: the lyrics' own changes re-render it.
         let Some(ly) = synced(l, pb) else { return false };
-        let ms = pb.song_secs() * 1000. - late(ly, pb, cx) as f64;
-        (line_at(&ly.lines, ms), line_at(&ly.lines, ms + 500.), pb.playing) != self.drawn
+        let late = late(ly, pb, cx);
+        let ms = pb.song_secs() * 1000. - late as f64;
+        (line_at(&ly.lines, ms), line_at(&ly.lines, ms + 500.), pb.playing, late) != self.drawn
     }
 
     /// Each line's top in the view at scroll offset 0 and its height, from the last layout. The
@@ -1024,7 +1026,7 @@ impl Render for LyricsView {
                 let active = line_at(&ly.lines, ms);
                 // The view moves to a line before it is sung, so it lands as the singer reaches it.
                 let scroll_to = line_at(&ly.lines, ms + 500.);
-                self.drawn = (active, scroll_to, playing);
+                self.drawn = (active, scroll_to, playing, offset_ms);
                 let n = ly.lines.len();
                 // Theater moves the view into another column, and the size, the width and the
                 // romanized or translated lines move every line: place the line again there.
@@ -1507,7 +1509,7 @@ pub struct CoverLyric {
     playback: Entity<Playback>,
     lyrics: Entity<NowLyrics>,
     panels: Entity<Panels>,
-    drawn: (isize, bool),
+    drawn: (isize, bool, i64),
     clock: Clock,
     looks: Looks,
 }
@@ -1518,9 +1520,10 @@ impl CoverLyric {
             let pb = this.playback.read(cx);
             let l = this.lyrics.read(cx);
             let ly = synced(l, pb);
-            let ms = ly.map_or(0., |ly| pb.song_secs() * 1000. - late(ly, pb, cx) as f64);
+            let late = ly.map_or(0, |ly| late(ly, pb, cx));
+            let ms = pb.song_secs() * 1000. - late as f64;
             let at = ly.map_or(-1, |ly| line_at(&ly.lines, ms));
-            if (at, pb.playing) != this.drawn || this.clock.stale(ms) {
+            if (at, pb.playing, late) != this.drawn || this.clock.stale(ms) {
                 cx.notify();
             }
         };
@@ -1533,7 +1536,7 @@ impl CoverLyric {
             playback: models.playback.clone(),
             lyrics: models.lyrics.clone(),
             panels,
-            drawn: (-2, false),
+            drawn: (-2, false, 0),
             clock: Clock::default(),
             looks: Looks::new(cx.try_global::<Prefs>().copied().unwrap_or_default()),
         }
@@ -1557,9 +1560,10 @@ impl Render for CoverLyric {
         let (playing, speed) = (pb.playing, pb.speed);
         let l = self.lyrics.read(cx).lyrics.clone();
         let lyric = synced(self.lyrics.read(cx), pb).and(l.as_deref());
-        let ms = lyric.map_or(0., |ly| pb.song_secs() * 1000. - late(ly, pb, cx) as f64);
+        let late = lyric.map_or(0, |ly| late(ly, pb, cx));
+        let ms = pb.song_secs() * 1000. - late as f64;
         let at = lyric.map_or(-1, |ly| line_at(&ly.lines, ms));
-        self.drawn = (at, playing);
+        self.drawn = (at, playing, late);
         let open = lyric.is_some();
         let (size, h) = cover_lyric_size(window, self.panels.read(cx), open);
         let line = lyric.and_then(|ly| ly.lines.get(at.max(0) as usize).filter(|_| at >= 0));

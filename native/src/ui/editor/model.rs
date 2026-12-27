@@ -105,22 +105,36 @@ fn undashed(tokens: Vec<Vec<String>>) -> Vec<Vec<String>> {
     out
 }
 
-/// The same for words that came timed: a dash's time goes to the word before it, so an edit of the
-/// line matches the words one for one.
+/// The same for words that came timed, by the same rule, so an edit of the line matches the words one
+/// for one. A dash's time goes to the word before it; one at the start leaves the word its own.
 fn undash(words: &[Word]) -> Vec<Word> {
     let mut out: Vec<Word> = Vec::new();
-    for w in words {
+    let mut lead = String::new();
+    for (k, w) in words.iter().enumerate() {
+        let ends = |w: Option<&Word>| w.is_none_or(|w| w.text.ends_with(' '));
+        let before = k.checked_sub(1).map(|j| &words[j]);
+        // A part of a split word is no token of its own.
+        let alone = dash(w.label()) && ends(before) && (k + 1 == words.len() || ends(Some(w)));
         match out.last_mut() {
-            Some(p) if dash(w.label()) && p.bg == w.bg && p.text.ends_with(' ') => {
+            Some(p) if alone => {
                 p.text += &w.text;
                 if p.timed() {
-                    p.end = w.end.or(p.end);
+                    p.end = p.end.max(w.end);
                 }
             }
-            _ => out.push(w.clone()),
+            None if alone => lead += &w.text,
+            _ => {
+                let text = std::mem::take(&mut lead) + &w.text;
+                out.push(Word { text, ..w.clone() });
+            }
         }
     }
-    out
+    // Nothing but dashes: as they were.
+    if lead.is_empty() {
+        out
+    } else {
+        words.to_vec()
+    }
 }
 
 /// The text field as words: a space ends a word, a `|` splits one into parts tapped apart.
@@ -1294,6 +1308,19 @@ mod tests {
         assert_eq!(joined.words, [timed("lamp - ", 0, 500), timed("boat", 500, 900)]);
         let fixed = set_line_text(&l, "lamp - boats").unwrap();
         assert_eq!(fixed.words, [timed("lamp - ", 0, 500), timed("boats", 500, 900)]);
+        // Under a word still held, sung by the other voice, or first in the line.
+        let bg = |w: Word| Word { bg: true, ..w };
+        let l = line(vec![
+            timed("- ", 0, 90),
+            timed("lamp ", 100, 1000),
+            bg(timed("- ", 400, 500)),
+            bg(timed("boat", 1000, 1400)),
+        ]);
+        let fixed = set_line_text(&l, "- lamp - boats").unwrap();
+        assert_eq!(fixed.words, [timed("- lamp - ", 100, 1000), bg(timed("boats", 1000, 1400))]);
+        // A part of a split word is not one.
+        let l = line(vec![timed("la", 0, 100), timed("-", 100, 200), timed("la", 200, 300)]);
+        assert_eq!(undash(&l.words), l.words);
     }
 
     #[test]

@@ -39,7 +39,9 @@ fn typed(text: &str) -> Option<i64> {
         .collect();
     // A unit written with a point of its own ("sek.") leaves it at the end.
     let secs = number.trim_end_matches('.').parse::<f64>().ok()?;
-    Some(clamp((secs * 100.).round() as i64 * 10))
+    // Held to the range first: a number long enough would not fit once multiplied.
+    let max = MAX_MS as f64 / 1000.;
+    Some((secs.clamp(-max, max) * 100.).round() as i64 * 10)
 }
 
 type Set = Box<dyn Fn(i64, &str, &mut Window, &mut App)>;
@@ -185,6 +187,7 @@ mod tests {
         assert_eq!(typed(" \u{2212}0.05s"), Some(-50));
         assert_eq!(typed("1.5 sek."), Some(1500));
         assert_eq!(typed("99"), Some(MAX_MS));
+        assert_eq!(typed("-100000000000000000000"), Some(-MAX_MS));
         for half in ["", "-", "+", ".", "s", "1-2"] {
             assert_eq!(typed(half), None, "{half}: nothing to set yet");
         }

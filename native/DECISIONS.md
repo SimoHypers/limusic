@@ -3640,7 +3640,8 @@ sum and the only place a view asks. The one for every song grows with the playba
   lyric editor's taps (which have their own tap offset) and karaoke's mix know nothing of it either.
 - **One control for both** (`lyrics/timing.rs`): a tenth of a second a step, and the value is a field for anything finer.
 **Layouts:** every one that shows lyrics; set from the footer's display popover and Settings, Playback.
-**Binds:** anything new that follows the singing takes its time from `late`, never from `offset_ms` alone.
+**Binds:** anything new that follows the singing takes its time from `late`, never from `offset_ms` alone, and keeps it in what it
+compares before a redraw: it moves when only the speed does.
 
 ### D188. The first of two versions to go live wins, and the other's author is told (2026-12-27)
 **Decision:** when two people send the same new song, approving one still closes the other, with no penalty. What changed is that

@@ -873,7 +873,9 @@ impl ReviewPage {
                 cx,
             )));
         }
-        let versions = model::versions(open, &self.items);
+        // By the queue's own row: the one opened keeps the count it was opened with.
+        let row = self.items.iter().find(|i| i.revision == open.revision).unwrap_or(open);
+        let versions = model::versions(row, &self.items);
         if versions > 1 {
             out.push(wrap(notice(
                 theme.warning,
