@@ -20,7 +20,7 @@ use x11rb::{
     connection::Connection,
     cookie::{Cookie, VoidCookie},
     errors::ConnectionError,
-    properties::{WmHints, WmSizeHints},
+    properties::{WmHints, WmSizeHints, WmSizeHintsSpecification},
     protocol::{
         sync,
         xinput::{self, ConnectionExt as _},
@@ -535,6 +535,10 @@ impl X11WindowState {
             bounds.size.height = 600.into();
         }
 
+        // LIMUSIC: an app that names the screen names the spot on it too, and the window goes exactly
+        // there. Unsaid, a window manager puts it where it likes, and two pixels over each time.
+        let placed = params.display_id.is_some();
+        let x = bounds.origin.x.0 + if placed { 0 } else { 2 };
         check_reply(
             || {
                 format!(
@@ -542,7 +546,7 @@ impl X11WindowState {
                     visual.depth,
                     x_window,
                     visual_set.root,
-                    bounds.origin.x.0 + 2,
+                    x,
                     bounds.origin.y.0,
                     bounds.size.width.0,
                     bounds.size.height.0
@@ -552,7 +556,7 @@ impl X11WindowState {
                 visual.depth,
                 x_window,
                 visual_set.root,
-                (bounds.origin.x.0 + 2) as i16,
+                x as i16,
                 bounds.origin.y.0 as i16,
                 bounds.size.width.0 as u16,
                 bounds.size.height.0 as u16,
@@ -578,7 +582,7 @@ impl X11WindowState {
             )?;
 
             let reply = get_reply(|| "X11 GetGeometry failed.", xcb.get_geometry(x_window))?;
-            if reply.x == 0 && reply.y == 0 {
+            if !placed && reply.x == 0 && reply.y == 0 {
                 bounds.origin.x.0 += 2;
                 // Work around a bug where our rendered content appears
                 // outside the window bounds when opened at the default position
@@ -794,6 +798,12 @@ impl X11WindowState {
                 size_hints.min_size = Some((size.width.0, size.height.0));
             }
             size_hints.max_size = Some((max_texture_size as i32, max_texture_size as i32));
+            if placed {
+                // Static: the spot is the window's own, not that of a frame drawn round it.
+                let at = (WmSizeHintsSpecification::UserSpecified, x, bounds.origin.y.0);
+                size_hints.position = Some(at);
+                size_hints.win_gravity = Some(xproto::Gravity::STATIC);
+            }
             check_reply(
                 || {
                     format!(
@@ -1301,6 +1311,16 @@ impl X11WindowStatePtr {
         bounds.map(|b| b.scale(scale_factor))
     }
 
+    // LIMUSIC: where the window is on the desktop, in device pixels.
+    pub fn root_origin(&self) -> anyhow::Result<Point<i32>> {
+        let root = self.state.borrow().x_root_window;
+        let at = get_reply(
+            || "X11 TranslateCoordinates failed.",
+            self.xcb.translate_coordinates(self.x_window, root, 0, 0),
+        )?;
+        Ok(Point { x: at.dst_x.into(), y: at.dst_y.into() })
+    }
+
     pub fn set_bounds(&self, bounds: Bounds<i32>) -> anyhow::Result<()> {
         let (is_resize, content_size, scale_factor) = {
             let mut state = self.state.borrow_mut();
@@ -1309,13 +1329,8 @@ impl X11WindowStatePtr {
             let is_resize = bounds.size.width != state.bounds.size.width
                 || bounds.size.height != state.bounds.size.height;
 
-            // If it's a resize event (only width/height changed), we ignore `bounds.origin`
-            // because it contains wrong values.
-            if is_resize {
-                state.bounds.size = bounds.size;
-            } else {
-                state.bounds = bounds;
-            }
+            // LIMUSIC: the spot too, right since `root_origin`: a drag of the left edge moves it.
+            state.bounds = bounds;
 
             let gpu_size = query_render_extent(&self.xcb, self.x_window)?;
             if let Some(renderer) = &mut state.renderer {
@@ -1475,12 +1490,11 @@ impl PlatformWindow for X11Window {
     fn set_minimum_size(&self, size: Size<Pixels>) {
         let state = self.0.state.borrow();
         let min = size.to_device_pixels(state.scale_factor);
-        let mut hints = WmSizeHints::new();
+        // On top of what was said at open: the window manager may not have read that yet.
+        let said = WmSizeHints::get_normal_hints(&self.0.xcb, self.0.x_window);
+        let said = said.ok().and_then(|c| c.reply().ok()).flatten();
+        let mut hints = said.unwrap_or_else(WmSizeHints::new);
         hints.min_size = Some((min.width.0, min.height.0));
-        if let Some(renderer) = &state.renderer {
-            let max = renderer.max_texture_size() as i32;
-            hints.max_size = Some((max, max));
-        }
         check_reply(
             || "X11 change of WM_SIZE_HINTS failed",
             hints.set_normal_hints(&self.0.xcb, self.0.x_window),

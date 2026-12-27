@@ -1039,7 +1039,7 @@ impl X11Client {
                 }
             }
             Event::ConfigureNotify(event) => {
-                let bounds = Bounds {
+                let mut bounds = Bounds {
                     origin: Point {
                         x: event.x.into(),
                         y: event.y.into(),
@@ -1050,6 +1050,13 @@ impl X11Client {
                     },
                 };
                 let window = self.get_window(event.window)?;
+                // LIMUSIC: from the server itself, not the window manager (the top bit), the spot is
+                // the one inside the frame drawn round the window.
+                if event.response_type & 0x80 == 0
+                    && let Some(origin) = window.root_origin().log_err()
+                {
+                    bounds.origin = origin;
+                }
                 window
                     .set_bounds(bounds)
                     .context("X11: Failed to set window bounds")

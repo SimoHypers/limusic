@@ -3597,3 +3597,20 @@ needs no second clock and every scroller takes it unchanged.
 **Binds:** the steps carry `ScrollSource::Touch`, so whatever uses the wheel for something other than scrolling (the volume, the
 equalizer's band width) must ignore that source, or a flick runs the volume up.
 **Left out:** flicks one after another do not add up as they do in GTK.
+
+### D197. The main window opens where it was, from one saved place (2026-12-27, #1055)
+**Decision:** `ui/place.rs` keeps the main window's size, spot, screen and whether it was maximized in the `native_window` setting: half
+a second after it last moved, when it closes into the tray or gives way to the mini player, and on quit. Every way the window opens reads
+that one row (`place::opening`), so nothing passes bounds around.
+**The screen goes with the spot:** macOS counts a window's spot from its own screen's corner and Windows needs to be told the screen, or the
+window falls back to the main one. Without it a window on a second screen also came back from the tray on the first.
+**When it can't:** a window whose middle is on no screen any more opens centered on the main one (#459); one too big for its screen is shrunk to it
+(#984). A fullscreen window comes back as a plain one. Wayland tells no window its spot, so there it is the size and the maximized state.
+**Without the shadow (Wayland):** the size kept is the window's own (`inner_window_bounds`), and the vendored Linux backend puts the shadow the app
+draws on top of the size a window opens at (`LIMUSIC` in `wayland/window.rs`). With the shadow counted, the window grew by 40 px a launch on one
+desktop or shrank by it on the other.
+**X11 has to be told:** a window manager puts a window where it likes unless the spot is marked as chosen. The vendored Linux backend marks it for a
+window opened with a `display_id`, so pass one only for a spot the user picked (the mini player does too). A maximized window is asked for again
+once it is up: X11 passes over the first one. The spot is asked of the server when it reports a change itself: that one counts from the frame's corner.
+**Machine-local:** a backup leaves it out (`NATIVE_INTERNAL_KEYS`). The Tauri app's `.window-state.json` is not read: its numbers are in other units, and it
+is one drag to set again.

@@ -85,6 +85,8 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
 
 ### Shell and navigation
 
+- [x] The window opens at the size and spot it was left at, on its screen, maximized or not (#1055, D197;
+      not yet seen on Windows and macOS)
 - [x] Own titlebar
 - [x] Past the Tauri app (D77): the titlebar redesigned, a search field in the middle that opens
       with the typeahead and Ctrl+K named beside it, Discord and Last.fm status shown only once
