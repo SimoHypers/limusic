@@ -13,7 +13,7 @@ members = [
 [workspace.package]
 # The native app's version (native/Cargo.toml): the engine sends it to lyrics and scrobbling
 # services and writes it into backups. Bump both; native-release.yml refuses a mismatch.
-version = "2.0.0"
+version = "2.0.1"
 edition = "2021"
 license = "GPL-3.0-or-later"
 
