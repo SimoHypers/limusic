@@ -773,8 +773,11 @@ impl Player {
     }
 
     /// Whether this change should overlap at all: crossfade is on, and there is a track playing
-    /// to fade out of.
+    /// to fade out of. Asked under the swap lock: a fade that is just starting has already moved to
+    /// the incoming deck but not unpaused it yet, and a skip landing there took it for a paused
+    /// player and cut.
     fn wants_manual_fade(&self) -> bool {
+        let _swap = self.decks.pending.lock().unwrap();
         self.decks.crossfade_ms.load(Ordering::Relaxed) > 0
             && !self.is_idle()
             && !self.mpv().get_property::<bool>("pause").unwrap_or(true)
