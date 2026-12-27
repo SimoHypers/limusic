@@ -777,7 +777,7 @@ fn apply_rule(re: &regex::Regex, field: &str, replace: &str, r: &mut Resolved) -
 
 /// "Artist - Song" out of a video title: the first dash with spaces around it (hyphen, en or em
 /// dash) and text on both sides.
-fn split_title(title: &str) -> Option<(String, String)> {
+pub(crate) fn split_title(title: &str) -> Option<(String, String)> {
     let (at, sep) =
         [" - ", " – ", " — "].iter().filter_map(|s| title.find(s).map(|i| (i, *s))).min()?;
     let (artist, song) = (title[..at].trim(), title[at + sep.len()..].trim());
@@ -800,7 +800,7 @@ fn split_title(title: &str) -> Option<(String, String)> {
 /// them. "feat." needs no handling, YouTube Music puts features in the track title, which is also
 /// where Last.fm wants them.
 // ponytail: separator scan. A real credit parser only if users report bylines it gets wrong.
-fn primary_artist(artists: &str, strict: bool, runs: &[ArtistRun]) -> String {
+pub(crate) fn primary_artist(artists: &str, strict: bool, runs: &[ArtistRun]) -> String {
     let mut cuts = vec![","];
     if strict {
         cuts.push("&");
@@ -991,7 +991,7 @@ pub async fn connect(state: Arc<AppState>) -> Result<(), String> {
                 }
             }
         }
-        emit_state(&state.app, false, None, Some("Last.fm authorization timed out — try again"));
+        emit_state(&state.app, false, None, Some("Last.fm authorization timed out. Try again."));
     });
     Ok(())
 }

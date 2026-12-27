@@ -3574,3 +3574,45 @@ does the app say that the country or a VPN is the likely reason. No connection, 
 not say: a refused song reads "Video unavailable", the same as a deleted one (#564).
 **Binds:** `InnerTube::music_offered`. The words say "most likely": the redirect is a fact, why it happened is not. Songs are
 still skipped one by one there, since the clients that are not YouTube Music's own play most of them.
+
+### D168. A song prepared for karaoke keeps its vocals, and the player mixes them in (2026-12-27)
+**Decision:** what karaoke prepares is four channels: the music's left and right, then the vocals', which add up to the original. One
+entry of mpv's filter chain (`crates/player/src/vocals.rs`) mixes them to stereo with the vocals at the level the panel's slider sets, 0 to
+100%, kept across launches. The slider moves the running filter, so nothing reloads and no song is prepared again.
+**Why:** a level could also be reached by playing the original beside the instrumental, but two files on two clocks drift, and mpv's own
+way to mix two files (`lavfi-complex`) starts the song over at each change. One file has one clock.
+**Cost:** a prepared song takes twice the disk, and the first copy of each one made before this is not used again: it goes when the cache
+makes room.
+**Known limit:** a listener's own 5.1 file played while karaoke is on has its back channels at the vocals' level.
+**Binds:** nothing may hand mpv a prepared song before `Player::set_vocals`: without the filter its vocals play in full. The filter's text
+never holds the level (D150's rule). It comes before the track's gain, whose limiter has to see the peaks of music and vocals together.
+
+### D169. The engine writes English, and the sentence itself is its key (2026-12-27)
+**Decision:** a message from the engine or the Listen Together server stays the English sentence it is. The window looks it up in
+en.json's `engine` section (`i18n::engine`), where the same sentence stands with `{name}` for what changes, and shows the listener's
+language. A sentence that is not there is shown in English, as before. `toast::words` and `toast::notice` do it, so every toast and
+error page has it.
+**Why:** the engine hands its messages on as plain text (`Err(String)`, an event's `message`) in some 70 places, and the server sends
+sentences, so a key beside each would have meant another type through all of them and a change of the server's contract.
+**Binds:** a new sentence the listener can see goes into `engine` too. A test fails when one of the two is changed and the other is not.
+Text shown outside a toast or an error page goes through `toast::words`.
+
+### D170. A list YouTube made plays the song, not the music video it holds (2026-12-27)
+**Decision:** in a queue started from a mix or a playlist YouTube made (`RD…`), a row that holds a music video becomes the song it
+is of just before it is played or lined up. The song is found by a search and taken only on a sure match; the video stays as
+the row's other version. Nothing changes with "Play the video first" on, for a row the listener added, or in a playlist a person made: a
+video there was put there.
+**Why:** those lists hold the video wherever a song has one (46 of 52 rows in the list looked at), so they played intros, sketches and
+other cuts. YouTube's own pairing of the two reaches only some accounts, so it cannot be asked.
+**Cost:** one search per song, kept in `import_matches` under `video:<id>`, so a list played again asks nothing. The song on its way waits up
+to 2 seconds for it, then the video plays.
+**Binds:** never look a whole list up at once: 100 searches in a row are what gets an address flagged. The playing row of a page is found
+with `DetailPage::is_now`, which knows both versions.
+
+### D171. A song is heard once half of it played in one go (2026-12-27)
+**Decision:** "Shuffle songs you haven't heard" on an artist's page leaves out a song when this device's listening history holds one play of at
+least half of it. The same title by the same artist is the same song, and so is its music video. A play of unknown length counts.
+**Why:** a play is stored after 30 seconds, so a song skipped at 40 would never come up again if every play counted; and a single and its
+album hold one song under two ids.
+**Known limits:** plays from before Limusic, on Last.fm for example, are not known. A live version or a remix is a song of its own.
+**Binds:** ask `stats::unheard` wherever a screen speaks of songs not heard yet.

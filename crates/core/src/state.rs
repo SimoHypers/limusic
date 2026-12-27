@@ -118,6 +118,10 @@ pub struct AppState {
     equalizer_original: AtomicBool,
     /// One change to the player's equalizer at a time, each reading the latest inside its turn.
     equalizer_apply: std::sync::Mutex<()>,
+    /// How much of the vocals karaoke leaves in, in percent ([`Self::set_karaoke_vocals`]).
+    karaoke_vocals: std::sync::atomic::AtomicU8,
+    /// Held while the player is brought to it, so that the latest level is the last one set.
+    karaoke_vocals_apply: std::sync::Mutex<()>,
     /// Crossfade held off for this session: the lyric editor (while open) or /review (while its
     /// song plays) needs the song's last seconds, and a fade swaps to the next one before them
     /// (#694). Read by [`Self::apply_crossfade`], and by `hear` so editing time stays out of the
@@ -1021,6 +1025,7 @@ impl AppState {
         lastfm: crate::lastfm::LastfmHandle,
     ) -> Self {
         let equalizer = Equalizer::read(db.get_setting(crate::equalizer::KEY).as_deref()).into();
+        let karaoke_vocals = saved_karaoke_vocals(&db).into();
         AppState {
             it,
             clients,
@@ -1040,6 +1045,8 @@ impl AppState {
             equalizer,
             equalizer_original: AtomicBool::new(false),
             equalizer_apply: Default::default(),
+            karaoke_vocals,
+            karaoke_vocals_apply: Default::default(),
             crossfade_hold: AtomicBool::new(false),
             crossfade_apply: Mutex::new(()),
             auth: tokio::sync::Mutex::default(),
@@ -1232,12 +1239,12 @@ impl AppState {
         if let Some(expect) = expect_account {
             let live = self.it.cookie().unwrap_or_default();
             if innertube::cookie_sapisid(&live) != Some(expect) {
-                return Err("The active account changed — skipping this sign-in.".into());
+                return Err("The active account changed, so this sign-in was skipped.".into());
             }
         }
         let cookie = cookie.trim().to_owned();
         if innertube::cookie_sapisid(&cookie).is_none() {
-            return Err("Sign-in didn't complete — try signing in again.".into());
+            return Err("Sign-in didn't complete. Try signing in again.".into());
         }
         let previous_cookie = self.it.cookie();
         let previous_data_sync_id = self.it.data_sync_id();
@@ -1256,7 +1263,7 @@ impl AppState {
             Ok(i) if i.name.is_some() => i,
             Ok(_) => {
                 self.restore_auth_transport(previous_cookie, previous_data_sync_id);
-                return Err("That session didn't authenticate — sign in again.".into());
+                return Err("That session didn't authenticate. Sign in again.".into());
             }
             // Auth didn't take (network) — roll back so we're not half-logged-in.
             Err(e) => {
@@ -2618,6 +2625,78 @@ impl AppState {
         }
     }
 
+    /// Make the queue's row `index` the song it is of, when YouTube's own playlist put a music video
+    /// there (discussion 848): those lists hold the video wherever a song has one, intro and all.
+    /// Only while videos are not asked for ([`wants_video`]), and one row at a time as it comes up to
+    /// play, because each is a search. The video stays as the row's other version, so the Song/Video
+    /// switch goes back to it, and a row that already has one is left as it is.
+    async fn song_over_video(&self, index: usize) {
+        if wants_video(&self.db) || self.lt.is_guest().await {
+            return;
+        }
+        let gen = self.generation.load(Ordering::SeqCst);
+        let (video, epoch, starting) = {
+            let q = self.queue.lock().await;
+            let Some(row) = q.items.get(index) else { return };
+            // A queue of one comes round to the row that plays: never under the listener's ears.
+            let starting = index == q.current;
+            if starting && !self.current_loading() {
+                return;
+            }
+            if !is_mix(q.source_id.as_deref()) || !lists_a_video(row) {
+                return;
+            }
+            (row.clone(), q.epoch, starting)
+        };
+        // Half heard as the video before a restart: the saved position is the video's.
+        if self.pending_seek.lock().unwrap().as_ref().is_some_and(|(id, _)| *id == video.video_id) {
+            return;
+        }
+        // The song waits for this. Past the limit the video plays, as it always did.
+        let song = crate::import::song_of(self, &video);
+        let Ok(Some(song)) = tokio::time::timeout(Duration::from_secs(2), song).await else {
+            return;
+        };
+        {
+            let mut q = self.queue.lock().await;
+            let q = &mut *q;
+            if q.epoch != epoch || q.lookahead_loaded == Some(index) {
+                return; // another queue, or the player holds the video already
+            }
+            // Its turn came while this was asked. The start that plays it asks for itself, and may
+            // have loaded the video by now.
+            let superseded = !starting || self.generation.load(Ordering::SeqCst) != gen;
+            if index == q.current && superseded {
+                return;
+            }
+            let is_it = |i: &SongItem| i.video_id == video.video_id;
+            let Some(row) = q.items.get_mut(index).filter(|i| is_it(i)) else { return };
+            take_song(row, &song);
+            // Un-shuffling rebuilds the queue from this copy, which would bring the video back. The
+            // same video can be there twice, once queued by hand: this row's own copy first.
+            if let Some(orig) = q.shuffle_orig.as_mut() {
+                let own = orig.iter().position(|i| *i == video);
+                if let Some(at) = own.or_else(|| orig.iter().position(is_it)) {
+                    take_song(&mut orig[at], &song);
+                }
+            }
+        }
+        self.emit_queue().await;
+        self.persist_queue().await;
+        self.lt_broadcast_queue().await;
+    }
+
+    /// [`Self::song_over_video`] for the row after `next`, before karaoke prepares it.
+    async fn settle_after(&self, next: usize) {
+        let after = {
+            let q = self.queue.lock().await;
+            next_index(q.items.len(), next, q.repeat)
+        };
+        if let Some(after) = after {
+            self.song_over_video(after).await;
+        }
+    }
+
     /// The song a queued music video is the other version of (#767): its id, and the segments that
     /// take a moment of the song to the video (`twin_position`). `None` for anything but a video
     /// YouTube pairs with a song.
@@ -3040,6 +3119,8 @@ impl AppState {
         // videos — context/06 "no client could resolve") instead of stalling the queue on them.
         // Bounded: each failure advances current by one, so the loop terminates at the queue tail.
         let (mut item, data) = loop {
+            let current = self.queue.lock().await.current;
+            self.song_over_video(current).await;
             if self.generation.load(Ordering::SeqCst) != gen {
                 return false; // user moved on
             }
@@ -3317,6 +3398,7 @@ impl AppState {
                 }
                 next
             };
+            self.song_over_video(next_idx).await;
             let (next_video, next_title, next_upload, next_secs) = {
                 let q = self.queue.lock().await;
                 match q.items.get(next_idx) {
@@ -3419,6 +3501,7 @@ impl AppState {
 
         let mut req2 = None;
         if karaoke_on {
+            self.settle_after(next_idx).await;
             let next2_info = {
                 let q = self.queue.lock().await;
                 next_index(q.items.len(), next_idx, q.repeat).and_then(|idx| {
@@ -3777,6 +3860,8 @@ impl AppState {
             crate::rt::spawn_blocking(move || preparing.prepare())
                 .await
                 .map_err(|e| e.to_string())??;
+            // Before any prepared song: without this filter its vocals would play in full.
+            self.apply_karaoke_vocals().await.map_err(|e| e.to_string())??;
             engine.set_enabled(true)?;
             self.karaoke_refresh_slots(true).await;
             let should_reload = {
@@ -3820,8 +3905,40 @@ impl AppState {
                 self.unpin_karaoke(PinSlot::Next);
                 self.prime_lookahead(gen).await;
             }
+            self.player.drop_vocals();
         }
         Ok(())
+    }
+
+    /// How much of the vocals karaoke leaves in, 0 to 100.
+    pub fn karaoke_vocals(&self) -> u8 {
+        self.karaoke_vocals.load(Ordering::Relaxed)
+    }
+
+    /// Hear the vocals at `percent` in every prepared song from now on, without a gap. A window can
+    /// call this for every pixel of a drag; `save` keeps it, which a drag asks for when it ends.
+    pub fn set_karaoke_vocals(self: &Arc<Self>, percent: u8, save: bool) {
+        let percent = percent.min(100);
+        self.karaoke_vocals.store(percent, Ordering::Relaxed);
+        if save {
+            self.db.set_setting(KARAOKE_VOCALS, &percent.to_string());
+        }
+        if self.karaoke_active() {
+            self.apply_karaoke_vocals();
+        }
+    }
+
+    /// Bring the player to the latest vocals level. The error is an en.json `karaoke.unavailable.*`
+    /// key.
+    fn apply_karaoke_vocals(self: &Arc<Self>) -> JoinHandle<Result<(), String>> {
+        let st = self.clone();
+        crate::rt::spawn_blocking(move || {
+            let _turn = st.karaoke_vocals_apply.lock().unwrap();
+            st.player.set_vocals(f64::from(st.karaoke_vocals()) / 100.0).map_err(|e| {
+                tracing::warn!(target: "app_lib::karaoke", error = %e, "karaoke vocals level");
+                "load_failed".to_string()
+            })
+        })
     }
 
     pub async fn karaoke_retry_failed(self: &std::sync::Arc<Self>) {
@@ -3844,6 +3961,13 @@ impl AppState {
     }
 
     async fn karaoke_refresh_slots(self: &std::sync::Arc<Self>, only_missing: bool) {
+        let next = {
+            let q = self.queue.lock().await;
+            next_index(q.items.len(), q.current, q.repeat)
+        };
+        if let Some(next) = next {
+            self.settle_after(next).await;
+        }
         let (cur_info, next_info, next2_info, next_idx) = {
             let q = self.queue.lock().await;
             let cur = if only_missing && q.karaoke_cur.is_some() {
@@ -4004,6 +4128,7 @@ impl AppState {
         let was_paused = self.player.is_paused();
         // `load` replaces mpv's playlist; `prime_lookahead` below queues the next again.
         self.unpin_karaoke(PinSlot::Next);
+        engine.start_stream_at(video_id, pos);
         if let Err(e) = self.player.load_wav_stream(url, self.track_gain(loudness), Some(pos)) {
             tracing::warn!(target: "app_lib::karaoke", error = %e, "karaoke stream load failed");
             return;
@@ -4041,8 +4166,9 @@ impl AppState {
 
     /// Playback was on `video_id`'s stream and can't stay there: the job stopped, or a seek went
     /// where nothing is written yet. Back to the cached instrumental if it is done, else the
-    /// original; the stream's progress switches over again once it covers the new spot. The
-    /// caller has taken the playing stream (`take_playing_stream`), so this runs once.
+    /// original; the job goes on from the new spot, so the stream's progress switches over again a
+    /// few chunks later (#662). The caller has taken the playing stream (`take_playing_stream`), so
+    /// this runs once.
     async fn karaoke_stream_fallback(self: &std::sync::Arc<Self>, video_id: &str) {
         let was_current = {
             let mut q = self.queue.lock().await;
@@ -5005,7 +5131,7 @@ impl AppState {
     fn emit_guest_hint(&self) {
         let _ = self.app.emit(
             "playback-notice",
-            serde_json::json!({ "message": "The host controls playback — click a song to add it to the session queue" }),
+            serde_json::json!({ "message": "The host controls playback. Click a song to add it to the session queue." }),
         );
     }
 
@@ -8128,6 +8254,26 @@ pub(crate) fn swap_version(item: &mut SongItem) -> bool {
     true
 }
 
+/// A list's own row holding a music video with no other version known. Not one the listener added.
+fn lists_a_video(row: &SongItem) -> bool {
+    let added = row.queued || row.queued_end || row.autoplay;
+    row.is_video && row.counterpart.is_none() && !added
+}
+
+/// Turn a music video's row into its song, the video kept as the other version.
+fn take_song(row: &mut SongItem, song: &SongItem) {
+    row.counterpart = Some(song.video_id.clone());
+    row.counterpart_thumbnail = song.thumbnail.clone();
+    row.counterpart_segments = Vec::new();
+    swap_version(row);
+    row.title = song.title.clone();
+    row.duration = song.duration.clone();
+    row.explicit = song.explicit;
+    row.rating = None; // the video's, and asked anew once the song plays
+    row.library = song.library.clone();
+    adopt_details(row, song);
+}
+
 /// Give each row the twin a playlist's own `/next` pairs it with (#542), over the one it had. A
 /// row matches either side of a pair: a playlist entry reaches the queue as the video it holds or
 /// as the song YouTube serves it as. True when anything changed.
@@ -8314,6 +8460,14 @@ pub fn set_saved_karaoke_cache_limit_mb(db: &Db, mb: u64) -> u64 {
     let clamped = mb.clamp(512, 20480);
     db.set_setting("karaoke_cache_limit_mb", &clamped.to_string());
     clamped
+}
+
+pub const KARAOKE_VOCALS: &str = "karaoke_vocals";
+
+/// How much of the vocals karaoke leaves in, in percent: none unless asked for.
+fn saved_karaoke_vocals(db: &Db) -> u8 {
+    let percent = db.get_setting(KARAOKE_VOCALS).and_then(|s| s.parse::<u8>().ok());
+    percent.unwrap_or(0).min(100)
 }
 
 /// The karaoke quality tier (`light`, the default, `balanced` or `best`). Anything else, such as a
@@ -8512,14 +8666,14 @@ mod tests {
         adopt_details, adopt_playlist_twins, adopt_twin, append_page, backfill_metadata,
         cache_horizon, decide_transport, drop_duplicates, drop_manual_copies, enqueue_at,
         format_duration, freshen, get_url, guest_insert_index, guest_row, history_threshold,
-        interleave_suggestions, is_mix, karaoke_prepare_request, link_status, loading_current,
-        loudness_gain, merge_radio, next_index, parse_duration_ms, persist_fingerprint,
-        playlist_context, prefer_version, prev_track_title, put_url, queue_fingerprint,
-        radio_seed_for, remote_list, remote_queue_json, retain_upcoming, shuffle_new_queue,
-        shuffle_upcoming, splice_radio_into, suggestion_anchor, swap_version, track_to_song,
-        trim_played, twin_position, unshuffled, upcoming_queued, LoadInFlight, QueueState,
-        RepeatMode, Shuffle, TransportDecision, TransportIntent, VideoUrls, KEEP_PLAYED,
-        LOCAL_PLAYLIST_PREFIX, MAX_BOOST_DB, MAX_STARVE_RELOADS,
+        interleave_suggestions, is_mix, karaoke_prepare_request, link_status, lists_a_video,
+        loading_current, loudness_gain, merge_radio, next_index, parse_duration_ms,
+        persist_fingerprint, playlist_context, prefer_version, prev_track_title, put_url,
+        queue_fingerprint, radio_seed_for, remote_list, remote_queue_json, retain_upcoming,
+        shuffle_new_queue, shuffle_upcoming, splice_radio_into, suggestion_anchor, swap_version,
+        take_song, track_to_song, trim_played, twin_position, unshuffled, upcoming_queued,
+        LoadInFlight, QueueState, RepeatMode, Shuffle, TransportDecision, TransportIntent,
+        VideoUrls, KEEP_PLAYED, LOCAL_PLAYLIST_PREFIX, MAX_BOOST_DB, MAX_STARVE_RELOADS,
     };
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -8563,6 +8717,43 @@ mod tests {
     /// The whole point of the video-URL map is answering a reopen without a round trip, so a live
     /// entry has to hit and a stale one has to miss. Getting the second one wrong hands the proxy a
     /// dead googlevideo link for hours.
+    /// Discussion 848: what the row looks like once the song took the video's place.
+    #[test]
+    fn a_video_row_becomes_its_song_and_can_go_back() {
+        let mut row = innertube::SongItem {
+            video_id: "video".into(),
+            title: "Paper Boats (Official Video)".into(),
+            artists: "Nora Vale".into(),
+            duration: Some("4:05".into()),
+            thumbnail: Some("frame".into()),
+            set_video_id: Some("row".into()),
+            is_video: true,
+            ..Default::default()
+        };
+        assert!(lists_a_video(&row));
+        assert!(!lists_a_video(&innertube::SongItem { queued: true, ..row.clone() }));
+        let song = innertube::SongItem {
+            video_id: "audio".into(),
+            title: "Paper Boats".into(),
+            album: Some("Harbour".into()),
+            duration: Some("3:20".into()),
+            thumbnail: Some("cover".into()),
+            ..Default::default()
+        };
+        take_song(&mut row, &song);
+        assert_eq!((row.video_id.as_str(), row.title.as_str()), ("audio", "Paper Boats"));
+        assert_eq!(
+            (row.duration.as_deref(), row.album.as_deref()),
+            (Some("3:20"), Some("Harbour"))
+        );
+        assert_eq!(row.thumbnail.as_deref(), Some("cover"));
+        assert_eq!(row.set_video_id.as_deref(), Some("row"), "still that row of the list");
+        // Back on the video by the listener's own switch, the row is left alone.
+        assert!(swap_version(&mut row));
+        assert_eq!((row.video_id.as_str(), row.thumbnail.as_deref()), ("video", Some("frame")));
+        assert!(row.is_video && !lists_a_video(&row));
+    }
+
     #[test]
     fn swap_version_goes_both_ways() {
         let mut it = innertube::SongItem {

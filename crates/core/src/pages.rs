@@ -31,6 +31,35 @@ pub async fn song(state: &Arc<AppState>, video_id: &str) -> Option<SongItem> {
     next.items.into_iter().find(|i| i.video_id == video_id)
 }
 
+/// An artist's songs not heard on this device yet (`stats::unheard`), for "Shuffle unheard" on their
+/// page (discussion 881): out of their whole songs playlist, or out of the `shown` ones when the
+/// page names none or it does not load.
+pub async fn unheard_songs(
+    state: &Arc<AppState>,
+    playlist_id: Option<String>,
+    shown: Vec<SongItem>,
+) -> Vec<SongItem> {
+    let mut songs = Vec::new();
+    if let Some(id) = playlist_id {
+        if let Ok(page) = playlist(state, id, None, None).await {
+            songs = page.items;
+            let mut more = page.continuation;
+            // shortcut: 1,000 songs at 100 a request, all before the first one plays. Let the queue
+            // fill in behind it (`AppState::fill_playlist`) if an artist with more is asked for.
+            for _ in 1..10 {
+                let (Some(token), Ok(client)) = (more.take(), metadata_client(state)) else {
+                    break;
+                };
+                let Ok(page) = state.it.playlist_continuation(client, &token).await else { break };
+                more = page.continuation.filter(|_| !page.items.is_empty());
+                songs.extend(page.items);
+            }
+        }
+    }
+    let songs = if songs.is_empty() { shown } else { songs };
+    crate::stats::unheard(songs, state.db.longest_plays())
+}
+
 /// The Library page's playlists: On Repeat, the playlists on this machine, then the account's.
 pub async fn library(state: &Arc<AppState>) -> Result<Vec<BrowseItem>, String> {
     let client = metadata_client(state)?;

@@ -356,6 +356,9 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
 - [x] Explicit mark on rows (1a359b46), saying Explicit on hover (746e54a6)
 - [x] Spotify playlist update: the "From Spotify" badge updates it, the menu turns "Keep up to date"
       on and off (7ba7dfec)
+- [x] A list YouTube made plays the song where it holds the music video, one search a song as it comes
+      up, unless videos are played first (discussion 848, D170)
+- [x] Shuffle songs you haven't heard, in an artist's ⋮ (discussion 881, D171)
 
 ### Stats
 
@@ -515,6 +518,7 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Settings, Playback: every tier on a line of its own (pick, fetch, cancel, delete; only the
       model in use is locked), cache limit and size, processor, status, credit; Data's storage rows
       clear the cache and open the tiers (86ec94f2, D83)
+- [x] How much of the vocals stays, 0 to 100%, on a slider in the panel (#862, D168)
 - [ ] Checked on Windows (DirectML, the VC++ runtime notice) and macOS
 - [ ] Clears failed songs again when the network comes back (the web listens for `online`)
 

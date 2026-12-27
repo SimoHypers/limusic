@@ -8,12 +8,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 pub trait Separator {
-    /// The primary stem for `mix`. Work starts at `first_frame` (see
+    /// The primary stem for `mix`. Work follows `focus`, the frame being played (see
     /// [`MdxModel::separate_cancellable`]), and `emit` gets each stretch as soon as it is final.
     fn separate_pcm(
         &mut self,
         mix: [&[f32]; 2],
-        first_frame: usize,
+        focus: &dyn Fn() -> usize,
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(usize, usize),
         emit: Option<&mut dyn FnMut(usize, &[f32], &[f32])>,
@@ -24,25 +24,25 @@ impl Separator for MdxModel {
     fn separate_pcm(
         &mut self,
         mix: [&[f32]; 2],
-        first_frame: usize,
+        focus: &dyn Fn() -> usize,
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(usize, usize),
         emit: Option<&mut dyn FnMut(usize, &[f32], &[f32])>,
     ) -> Result<[Vec<f32>; 2]> {
         let overlap = self.params().uvr_overlap();
-        self.separate_cancellable(mix, overlap, false, first_frame, cancel, progress, emit)
+        self.separate_cancellable(mix, overlap, false, focus, cancel, progress, emit)
     }
 }
 
 /// Where the instrumental of the song that is playing goes while it is still being prepared, so
 /// playback can switch to it long before the whole song is done (the app's `KaraokeStream`).
 pub trait StreamSink {
-    /// The song is decoded, `frames` long. Returns the frame to prepare from first: where it is
-    /// playing now.
-    fn begin(&mut self, frames: usize) -> usize;
-    /// Final instrumental samples from frame `at` on. Called in no particular order, each frame
-    /// once.
-    fn write(&mut self, at: usize, left: &[f32], right: &[f32]);
+    /// The song is decoded, `frames` long. Returns where it is playing, as a frame: asked before
+    /// each piece of work, which goes there first.
+    fn begin(&mut self, frames: usize) -> Box<dyn Fn() -> usize>;
+    /// Final samples from frame `at` on, music and vocals, each left and right. Called in no
+    /// particular order, each frame once.
+    fn write(&mut self, at: usize, music: [&[f32]; 2], vocals: [&[f32]; 2]);
 }
 
 struct TmpWavGuard(PathBuf);
@@ -226,32 +226,32 @@ pub fn prepare_instrumental_with_limit(
     }
 
     let start_separate = std::time::Instant::now();
-    let first_frame = stream.as_mut().map_or(0, |s| s.begin(left.len()));
+    let focus: Box<dyn Fn() -> usize> = match stream.as_mut() {
+        Some(s) => s.begin(left.len()),
+        None => Box::new(|| 0),
+    };
     let streaming = stream.is_some();
     let vocals = primary_stem == PrimaryStem::Vocals;
     let mut to_stream = |at: usize, sl: &[f32], sr: &[f32]| {
         let Some(sink) = stream.as_mut() else { return };
-        if vocals {
-            // What the model made is the vocals: the instrumental is the mix without them.
-            let il: Vec<f32> = sl.iter().zip(&left[at..]).map(|(v, m)| m - v).collect();
-            let ir: Vec<f32> = sr.iter().zip(&right[at..]).map(|(v, m)| m - v).collect();
-            sink.write(at, &il, &ir);
-        } else {
-            sink.write(at, sl, sr);
-        }
+        // The model makes one of the two: the other is the mix without it.
+        let rest = |mix: &[f32], s: &[f32]| -> Vec<f32> {
+            mix[at..].iter().zip(s).map(|(m, s)| m - s).collect()
+        };
+        let (rl, rr) = (rest(&left, sl), rest(&right, sr));
+        let (made, other) = ([sl, sr], [&rl[..], &rr[..]]);
+        let (music, voice) = if vocals { (other, made) } else { (made, other) };
+        sink.write(at, music, voice);
     };
     let emit: Option<&mut dyn FnMut(usize, &[f32], &[f32])> =
         if streaming { Some(&mut to_stream) } else { None };
-    let [mut sep_l, mut sep_r] =
-        separator.separate_pcm([&left, &right], first_frame, cancel, progress, emit)?;
-    if primary_stem == PrimaryStem::Vocals {
-        for (m, v) in left.iter().zip(sep_l.iter_mut()) {
-            *v = *m - *v;
-        }
-        for (m, v) in right.iter().zip(sep_r.iter_mut()) {
-            *v = *m - *v;
-        }
+    let [sep_l, sep_r] =
+        separator.separate_pcm([&left, &right], &*focus, cancel, progress, emit)?;
+    // The other stem, in the place of the mix it comes from: a song is 40 MB a channel pair.
+    for (mix, sep) in [(&mut left, &sep_l), (&mut right, &sep_r)] {
+        mix.iter_mut().zip(sep).for_each(|(m, s)| *m -= s);
     }
+    let channels = if vocals { [left, right, sep_l, sep_r] } else { [sep_l, sep_r, left, right] };
     let separate_ms = start_separate.elapsed().as_millis();
     tracing::debug!(target: "karaoke::pipeline", video_id = %track_id, separate_ms, "karaoke stage separate");
 
@@ -261,8 +261,7 @@ pub fn prepare_instrumental_with_limit(
 
     let start_encode = std::time::Instant::now();
     let result_path = cache.path_for(track_id);
-    let write_res =
-        write_cached(&result_path, &Pcm { sample_rate: 44100, channels: [sep_l, sep_r] });
+    let write_res = write_cached(&result_path, &Pcm { sample_rate: 44100, channels });
     let encode_ms = start_encode.elapsed().as_millis();
     tracing::debug!(target: "karaoke::pipeline", video_id = %track_id, encode_ms, "karaoke stage encode");
 
@@ -317,7 +316,7 @@ mod tests {
         fn separate_pcm(
             &mut self,
             mix: [&[f32]; 2],
-            _first_frame: usize,
+            _focus: &dyn Fn() -> usize,
             _cancel: &AtomicBool,
             progress: &mut dyn FnMut(usize, usize),
             emit: Option<&mut dyn FnMut(usize, &[f32], &[f32])>,
@@ -397,6 +396,66 @@ mod tests {
         assert_eq!(decode_calls.get(), 1);
         assert_eq!(separator.calls, 1);
 
+        let _ = fs::remove_dir_all(&tmp);
+        Ok(())
+    }
+
+    /// Whichever of the two the model makes, music and vocals land in their own places, in the
+    /// stream and in the file.
+    #[test]
+    fn music_and_vocals_are_kept_apart() -> Result<()> {
+        #[derive(Default)]
+        struct Sink([Vec<f32>; 2]);
+        impl StreamSink for Sink {
+            fn begin(&mut self, _frames: usize) -> Box<dyn Fn() -> usize> {
+                Box::new(|| 0)
+            }
+            fn write(&mut self, _at: usize, music: [&[f32]; 2], vocals: [&[f32]; 2]) {
+                self.0[0].extend(music[1]);
+                self.0[1].extend(vocals[1]);
+            }
+        }
+        let tmp = std::env::temp_dir().join(format!("limusic-stems-{}", std::process::id()));
+        let cache = InstrumentalCache::new(tmp.clone(), 1024 * 1024);
+        cache.prepare()?;
+        let mut decode_to_wav = |wav_path: &Path| -> Result<()> {
+            let spec = WavSpec {
+                channels: 2,
+                sample_rate: 44100,
+                bits_per_sample: 32,
+                sample_format: SampleFormat::Float,
+            };
+            let mut writer = WavWriter::create(wav_path, spec)?;
+            (0..8000).try_for_each(|_| {
+                writer.write_sample(0.25f32)?;
+                writer.write_sample(0.5f32)
+            })?;
+            Ok(writer.finalize()?)
+        };
+        // The fake model answers the whole mix, so the other of the two is silence.
+        for (id, stem, music, vocals) in
+            [("i", PrimaryStem::Instrumental, 0.5, 0.0), ("v", PrimaryStem::Vocals, 0.0, 0.5)]
+        {
+            let mut sink = Sink::default();
+            let path = prepare_instrumental_streaming(
+                &cache,
+                id,
+                stem,
+                &mut FakeSeparator { calls: 0 },
+                &mut decode_to_wav,
+                None,
+                &AtomicBool::new(false),
+                &mut |_, _| {},
+                &mut sink,
+            )?;
+            let (_, kept) = crate::flac_read::read_flac(&path)?;
+            for (got, want) in
+                [(&sink.0[0], music), (&sink.0[1], vocals), (&kept[1], music), (&kept[3], vocals)]
+            {
+                assert_eq!(got.len(), 8000);
+                assert!(got.iter().all(|v| (v - want).abs() < 1e-4), "{id}: not {want}");
+            }
+        }
         let _ = fs::remove_dir_all(&tmp);
         Ok(())
     }

@@ -65,7 +65,7 @@ fn main() -> Result<()> {
         }
     }
 
-    let pcm = Pcm { sample_rate, channels: [left, right] };
+    let pcm = Pcm { sample_rate, channels: [left.clone(), right.clone(), left, right] };
 
     let input_size =
         std::fs::metadata(in_wav_path).context("Failed to get input WAV metadata")?.len();
@@ -86,24 +86,14 @@ fn main() -> Result<()> {
 
     println!("Decoding cached FLAC: {}", out_flac_path.display());
     let decode_start = Instant::now();
-    let (sample_rate, channels) = flac_read::read_flac(&out_flac_path)?;
-    let pcm_decoded = Pcm { sample_rate, channels };
+    let (_, decoded) = flac_read::read_flac(&out_flac_path)?;
     let decode_time = decode_start.elapsed();
 
     println!("Decode time: {:.2?}", decode_time);
 
-    let len = pcm.channels[0].len().min(pcm_decoded.channels[0].len());
-    let mut max_diff = 0.0f32;
-    for i in 0..len {
-        let diff_l = (pcm.channels[0][i] - pcm_decoded.channels[0][i]).abs();
-        let diff_r = (pcm.channels[1][i] - pcm_decoded.channels[1][i]).abs();
-        if diff_l > max_diff {
-            max_diff = diff_l;
-        }
-        if diff_r > max_diff {
-            max_diff = diff_r;
-        }
-    }
+    let max_diff = (pcm.channels.iter().zip(&decoded))
+        .flat_map(|(a, b)| a.iter().zip(b))
+        .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
 
     println!("Max absolute difference vs input: {:.6}", max_diff);
 

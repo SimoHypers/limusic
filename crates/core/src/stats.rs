@@ -4,13 +4,14 @@
 //!
 //! [`Db::listening`]: crate::db::Db::listening
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use innertube::SongItem;
 use serde::Serialize;
 
 use crate::db::Listening;
 use crate::local;
+use crate::pages::norm;
 
 /// Past this length a video is a stream, a VOD, a podcast episode or an hour-long mix, not a song.
 /// It still counts as time listened, but never as a song, an artist or an album: an evening of a
@@ -261,6 +262,30 @@ fn tally_artists(songs: &[TopSong]) -> Vec<TopArtist> {
     out
 }
 
+/// `songs` without those already heard: half of one or more in a single play, out of
+/// `Db::longest_plays`. A song is known by its id, its other version's id, or its title and artist,
+/// since a single and its album hold the same song under two ids.
+pub fn unheard(mut songs: Vec<SongItem>, plays: Vec<(String, i64)>) -> Vec<SongItem> {
+    let named = |s: &SongItem| {
+        let (title, artist) = (norm(&s.title), norm(local::primary_artist(&s.artists)));
+        // Nothing but signs ("..."): two of those are not one song.
+        let title = if title.is_empty() { s.title.clone() } else { title };
+        format!("{title}\n{artist}")
+    };
+    let mut heard = HashSet::new();
+    for (json, secs) in plays {
+        let Ok(song) = serde_json::from_str::<SongItem>(&json) else { continue };
+        // Of unknown length it counts: a play is only stored once 30 seconds of it were heard.
+        if secs * 2000 >= crate::state::parse_duration_ms(song.duration.as_deref()) {
+            heard.insert(named(&song));
+            heard.extend(song.counterpart);
+            heard.insert(song.video_id);
+        }
+    }
+    songs.retain(|s| !heard.contains(&s.video_id) && !heard.contains(&named(s)));
+    songs
+}
+
 /// Whether a play counts as a song. See [`LONGEST_VIDEO_SONG_SECS`]. A video of unknown length is
 /// given the benefit of the doubt.
 fn is_song(s: &SongItem) -> bool {
@@ -356,6 +381,39 @@ impl Heard {
 mod tests {
     use super::*;
     use innertube::models::metadata::ArtistRun;
+
+    #[test]
+    fn unheard_leaves_out_what_was_really_listened_to() {
+        let at = |id: &str, title: &str, length: Option<&str>| SongItem {
+            video_id: id.into(),
+            title: title.into(),
+            artists: "Nora Vale".into(),
+            duration: length.map(Into::into),
+            ..Default::default()
+        };
+        let play = |s: SongItem, secs| (serde_json::to_string(&s).unwrap(), secs);
+        let plays = vec![
+            play(at("half", "Paper Boats", Some("3:20")), 100),
+            play(at("skipped", "Glass Town", Some("3:20")), 99),
+            play(at("unknown", "Low Tide", None), 30),
+            play(
+                SongItem { counterpart: Some("song".into()), ..at("video", "Kite (Video)", None) },
+                40,
+            ),
+            play(SongItem { artists: "The Attic Set".into(), ..at("x", "Harbour", None) }, 90),
+        ];
+        let songs = vec![
+            at("half", "Paper Boats", None),
+            at("album-cut", "Paper boats", None),
+            at("live", "Paper Boats (Live)", None),
+            at("skipped", "Glass Town", None),
+            at("unknown", "Low Tide", None),
+            at("song", "Kite", None),
+            at("theirs", "Harbour", None),
+        ];
+        let left: Vec<String> = unheard(songs, plays).into_iter().map(|s| s.video_id).collect();
+        assert_eq!(left, ["live", "skipped", "theirs"]);
+    }
 
     #[test]
     fn heard_sums_plays_and_keeps_the_latest_per_album_and_artist() {

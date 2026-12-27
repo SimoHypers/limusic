@@ -10,7 +10,7 @@ use gpui_component::{ActiveTheme as _, Theme, WindowExt as _};
 
 use limusic_core::orchestrator::NOT_OFFERED;
 
-use crate::i18n::{t, tf};
+use crate::i18n::{engine, t, tf};
 
 /// The air between the toast and the player bar's card, or the window's foot when nothing plays.
 const AIR: f32 = 12.;
@@ -35,7 +35,8 @@ pub(super) fn words(raw: &str) -> String {
     if raw.contains(NOT_OFFERED) {
         return t("errors.not_offered");
     }
-    friendly(raw, &t("errors.unreachable"))
+    let said = engine(raw);
+    friendly(said.as_deref().unwrap_or(raw), &t("errors.unreachable"))
 }
 
 /// What the engine says happened by itself: a song it skipped, a hint about a room.
@@ -46,7 +47,7 @@ pub fn notice(cx: &mut App, msg: &str) {
 fn notice_words(msg: &str) -> String {
     match msg.strip_prefix(&format!("Skipped ({NOT_OFFERED}): ")) {
         Some(title) => tf("errors.not_offered_skip", &[("title", title)]),
-        None => msg.to_owned(),
+        None => engine(msg).unwrap_or_else(|| msg.to_owned()),
     }
 }
 
