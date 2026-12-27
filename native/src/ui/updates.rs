@@ -210,7 +210,14 @@ fn install(cx: &mut App) {
             }),
             Err(e) => cx.update(|cx| {
                 toast::error(cx, tf("toasts.update_failed", &[("error", &e)]));
-                cx.update_global::<Updates, _>(|u, _| u.installing = None);
+                let now = cx.update_global::<Updates, _>(|u, _| {
+                    u.installing = None;
+                    u.beta
+                });
+                // The switch moved meanwhile: what is still offered came from the other list.
+                if now != beta {
+                    beta_switched(now, cx);
+                }
             }),
         }
     })
