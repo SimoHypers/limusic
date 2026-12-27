@@ -65,7 +65,14 @@
 		"all_results_for": "Todos los resultados de \"{query}\"",
 		"refresh": "Refrescar",
 		"videos": "Videos",
-		"restore": "Restaurar"
+		"restore": "Restaurar",
+		"cut": "Cortar",
+		"paste": "Pegar",
+		"private": "Privado",
+		"unlisted": "Sin listar",
+		"played_once": "Reproducido una vez",
+		"played_times": "Reproducido {count} veces",
+		"updated_on": "Actualizado el {date}"
 	},
 	"nav": {
 		"home": "Inicio",
@@ -90,7 +97,15 @@
 		"saved_accounts_hint": "Elige una cuenta guardada para cambiar a esta.",
 		"no_channels": "YouTube no devolvió ningún canal seleccionable.",
 		"stats": "Estadísticas",
-		"discord": "Únete al Discord de Limusic"
+		"discord": "Únete al Discord de Limusic",
+		"sign_in_window": "Inicia sesión en YouTube Music",
+		"signing_in": "Iniciando sesión...",
+		"finish_in_window": "Termina de iniciar sesión en Google en la ventana que se abrió.",
+		"use_cookie": "Iniciar sesión con una cookie en su lugar",
+		"cookie_title": "Iniciar sesión con una cookie",
+		"cookie_window_failed": "La ventana de inicio de sesión no pudo abrirse.",
+		"cookie_desc": "Abre music.youtube.com en tu navegador con la sesión iniciada, y desde DevTools copia el encabezado \"Cookie\" de cualquier solicitud y pegala aquí.",
+		"cookie_placeholder": "Encabezado Cookie"
 	},
 	"player": {
 		"play": "Reproducir",
@@ -1353,19 +1368,25 @@
 		"remove_confirm": "¿Quitar {count}?",
 		"playlists_partial": "Añadido a {done} de {total} playlists. {error}",
 		"play_on_repeat": "Reproducir solo la selección, en bucle",
-		"unlike_max": "Las canciones con me gusta se quitan una a la vez, así que elige hasta {count}."
+		"unlike_max": "Las canciones con me gusta se quitan una a la vez, así que elige hasta {count}.",
+		"unliking": "Quitando {count} canciones de Tus me gusta, con unos segundos entre cada una. Mantén Limusic abierto.",
+		"unlike_switched": "Se dejaron de quitar canciones de Tus me gusta porque cambió la cuenta."
 	},
 	"errors": {
 		"unreachable": "No se pudo conectar con YouTube Music. Comprueba tu conexión.",
 		"offline_title": "Sin conexión",
 		"offline_body": "Limusic no pudo conectarse a YouTube Music. Comprueba tu conexión a internet e intenta de nuevo.",
-		"generic_title": "Algo salió mal"
+		"generic_title": "Algo salió mal",
+		"streams_unreachable": "Los servidores de YouTube no respondieron. Revisa tu conexión, VPN o firewall y presiona reproducir.",
+		"not_offered": "Parece que YouTube Music no está disponible en tu ubicación actual, probablemente por tu país o una VPN.",
+		"not_offered_skip": "Parece que YouTube Music no está disponible aquí, probablemente por tu país o una VPN. Se saltó {title}."
 	},
 	"search": {
 		"recent": "Búsquedas recientes",
 		"clear_recent": "Limpiar",
 		"forget": "Quitar \"{query}\" de las búsquedas recientes",
-		"filters": "Tipos de resultado"
+		"filters": "Tipos de resultado",
+		"no_results_hint": "Revisa la ortografía, o prueba con menos palabras."
 	},
 	"add_playlist": {
 		"confirm": "Añadir a playlists",
@@ -2298,5 +2319,19 @@
 		"installing": "Instalando el nuevo Limusic",
 		"self_check_failed": "El nuevo Limusic aún no funciona en este sistema, así que no se cambió nada. Esto fue lo que indicó: {error}",
 		"failed": "No se pudo cambiar al nuevo Limusic: {error}"
+	},
+	"sidebar": {
+		"your_library": "Tu biblioteca",
+		"pinned": "Anclado",
+		"recent": "Escuchado recientemente",
+		"find": "Buscar en tu biblioteca",
+		"find_placeholder": "Buscar en tu biblioteca…",
+		"sort_recent": "Escuchado recientemente",
+		"sort_az": "A → Z",
+		"customize": "Personalizar barra lateral",
+		"links": "Enlaces",
+		"buttons": "Botones",
+		"light_dark": "Claro u oscuro",
+		"filters": "Filtros de la biblioteca"
 	}
 }
