@@ -18,6 +18,7 @@ mod bell;
 mod cards;
 pub mod carry;
 mod changelog;
+mod chapters;
 mod columns;
 mod comments;
 mod covers;
@@ -176,6 +177,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     sleep::init(cx);
     output::init(&state, cx);
     episode::init(&state, cx);
+    chapters::init(&playback, cx);
     equalizer::init(cx);
     karaoke::init(&state, cx);
     topbar::init(&state, cx);

@@ -9,6 +9,7 @@ pub mod autopause;
 pub mod backup;
 pub mod blocked;
 pub mod boot;
+pub mod chapters;
 pub mod cipher;
 pub mod comments;
 pub mod db;

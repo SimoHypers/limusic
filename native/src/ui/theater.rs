@@ -1120,11 +1120,19 @@ impl Render for Chrome {
                 // Fixed slots for the times, or the row twitches as they tick (#463).
                 .child(div().w(px(44.)).flex_none().text_right().child(clock(position)))
                 .child(if crate::theme::extra(cx).material {
-                    AnyView::from(self.wave.clone())
-                        .cached(gpui::StyleRefinement::default().flex_1().min_w_0().h(px(16.)))
-                        .into_any_element()
+                    let wave = AnyView::from(self.wave.clone())
+                        .cached(gpui::StyleRefinement::default().flex_1().min_w_0().h(px(16.)));
+                    super::chapters::titled(wave.into_any_element(), cx)
                 } else {
-                    range("theater-seek", &self.seek, !can_seek, held, cx).into_any_element()
+                    super::chapters::seek(
+                        "theater-seek",
+                        &self.seek,
+                        !can_seek,
+                        held,
+                        true,
+                        None,
+                        cx,
+                    )
                 })
                 .child(div().w(px(44.)).flex_none().child(clock(duration)))
         };

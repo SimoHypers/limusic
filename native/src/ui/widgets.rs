@@ -836,6 +836,22 @@ pub(super) fn range_in(
     art: Option<Hsla>,
     cx: &App,
 ) -> AnyElement {
+    range_cut(id, state, disabled, held, thumb, art, &[], cx)
+}
+
+/// [`range_in`] with its track in pieces, a gap at each of `cuts` (shares of its length, going up):
+/// a seek bar's chapters.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn range_cut(
+    id: &'static str,
+    state: &Entity<SliderState>,
+    disabled: bool,
+    held: bool,
+    thumb: bool,
+    art: Option<Hsla>,
+    cuts: &[f32],
+    cx: &App,
+) -> AnyElement {
     let theme = cx.theme();
     let material = theme::extra(cx).material;
     let fill = art.unwrap_or(theme.primary);
@@ -862,7 +878,7 @@ pub(super) fn range_in(
                 .opacity(if held { 1. } else { 0. })
                 .group_hover(id, |s| s.opacity(1.))
         });
-        return body(id, state, disabled, 4., fill, rest, pct, knob).into_any_element();
+        return body(id, state, disabled, 4., fill, rest, pct, cuts, knob).into_any_element();
     }
     // Over a picture the track keeps its 4px (`:not(.on-art)`); the thumb is Material's.
     let track = if art.is_some() { 4. } else { 6. };
@@ -896,7 +912,7 @@ pub(super) fn range_in(
                 .bg(fill)
         });
         hover
-            .track(body(id, &state, disabled, track, fill, rest, pct, knob).id(id))
+            .track(body(id, &state, disabled, track, fill, rest, pct, &[], knob).id(id))
             .into_any_element()
     })
     .into_any_element()
@@ -930,10 +946,31 @@ pub(super) fn slider(
             .border_color(Hsla { a: 1., ..theme::extra(cx).card })
             .bg(theme.primary)
     });
-    body(id, state, disabled, 12., theme.primary, theme.secondary, pct, knob).into_any_element()
+    body(id, state, disabled, 12., theme.primary, theme.secondary, pct, &[], knob)
+        .into_any_element()
 }
 
-/// A range's slider: the track at `track` px, filled to `pct`, and its thumb, if any.
+/// `cuts` where a line `w` long has room for them. Thirty on a short bar leave a row of dots: it
+/// is drawn whole then, and a chapter still tells its name under the pointer.
+pub(super) fn roomy(cuts: &[f32], w: f32, least: f32) -> &[f32] {
+    if w / (cuts.len() + 1) as f32 >= least {
+        cuts
+    } else {
+        &[]
+    }
+}
+
+/// The whole pixels each piece of a line `w` long takes between its `cuts`, `half` a gap left out on
+/// either side of each. One too short to show is dropped.
+fn pieces(cuts: &[f32], w: f32, half: f32) -> Vec<(f32, f32)> {
+    let at = |c: f32| (c * w).round();
+    let from = std::iter::once(0.).chain(cuts.iter().map(|c| at(*c) + half));
+    let to = cuts.iter().map(|c| at(*c) - half).chain([w]);
+    from.zip(to).filter(|(a, b)| b - a >= 1.).collect()
+}
+
+/// A range's slider: the track at `track` px in pieces between `cuts`, filled to `pct`, and its
+/// thumb, if any.
 #[allow(clippy::too_many_arguments)]
 fn body(
     id: &'static str,
@@ -943,8 +980,10 @@ fn body(
     fill: Hsla,
     rest: Hsla,
     pct: f32,
+    cuts: &[f32],
     knob: Option<SliderThumb>,
 ) -> Div {
+    let cuts = cuts.to_vec();
     div()
         .flex_1()
         .min_w_0()
@@ -971,7 +1010,7 @@ fn body(
                                 .w_full()
                                 .h(px(track))
                                 .rounded_full()
-                                .bg(rest)
+                                .when(cuts.is_empty(), |d| d.bg(rest))
                                 .child(
                                     // GPUI snaps a quad to whole pixels, so a fill in whole steps
                                     // hops a pixel at a time. It is painted to the pixel it ends
@@ -983,20 +1022,38 @@ fn body(
                                             let sf = window.scale_factor();
                                             let end = f32::from(b.size.width) * pct * sf;
                                             let r = Corners::all(b.size.height / 2.);
-                                            let pill = |w: f32, c: Hsla| {
-                                                let at = gpui::size(px(w / sf), b.size.height);
-                                                gpui::fill(Bounds::new(b.origin, at), c)
+                                            let pill = |from: f32, to: f32, c: Hsla| {
+                                                let at = gpui::point(px(from / sf), px(0.));
+                                                let w = px((to - from) / sf);
+                                                let size = gpui::size(w, b.size.height);
+                                                gpui::fill(Bounds::new(b.origin + at, size), c)
                                                     .corner_radii(r)
                                             };
-                                            let part = end - end.floor();
-                                            if part > 0. {
-                                                window.paint_quad(pill(
-                                                    end.ceil(),
-                                                    fill.opacity(part),
-                                                ));
-                                            }
-                                            if end >= 1. {
-                                                window.paint_quad(pill(end.floor(), fill));
+                                            let whole = f32::from(b.size.width) * sf;
+                                            for (from, to) in pieces(
+                                                roomy(&cuts, whole, 12. * sf),
+                                                whole,
+                                                sf.round(),
+                                            ) {
+                                                if !cuts.is_empty() {
+                                                    window.paint_quad(pill(from, to, rest));
+                                                }
+                                                let end = end.min(to);
+                                                let part = end - end.floor();
+                                                if part > 0. && end > from {
+                                                    window.paint_quad(pill(
+                                                        from,
+                                                        end.ceil(),
+                                                        fill.opacity(part),
+                                                    ));
+                                                }
+                                                if end - from >= 1. {
+                                                    window.paint_quad(pill(
+                                                        from,
+                                                        end.floor(),
+                                                        fill,
+                                                    ));
+                                                }
                                             }
                                         },
                                     )
@@ -1013,8 +1070,17 @@ fn body(
 
 #[cfg(test)]
 mod tests {
-    use super::{clock, shrink, thumb, zoomed};
+    use super::{clock, pieces, shrink, thumb, zoomed};
     use gpui::{point, px, size, Bounds, DevicePixels};
+
+    #[test]
+    fn a_seek_bar_is_whole_without_chapters_and_drops_slivers() {
+        assert_eq!(roomy(&[0.25, 0.5], 36., 12.), [0.25, 0.5]);
+        assert_eq!(roomy(&[0.25, 0.5], 35., 12.), [0.; 0]);
+        assert_eq!(pieces(&[], 100.4, 1.), [(0., 100.4)]);
+        assert_eq!(pieces(&[0.25, 0.5], 100., 1.), [(0., 24.), (26., 49.), (51., 100.)]);
+        assert_eq!(pieces(&[0.5, 0.52], 100., 1.), [(0., 49.), (53., 100.)]);
+    }
 
     #[test]
     fn a_zoom_cuts_whole_texels_evenly_and_never_steps_back() {

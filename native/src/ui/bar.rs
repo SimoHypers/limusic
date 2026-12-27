@@ -605,11 +605,11 @@ impl Render for SeekRow {
             // Fixed slots for the times, or the bar twitches as the position ticks.
             .child(div().flex_none().min_w(px(40.)).text_right().child(clock(shown)))
             .child(if theme::extra(cx).material {
-                AnyView::from(self.wave.clone())
-                    .cached(gpui::StyleRefinement::default().flex_1().min_w_0().h(px(16.)))
-                    .into_any_element()
+                let wave = AnyView::from(self.wave.clone())
+                    .cached(gpui::StyleRefinement::default().flex_1().min_w_0().h(px(16.)));
+                super::chapters::titled(wave.into_any_element(), cx)
             } else {
-                range_in("seek", &self.seek, !can_seek, self.seeking, thumb, None, cx)
+                super::chapters::seek("seek", &self.seek, !can_seek, self.seeking, thumb, None, cx)
             })
             .child(div().flex_none().min_w(px(40.)).child(clock(duration)))
     }
