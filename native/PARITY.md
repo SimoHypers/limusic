@@ -106,6 +106,10 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
 - [x] New in the native app (D157): Customize layout, the top bar's icons dragged into order, taken
       off or added (links, bell, equalizer, sleep timer and more) on a copy of the bar, Discord,
       Last.fm and ListenBrainz shown while on or always, and a ListenBrainz button (65f4f5fe)
+- [x] New in the native app (D200): My order, playlists, folders, a folder's cards and pins dragged
+      between two rows, or moved by the menu (e1227875)
+- [x] New in the native app (D202): Private session in the account menu and Settings, with its mark
+      in the top bar while it is on (74d473c0)
 - [x] Collapse the sidebar to icons, and always under 1024 px (653883bb)
 - [x] Past the Tauri app (D124): folders of playlists, albums and artists, and folders in folders,
       as a tree in the sidebar that unfolds row by row, a page of their own, drag in and out with
@@ -395,6 +399,10 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
       a seek fill that glides between ticks; shortcut chips in tooltips (D72)
 - [x] New in the native app (e39a4f7a, D177, #852): a long video's chapters on every seek bar, a gap where each
       starts and its title under the pointer
+- [x] The bar docked under the page as in the Tauri app, a switch in Settings (6d211fb1, D201)
+- [x] The volume as a standing slider over the speaker where the bar has no room for a flat one (1b5576ed)
+- [x] The equalizer exported as a filter file, which the import and other equalizers read
+      (1b5576ed)
 - [x] Clear of the right-hand column when the window has room, the column running to the foot;
       the volume slider narrows before it leaves (ae871727, D80)
 - [x] Speed: the episode's rate chip in place of shuffle, its panel showing the time left at each
