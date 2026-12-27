@@ -1,47 +1,62 @@
 name: PR gate
 
 # Closes outside PRs that skip the rules in CONTRIBUTING.md, so review time goes to PRs that were
-# agreed first. Runs once, when a PR is opened: a maintainer reopening a closed PR is the override.
+# agreed first. It decides once, when a PR is opened, and a maintainer reopening it is the override.
+# After that it only looks again at a PR it closed itself: when the description gets the missing
+# issue, the PR opens again. A PR against master is moved to dev.
 #
 # WHY pull_request_target: a fork's PR gets a read-only token under pull_request, and closing needs
 # write. This job never checks out or runs the PR's code, it only reads the PR and its linked issues
 # through the API, which is what makes pull_request_target safe here. Keep it that way.
 #
-# Note: pull_request_target runs the workflow file from the PR's base branch, so a PR opened against
-# master is gated by master's copy of this file.
+# GitHub blocks pull_request_target on public repos unless the repo allows it: Settings, Actions,
+# Policies, "PR gate", for this file only. Without it every run ends in `startup_failure`. The file
+# runs from the default branch, whatever branch the PR is for.
+#
+# How many PRs one person may have open is GitHub's own setting: Settings, Moderation, Interaction limits.
 
 on:
   pull_request_target:
-    types: [opened]
+    types: [opened, edited]
 
 permissions:
   pull-requests: write
   issues: read
+
+concurrency:
+  group: pr-gate-${{ github.event.pull_request.number }}
 
 jobs:
   gate:
     if: >-
       !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
       && github.event.pull_request.user.type != 'Bot'
+      && (github.event.action == 'opened' || github.event.pull_request.state == 'closed')
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/github-script@v7
         with:
           script: |
-            const MAX_OPEN = 2;      // open PRs one person may have at a time
-            const MAX_LINES = 400;   // above this, the issue must be `accepted`, a priority is not enough
-            const pr = context.payload.pull_request;
+            const MAX_LINES = 400;   // above this, the issue must be `accepted`
+            const TRUSTED = 3;       // merged PRs after which a small change needs no issue
             const { owner, repo } = context.repo;
-            const author = pr.user.login;
+            const one = { owner, repo, pull_number: context.payload.pull_request.number };
+            const opened = context.payload.action === 'opened';
 
-            // Not the search API: its index lags, and would miss PRs opened seconds apart.
-            const all = await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', per_page: 100 });
-            const others = all.filter(p => p.user.login === author && p.number !== pr.number).length;
+            if (opened && context.payload.pull_request.base.ref === 'master') {
+              await github.rest.pulls.update({ ...one, base: 'dev' });
+              await new Promise(r => setTimeout(r, 5000));   // GitHub counts the changed lines again
+            }
+            const { data: pr } = await github.rest.pulls.get(one);
+            if (!opened) {
+              const { data: { closed_by } } = await github.rest.issues.get({ owner, repo, issue_number: pr.number });
+              if (pr.merged || pr.state !== 'closed' || closed_by?.login !== 'github-actions[bot]') return;
+            }
 
-            // Issues named in the description, as #123 or a full issue URL.
-            const body = pr.body || '';
+            // Issues named in the title or the description, as #123 or a full issue URL.
             const nums = new Set();
-            for (const m of body.matchAll(/(?:#|\/issues\/)(\d+)/g)) nums.add(Number(m[1]));
+            for (const m of `${pr.title} ${pr.body || ''}`.matchAll(/(?:#|\/issues\/)(\d+)/g)) nums.add(Number(m[1]));
             let accepted = false, triaged = false;
             for (const n of [...nums].slice(0, 10)) {
               try {
@@ -53,32 +68,37 @@ jobs:
               } catch { /* not an issue in this repo */ }
             }
             const lines = pr.additions + pr.deletions;
-            const files = (await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: pr.number, per_page: 100 })).map(f => f.filename);
-            // native/PARITY.md is an agreed list too: a PR that ticks an item there skips the issue
-            // rules. The open-PR cap still holds.
+            const files = (await github.paginate(github.rest.pulls.listFiles, { ...one, per_page: 100 })).map(f => f.filename);
+            // native/PARITY.md is an agreed list too: a PR that ticks an item there skips the issue rules.
             const parity = files.includes('native/PARITY.md');
             // The Tauri app, whose last release is 1.6.0. Its files are gone from dev, so such a PR
             // comes from an old fork.
             const classic = files.some(f => f.startsWith('ui/') || f.startsWith('src-tauri/'));
+            const merged = async () => (await github.rest.search.issuesAndPullRequests({
+              q: `repo:${owner}/${repo} is:pr is:merged author:${pr.user.login}`, per_page: 1 })).data.total_count;
 
             let reason = null;
             if (classic) {
               reason = 'it changes the old Tauri app, which ended with 1.6.0. Limusic is the native app in `native/` now: please check whether it still needs this change there.';
-            } else if (others >= MAX_OPEN) {
-              reason = `you already have ${others} other PRs open here. Please wait until those are reviewed before opening another one.`;
-            } else if (parity) {
-              // nothing more to check
-            } else if (!accepted && !triaged) {
+            } else if (parity || accepted) {
+              // agreed, whatever its size
+            } else if (!triaged && await merged() < TRUSTED) {
               reason = "it doesn't link an issue we've agreed on.";
-            } else if (!accepted && lines > MAX_LINES) {
+            } else if (lines > MAX_LINES) {
               reason = `it changes ${lines} lines. A change this size needs its issue labelled \`accepted\` first, so we can agree on the scope before you build it.`;
+            }
+            core.info(reason ? `closed: ${reason}` : 'fine');
+
+            if (!opened) {
+              if (!reason) await github.rest.pulls.update({ ...one, state: 'open' });
+              return;
             }
             if (!reason) return;
 
             const msg = [
               `Thanks for the PR. It was closed automatically because ${reason}`,
-              "Limusic gets more PRs than I can review, so a change needs an issue I've agreed to first: one labelled `accepted`, or a bug I've given a priority (`p0`, `p1` or `p2`). Link it in the description, for example `Closes #123`, and open a new PR. The full rules are in [CONTRIBUTING.md](https://github.com/SimoHypers/limusic/blob/dev/CONTRIBUTING.md).",
-              "Thanks for understanding.",
+              "Limusic gets more PRs than I can review, so a change needs an issue I've agreed to first: one labelled `accepted`, or a bug I've given a priority (`p0`, `p1` or `p2`). If there is one, add it to the description here, for example `Closes #123`, and this PR opens again by itself. If there isn't, ask on the issue or in [Ideas](https://github.com/SimoHypers/limusic/discussions/categories/ideas) first. The full rules are in [CONTRIBUTING.md](https://github.com/SimoHypers/limusic/blob/dev/CONTRIBUTING.md).",
+              'Thanks for understanding.',
             ].join('\n\n');
             await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body: msg });
-            await github.rest.pulls.update({ owner, repo, pull_number: pr.number, state: 'closed' });
+            await github.rest.pulls.update({ ...one, state: 'closed' });
