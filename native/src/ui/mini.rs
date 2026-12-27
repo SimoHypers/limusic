@@ -31,9 +31,9 @@ use std::time::{Duration, Instant};
 use gpui::{
     div, linear_color_stop, linear_gradient, point, prelude::*, px, relative, size, svg,
     AnyElement, AnyWindowHandle, App, Bounds, Context, DisplayId, ElementId, Entity, FontWeight,
-    Global, Hsla, MouseButton, Pixels, Point, ScrollEvent, ScrollHandle, Size, Subscription,
-    TitlebarOptions, Transformation, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowDecorations, WindowHandle, WindowKind, WindowOptions,
+    Global, Hsla, MouseButton, Pixels, Point, ScrollEvent, ScrollHandle, ScrollSource, Size,
+    Subscription, TitlebarOptions, Transformation, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowDecorations, WindowHandle, WindowKind, WindowOptions,
 };
 use gpui_base::Easing;
 use gpui_component::slider::{SliderEvent, SliderState};
@@ -1170,6 +1170,10 @@ impl Render for MiniPlayer {
                     }
                 }))
                 .on_scroll(cx.listener(|this, ev: &ScrollEvent, window, cx| {
+                    // Only the wheel is the volume, as in the player bar.
+                    if ev.source == ScrollSource::Touch {
+                        return;
+                    }
                     cx.stop_propagation();
                     bar::wheel_volume(&mut this.wheel, ev, &this.state, window);
                 }))

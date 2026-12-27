@@ -130,6 +130,9 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
 - [x] Command palette (18ffbefd)
 - [x] Middle-click autoscroll, as WebView2 does on Windows: hold and drag, or click and move,
       both ways, every scroller (43dec62b; not yet checked on Windows)
+- [x] On Linux a touchpad's page runs on after a flick, as it does on Windows and macOS; a tap,
+      resting fingers, a key or the next scroll stops it (D196; resting fingers not yet tried on
+      a real touchpad)
 - [x] A pen or a finger on Windows, as WebView2: a drag scrolls and coasts, a tap clicks, a long
       press opens the menu, sliders and text fields keep their drags (e22dc2bb, D94; not yet
       checked on Windows)

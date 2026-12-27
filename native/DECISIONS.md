@@ -3585,3 +3585,15 @@ holds a stable release back.
 `latest.json` alone, which is why that file is the one that stays free of betas. The switch keeps the Tauri app's key (`update_channel`), so
 whoever wanted betas there gets them here.
 **Binds:** `scripts/channel.sh` picks the file from the version. Nothing else writes either.
+
+### D196. A touchpad's page runs on after a flick on Linux, with GTK's numbers (2026-12-27, a tester's report)
+**Decision:** Windows and macOS keep sending scroll steps after two fingers leave the touchpad; Linux only says that they left. The Wayland
+client passes that on as a scroll of nothing (`Ended`; `Started` for fingers put down and resting), X11 already sends a zero scroll for it,
+and `motion::smooth_wheel` makes the steps: the speed of the last 150 ms, slowing with GTK's friction of 4. Any scroll, press, key, resting
+fingers or pointer move past 10 px stops it, and a left press that stops a page still moving is spent on that. None of it under reduced motion.
+**Why there:** it is the wheel's own glide with a longer time constant (a page slowing by friction covers its speed over the friction), so it
+needs no second clock and every scroller takes it unchanged.
+**Speed:** Wayland's touchpad distance stays at GPUI's three times. GTK itself uses 2.5 and WebKitGTK, the Tauri app's, about 4.
+**Binds:** the steps carry `ScrollSource::Touch`, so whatever uses the wheel for something other than scrolling (the volume, the
+equalizer's band width) must ignore that source, or a flick runs the volume up.
+**Left out:** flicks one after another do not add up as they do in GTK.
