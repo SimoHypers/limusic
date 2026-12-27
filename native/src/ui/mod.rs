@@ -647,6 +647,13 @@ pub(super) fn open_karaoke_settings(window: &mut Window, cx: &mut App) {
     open_settings_on(settings::Tab::Playback, Some(settings::KARAOKE.into()), window, cx);
 }
 
+/// Settings on Scrobbling with `song`'s own edit open: its menu's Edit scrobble (#404).
+pub(super) fn open_scrobble_edit(song: innertube::SongItem, window: &mut Window, cx: &mut App) {
+    if let Some(s) = open_settings_on(settings::Tab::Scrobbling, None, window, cx) {
+        s.update(cx, |s, cx| s.edit_scrobble(song, window, cx));
+    }
+}
+
 /// Settings on `tab`, scrolled to the row whose title key is `land`, as a search hit lands.
 fn open_settings_on(
     tab: settings::Tab,
