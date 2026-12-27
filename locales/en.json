@@ -1757,6 +1757,8 @@
 			"headphones_credit": "Corrections by {name}",
 			"connected": "Connected",
 			"import": "Import a file",
+			"export": "Export as a file other equalizers can read",
+			"export_done": "Equalizer exported",
 			"import_bad": "There are no equalizer filters in that file.",
 			"presets": {
 				"flat": "Flat",
@@ -2267,6 +2269,7 @@
 		"edge_at_start": "{word} starts at {time}",
 		"edge_at_end": "{word} ends at {time}",
 		"scrub_hint": "Click or drag to seek",
+		"drag_hint_untimed": "Tap this line's words first. Once a word has its time, you can drag it here.",
 		"drag_hint": "Drag a grip to adjust a word. Click the track or drag the ruler to seek. Drag the track to pan.",
 		"lines": "Lines",
 		"to_go": "{count} to go",
