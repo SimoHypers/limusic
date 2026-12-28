@@ -54,6 +54,15 @@ impl Typeahead {
         *self = Self::default();
     }
 
+    pub(super) fn dismiss_on_blur(&mut self) -> bool {
+        if self.is_open() {
+            self.close();
+            true
+        } else {
+            false
+        }
+    }
+
     /// What `query` completes to, where the panel already holds the answer.
     pub(super) fn completions(&self, query: &str) -> Option<Vec<String>> {
         let s = self.open.as_ref().filter(|s| !s.loading && s.query == query)?;

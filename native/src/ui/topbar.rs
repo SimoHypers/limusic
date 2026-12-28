@@ -365,10 +365,10 @@ impl TopSearch {
                 suggest::focused(this, cx);
                 cx.notify();
             }
-            // Clicking anywhere else moves the focus away, which is when the panel goes.
             InputEvent::Blur => {
-                this.typeahead.close();
-                cx.notify();
+                if this.typeahead.dismiss_on_blur() {
+                    cx.notify();
+                }
             }
         })
         .detach();
