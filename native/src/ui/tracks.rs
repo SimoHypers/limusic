@@ -82,6 +82,12 @@ pub enum Act {
     Bottom,
 }
 
+pub(super) const KEEP_MENU_OPEN_KEY: &str = "native_keep_track_menu_open";
+
+pub(super) fn keep_menu_open(state: &limusic_core::state::AppState) -> bool {
+    state.db.get_setting(KEEP_MENU_OPEN_KEY).as_deref() == Some("1")
+}
+
 /// What the menu offers for `song`: a strip of quick actions on top (like, dislike,
 /// save to playlist, share), then saving to a playlist (the one last used in a click, the rest in a
 /// submenu), the queue and radio, where to go, and from the queue or your playlist, taking it out.

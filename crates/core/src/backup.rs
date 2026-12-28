@@ -98,7 +98,7 @@ pub const UI_SETTINGS: [&str; 35] = [
 /// carried as `SettingsPart::native`. An allow list like the rest, so a row it adds later is
 /// neither carried nor deleted until it is named here; `native/` has a test that fails on any
 /// `native_` key named in neither this list nor `NATIVE_INTERNAL_KEYS`.
-pub const NATIVE_KEYS: [&str; 82] = [
+pub const NATIVE_KEYS: [&str; 83] = [
     "native_ai_filter",
     "native_ai_marked",
     "native_ai_allowed",
@@ -107,6 +107,7 @@ pub const NATIVE_KEYS: [&str; 82] = [
     "native_accent",
     "native_hue",
     "native_radius",
+    "native_keep_track_menu_open",
     "native_font_sans",
     "native_font_heading",
     "native_artwork_accent",
