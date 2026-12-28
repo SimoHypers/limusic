@@ -440,7 +440,11 @@ impl Render for TopSearch {
         let focused = self.focused(window, cx);
         let typed = !self.input.read(cx).value().is_empty();
         let panel_w = width.max(PANEL_MIN);
-        let panel = focused.then(|| suggest::panel(&self.typeahead, panel_w, false, cx)).flatten();
+        let panel = if focused || self.typeahead.menu_is_open() {
+            suggest::panel(&self.typeahead, panel_w, false, cx)
+        } else {
+            None
+        };
 
         // At the right: the palette's keys while the field is empty, a clear button once it is not.
         let end = if typed {

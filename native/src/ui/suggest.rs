@@ -5,11 +5,11 @@
 use std::time::Duration;
 
 use gpui::{
-    anchored, deferred, div, prelude::*, px, Anchor, AnyElement, Context, Div, Entity,
-    Focusable as _, FontWeight, MouseButton, Stateful, Task, Window,
+    anchored, deferred, div, prelude::*, px, Anchor, AnyElement, Context, DismissEvent, Div,
+    Entity, Focusable as _, FontWeight, MouseButton, Stateful, Subscription, Task, Window,
 };
 use gpui_component::input::{Enter, Escape, InputState, MoveDown, MoveUp};
-use gpui_component::menu::ContextMenuExt as _;
+use gpui_component::menu::{ContextMenuExt as _, PopupMenu};
 use gpui_component::skeleton::Skeleton;
 use gpui_component::ActiveTheme as _;
 use innertube::models::browse::SearchSuggestions;
@@ -43,6 +43,7 @@ impl Suggest {
 pub(super) struct Typeahead {
     open: Option<Suggest>,
     debounce: Option<Task<()>>,
+    item_menu_dismissal: Option<Subscription>,
     /// The link the panel offers in place of suggestions: the field's text, or the clipboard's.
     link: Option<Offer>,
     /// Which of the link's rows Enter takes.
@@ -54,8 +55,12 @@ impl Typeahead {
         *self = Self::default();
     }
 
+    pub(super) fn menu_is_open(&self) -> bool {
+        self.item_menu_dismissal.is_some()
+    }
+
     pub(super) fn dismiss_on_blur(&mut self) -> bool {
-        if self.is_open() {
+        if self.is_open() && !self.menu_is_open() {
             self.close();
             true
         } else {
@@ -311,6 +316,29 @@ fn link_rows<T: Host>(offer: &Offer, at: usize, cx: &mut Context<T>) -> Vec<AnyE
     heading.into_iter().chain(rows).collect()
 }
 
+/// Keep the suggestion row mounted while its menu has focus.
+fn watch_item_menu<T: Host>(
+    host: &mut T,
+    menu: &Entity<PopupMenu>,
+    window: &Window,
+    cx: &mut Context<T>,
+) {
+    let dismissal = cx.subscribe_in(menu, window, |host, _, _: &DismissEvent, window, cx| {
+        let field_focused = host.field().read(cx).focus_handle(cx).is_focused(window);
+        let typeahead = host.typeahead();
+        typeahead.item_menu_dismissal = None;
+
+        if !field_focused {
+            typeahead.dismiss_on_blur();
+        }
+
+        cx.notify();
+    });
+
+    host.typeahead().item_menu_dismissal = Some(dismissal);
+    cx.notify();
+}
+
 /// What YouTube suggests, as the panel's rows.
 fn suggested<T: Host>(s: &Suggest, cx: &mut Context<T>) -> Vec<AnyElement> {
     let theme = cx.theme();
@@ -348,7 +376,10 @@ fn suggested<T: Host>(s: &Suggest, cx: &mut Context<T>) -> Vec<AnyElement> {
         );
     }
     for (i, item) in items.iter().enumerate() {
-        let (take, menu_item, this) = (item.clone(), item.clone(), this.clone());
+        let take = item.clone();
+        let menu_item = item.clone();
+        let this = this.clone();
+        let menu_host = this.clone();
         let (pic, text) = suggest_face(item, cx);
         rows.push(
             motion::hovered(("suggest-item", i), move |h, _, _| {
@@ -370,7 +401,14 @@ fn suggested<T: Host>(s: &Suggest, cx: &mut Context<T>) -> Vec<AnyElement> {
                 // A right-click opens the same menu the cards and rows do (SearchSuggest's
                 // hidden `ItemMenu`): the row is too small for its own ⋯.
                 h.track(row)
-                    .context_menu(move |m, window, cx| cards::item_menu(m, &menu_item, window, cx))
+                    .context_menu(move |menu, window, cx| {
+                        let menu_entity = cx.entity();
+                        let _ = menu_host.update(cx, |host, cx| {
+                            watch_item_menu(host, &menu_entity, window, cx);
+                        });
+
+                        cards::item_menu(menu, &menu_item, window, cx)
+                    })
                     .into_any_element()
             })
             .into_any_element(),
