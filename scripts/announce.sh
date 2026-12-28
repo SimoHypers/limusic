@@ -21,10 +21,10 @@ TAG="${1:?usage: scripts/announce.sh <tag>}"
 
 REL="$(gh release view "$TAG" --repo "$REPO" --json isPrerelease,url,body)"
 if [ "$(jq -r .isPrerelease <<<"$REL")" = true ]; then
-  KIND=betas ROLE="$BETA_ROLE" HEAD="$TITLE $TAG is out for testing"
+  KIND=betas ROLE="$BETA_ROLE" HEAD="$TITLE ${TAG#native-} is out for testing"
   GET="Turn on $BETA_SETTING to get it in the app, or download it here"
 else
-  KIND=releases ROLE="$RELEASE_ROLE" HEAD="$TITLE $TAG is out"
+  KIND=releases ROLE="$RELEASE_ROLE" HEAD="$TITLE ${TAG#native-} is out"
   GET="Update from inside the app, or download it here"
 fi
 HOOK_FILE="${LIMUSIC_DISCORD_HOOK_DIR:-$HOME/.config/limusic}/discord-$KIND"
