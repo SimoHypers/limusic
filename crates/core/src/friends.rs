@@ -17,9 +17,9 @@ use std::time::{Duration, Instant};
 pub use listen_protocol::google_image;
 
 pub use friends_protocol::{
-    clean_code, clean_name, Blocked, Device, Face, Friend, Item, ItemKind, Link, LinkOwner, Me,
-    Song, Track, FRIENDS_MAX, KNOCK_SECS, MARKS, NAME_MAX, PHOTO_MAX_BYTES, PHOTO_SIDE, SEND_MAX,
-    TINTS,
+    clean_code, clean_name, clean_note, Blocked, Device, Face, Friend, Item, ItemKind, Link,
+    LinkOwner, Me, Song, Status, Track, FRIENDS_MAX, KNOCK_SECS, MARKS, NAME_MAX, NOTE_MAX,
+    PHOTO_MAX_BYTES, PHOTO_SIDE, SEND_MAX, TINTS,
 };
 use friends_protocol::{ClientMessage, Code, Profile, Send, Sent, ServerMessage, SignedIn};
 use futures_util::{SinkExt, StreamExt};
@@ -47,6 +47,8 @@ const SEEN: &str = "friends_seen";
 const COUNTS: Duration = Duration::from_secs(20);
 /// And this long after it stopped they still do: a pause for the door is not the end of it.
 const LINGERS: Duration = Duration::from_secs(60);
+/// Nobody touched the app and nothing played for this long: idle.
+const IDLE: Duration = Duration::from_secs(10 * 60);
 const PING: Duration = Duration::from_secs(45);
 /// Two missed pongs plus slack.
 const SILENCE: Duration = Duration::from_secs(110);
@@ -132,6 +134,10 @@ struct Presence {
     over: Option<Instant>,
     /// Tell the server to drop the last song too.
     forget: bool,
+    /// When the app was last used, playing included.
+    used: Option<Instant>,
+    /// What the server was told about that.
+    idle: bool,
 }
 
 impl Presence {
@@ -140,6 +146,9 @@ impl Presence {
             self.heard += now.saturating_duration_since(s);
         }
         self.since = (self.playing && !self.held).then_some(now);
+        if self.playing {
+            self.used = Some(now);
+        }
     }
 
     fn song(&mut self, track: Option<Track>, now: Instant) {
@@ -184,6 +193,17 @@ impl Presence {
         if std::mem::take(&mut self.forget) {
             return (Some(ClientMessage::Stopped { forget: true }), Some(Duration::ZERO));
         }
+        let unused = now.saturating_duration_since(*self.used.get_or_insert(now));
+        if (unused >= IDLE) != self.idle {
+            self.idle = !self.idle;
+            return (Some(ClientMessage::Idle { on: self.idle }), Some(Duration::ZERO));
+        }
+        let (msg, wait) = self.song_step(now);
+        let left = (!self.idle).then(|| IDLE - unused);
+        (msg, wait.into_iter().chain(left).min())
+    }
+
+    fn song_step(&mut self, now: Instant) -> (Option<ClientMessage>, Option<Duration>) {
         let on = self.track.as_ref().filter(|_| self.since.is_some() && self.open);
         if let Some(t) = on.filter(|_| self.heard >= COUNTS) {
             self.over = None;
@@ -259,7 +279,8 @@ impl Inner {
         v.items.retain(|i| i.kind != ItemKind::Unknown && !self.gone.contains(&i.id));
         v.items.sort_by_key(|i| std::cmp::Reverse(i.at));
         v.unseen = v.items.iter().filter(|i| i.at > self.seen).count();
-        self.presence.set_open(v.me.sharing && !v.friends.is_empty());
+        let seen = v.me.sharing && v.me.status != Status::Off;
+        self.presence.set_open(seen && !v.friends.is_empty());
     }
 
     fn put_friend(&mut self, f: Friend) {
@@ -372,7 +393,7 @@ impl FriendsSession {
             i.refresh();
             let cache = (keep && i.account.is_some()).then(|| Cache {
                 me: i.view.me.clone(),
-                friends: i.view.friends.iter().cloned().map(without_songs).collect(),
+                friends: i.view.friends.iter().cloned().map(at_rest).collect(),
                 items: i.view.items.clone(),
             });
             (out, cache)
@@ -419,6 +440,15 @@ impl FriendsSession {
         self.presence(|p, _| p.set_private(on));
     }
 
+    /// Somebody is at the app. Called as often as they move.
+    pub fn used(&self) {
+        let mut i = self.lock();
+        i.presence.used = Some(Instant::now());
+        if i.presence.idle {
+            self.changed.notify_one();
+        }
+    }
+
     // --- The socket ---------------------------------------------------------------------------
 
     fn connect(self: &Arc<Self>) {
@@ -458,14 +488,14 @@ impl FriendsSession {
                     wait = Duration::from_secs_f64(secs as f64 * (0.5 + rand::random::<f64>()));
                     self.change(false, |i| {
                         i.view.phase = Phase::Full;
-                        forget_songs(i);
+                        forget_presence(i);
                     });
                 }
                 // A blink of the network is not worth a word.
                 End::Dropped if fails == 0 => {}
                 End::Dropped => self.change(false, |i| {
                     i.view.phase = Phase::Offline;
-                    forget_songs(i);
+                    forget_presence(i);
                 }),
             }
             tokio::select! {
@@ -493,7 +523,8 @@ impl FriendsSession {
             Message::Text(serde_json::to_string(m).expect("a message serializes"))
         };
         let app = format!("desktop/{}", env!("CARGO_PKG_VERSION"));
-        let hello = ClientMessage::Hello { v: friends_protocol::VERSION, key, app };
+        let idle = self.lock().presence.idle;
+        let hello = ClientMessage::Hello { v: friends_protocol::VERSION, key, app, idle };
         if say.send(line(&hello)).await.is_err() {
             return (End::Dropped, false);
         }
@@ -586,6 +617,11 @@ impl FriendsSession {
                 self.fetch_photos();
             }
             ServerMessage::FriendGone { id } => self.change(true, |i| i.drop_friend(&id)),
+            ServerMessage::Presence { id, status, note } => self.change(false, |i| {
+                if let Some(f) = i.view.friends.iter_mut().find(|f| f.id == id) {
+                    (f.status, f.note) = (status, note);
+                }
+            }),
             ServerMessage::Playing { id, now, last } => self.change(false, |i| {
                 if let Some(f) = i.view.friends.iter_mut().find(|f| f.id == id) {
                     (f.now, f.last) = (now, last);
@@ -696,6 +732,7 @@ impl FriendsSession {
             face: Some(face),
             sharing: Some(sharing),
             device: Some(device_name().into()),
+            ..Profile::default()
         };
         let s: SignedIn = self.get(Method::POST, "/v1/people", p).await?;
         self.sign_in(s, None);
@@ -736,15 +773,35 @@ impl FriendsSession {
         self.update(Profile { face: Some(face), ..Profile::default() }).await
     }
 
-    /// Whether friends see what plays here. Shown at once, and put back if it did not arrive.
-    /// Turned off it holds from this moment, server or not.
-    pub async fn set_sharing(&self, on: bool) -> Res<()> {
-        self.change(true, |i| i.view.me.sharing = on);
-        let done = self.update(Profile { sharing: Some(on), ..Profile::default() }).await;
+    /// Shown at once, and put back if it did not arrive.
+    async fn show(&self, f: impl FnOnce(&mut Me), p: Profile) -> Res<()> {
+        let was = self.change(true, |i| {
+            let was = i.view.me.clone();
+            f(&mut i.view.me);
+            was
+        });
+        let done = self.update(p).await;
         if done.is_err() {
-            self.change(true, |i| i.view.me.sharing = !on);
+            self.change(true, |i| i.view.me = was);
         }
         done
+    }
+
+    /// Whether friends see what plays here. Turned off it holds from this moment, server or not.
+    pub async fn set_sharing(&self, on: bool) -> Res<()> {
+        self.show(|me| me.sharing = on, Profile { sharing: Some(on), ..Profile::default() }).await
+    }
+
+    /// How friends see the user. `Off` is invisible: no song leaves this computer either.
+    pub async fn set_status(&self, s: Status) -> Res<()> {
+        self.show(|me| me.status = s, Profile { status: Some(s), ..Profile::default() }).await
+    }
+
+    /// The line next to the status; an empty one takes it away.
+    pub async fn set_note(&self, note: &str) -> Res<()> {
+        let note = clean_note(note).ok_or("bad_name")?;
+        let p = Profile { note: Some(note.clone()), ..Profile::default() };
+        self.show(|me| me.note = note, p).await
     }
 
     pub async fn set_photo(self: &Arc<Self>, jpeg: Vec<u8>) -> Res<()> {
@@ -1085,14 +1142,15 @@ impl FriendsSession {
     }
 }
 
-fn without_songs(f: Friend) -> Friend {
-    Friend { now: None, last: None, ..f }
+/// A friend as nobody knows more about them: no song and no status.
+fn at_rest(f: Friend) -> Friend {
+    Friend { now: None, last: None, status: Status::Off, note: String::new(), ..f }
 }
 
-/// Out of reach for longer than a blink: nobody can say what they play now.
-fn forget_songs(i: &mut Inner) {
+/// Out of reach for longer than a blink: nobody can say who is there and what they play.
+fn forget_presence(i: &mut Inner) {
     for f in &mut i.view.friends {
-        f.now = None;
+        *f = Friend { last: f.last.take(), ..at_rest(f.clone()) };
     }
 }
 

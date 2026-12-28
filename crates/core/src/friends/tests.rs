@@ -27,6 +27,9 @@ impl Desk {
                 Some(ClientMessage::Song { track }) => out.push(track.id),
                 Some(ClientMessage::Stopped { forget: false }) => out.push("stop".into()),
                 Some(ClientMessage::Stopped { forget: true }) => out.push("forget".into()),
+                Some(ClientMessage::Idle { on }) => {
+                    out.push(if on { "idle" } else { "back" }.into())
+                }
                 Some(m) => panic!("{m:?}"),
                 None => match next.map(|n| self.now + n).filter(|t| *t <= end) {
                     Some(t) => self.now = t,
@@ -74,7 +77,7 @@ fn paused_seconds_do_not_count_and_a_long_pause_ends_it() {
     d.song("a");
     d.wait(15);
     d.playing(false);
-    assert_eq!(d.wait(600), NOTHING);
+    assert_eq!(d.wait(590), NOTHING);
     d.playing(true);
     assert_eq!(d.wait(4), NOTHING);
     assert_eq!(d.wait(1), ["a"]);
@@ -86,6 +89,26 @@ fn paused_seconds_do_not_count_and_a_long_pause_ends_it() {
     assert_eq!(d.wait(60), ["stop"]);
     d.playing(true);
     assert_eq!(d.wait(0), ["a"], "it was heard already");
+}
+
+#[test]
+fn idle_is_ten_minutes_without_music_or_a_touch() {
+    let mut d = Desk::new();
+    d.song("a");
+    assert_eq!(d.wait(3000), ["a"]);
+    d.playing(false);
+    assert_eq!(d.wait(599), ["stop"]);
+    d.p.used = Some(d.now);
+    assert_eq!(d.wait(599), NOTHING);
+    assert_eq!(d.wait(1), ["idle"]);
+    assert_eq!(d.wait(3000), NOTHING);
+    d.p.connected();
+    assert_eq!(d.wait(5), NOTHING, "the new socket's first message said so");
+    d.p.used = Some(d.now);
+    assert_eq!(d.wait(5), ["back"]);
+    assert_eq!(d.wait(600), ["idle"]);
+    d.playing(true);
+    assert_eq!(d.wait(5), ["back", "a"]);
 }
 
 #[test]
@@ -168,7 +191,14 @@ fn the_cache_has_friends_and_no_songs() {
         s.db.set_setting(SETTING, r#"{"key":"k"}"#);
         let maya =
             Friend { id: "m".into(), name: "Maya".into(), now: song.clone(), ..Friend::default() };
-        let leo = Friend { id: "l".into(), name: "leo".into(), last: song, ..Friend::default() };
+        let leo = Friend {
+            id: "l".into(),
+            name: "leo".into(),
+            last: song,
+            status: Status::On,
+            note: "hey".into(),
+            ..Friend::default()
+        };
         s.heard(ServerMessage::State {
             me: Me::default(),
             friends: vec![maya, leo],
@@ -190,7 +220,10 @@ fn the_cache_has_friends_and_no_songs() {
     let raw = Db::open(&dir.path().join("t.db")).unwrap().get_setting(CACHE).unwrap();
     assert!(!raw.contains("AAAAAAAAAAA"), "{raw}");
     let v = session(dir.path(), nowhere).view();
-    assert_eq!((v.phase, v.friends.len(), v.items.len(), v.unseen), (Phase::Connecting, 2, 1, 0));
+    // Nobody listens on that port, and the refusal may be here already.
+    assert!(matches!(v.phase, Phase::Connecting | Phase::Offline));
+    assert_eq!((v.friends.len(), v.items.len(), v.unseen), (2, 1, 0));
+    assert!(v.friends.iter().all(|f| f.status == Status::Off && f.note.is_empty()));
     // Someone who is removed takes what they sent along.
     let s = session(dir.path(), nowhere);
     s.heard(ServerMessage::FriendGone { id: "m".into() });
@@ -259,6 +292,23 @@ fn two_desktops_and_a_server() {
             }),
         )
         .await;
+
+        assert_eq!(maya.view().friends[0].status, Status::On);
+        sam.set_note(" exam  week ").await.unwrap();
+        sam.set_status(Status::Dnd).await.unwrap();
+        let m = maya.clone();
+        until(
+            "a status and its line",
+            Box::new(move || {
+                let f = &m.view().friends[0];
+                (f.status, f.note.as_str()) == (Status::Dnd, "exam week")
+            }),
+        )
+        .await;
+        sam.set_status(Status::Off).await.unwrap();
+        let m = maya.clone();
+        until("invisible", Box::new(move || m.view().friends[0].status == Status::Off)).await;
+        assert_eq!(sam.view().me.note, "exam week");
 
         let t = track("BBBBBBBBBBB").unwrap();
         maya.react(&id, t.clone(), "fire").await.unwrap();
