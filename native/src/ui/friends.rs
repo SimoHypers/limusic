@@ -2,57 +2,76 @@
 //! what may leave this computer are the engine's (`limusic_core::friends`); this draws its `View`
 //! and calls it.
 //!
-//! In files of their own: the page (`page.rs`) and its cards (`cards.rs`), the dots and your own
-//! menu (`status.rs`), the faces in the title bar (`bar.rs`), the dialogs that make and edit a
-//! profile (`profile.rs`, with the picture maker in `picture.rs`), adding someone (`add.rs`) and
-//! sending a song (`send.rs`). The account behind it is a tab in Settings (`settings/friends.rs`).
+//! There is no page: all of it hangs under the title bar. In files of their own: the faces up
+//! there (`bar.rs`), a friend's card (`card.rs`), the list of everyone (`everyone.rs`), the marks
+//! on a face and your own menu (`status.rs`), the dialogs that make and edit a profile
+//! (`profile.rs`, with the picture maker in `picture.rs`), adding someone (`add.rs`) and sending a
+//! song (`send.rs`). The account behind it is a tab in Settings (`settings/friends.rs`).
 
-use std::collections::HashSet;
 use std::future::Future;
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use gpui::{
     canvas, div, hsla, img, prelude::*, px, AnyElement, App, DispatchPhase, Entity, FontWeight,
-    Global, HighlightStyle, Hsla, ImageSource, MouseDownEvent, MouseMoveEvent, SharedString,
-    StyledText, Window,
+    Global, HighlightStyle, Hsla, ImageSource, MouseDownEvent, MouseMoveEvent, ScrollHandle,
+    SharedString, StyledText, Window,
 };
-use gpui_component::menu::{PopupMenu, PopupMenuItem};
-use gpui_component::{ActiveTheme as _, Icon, Side, WindowExt as _};
-use innertube::{BrowseItem, SongItem};
+use gpui_component::input::InputState;
+use gpui_component::{ActiveTheme as _, WindowExt as _};
+use innertube::SongItem;
 pub(super) use limusic_core::friends::Item;
 use limusic_core::friends::{
-    Face, Friend, FriendsSession, ItemKind, Phase, Status, Track, View, MARKS,
+    clean_note, Face, Friend, FriendsSession, ItemKind, Phase, Status, Track, View, MARKS,
 };
 use serde_json::Value;
 
-use super::tracks::Hi;
 use super::widgets::{icon, thumb};
 use super::{covers, nav, toast};
 use crate::i18n::{t, tf};
 
 pub(super) mod add;
 pub(super) mod bar;
-mod cards;
-mod page;
+mod card;
+mod everyone;
 mod picture;
 pub(super) mod profile;
 pub(super) mod send;
 mod status;
 
-pub(super) use page::FriendsPage;
+/// What hangs open under the title bar, besides a friend's card.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Menu {
+    #[default]
+    Shut,
+    /// Your own.
+    Mine,
+    /// The list of everyone.
+    Everyone,
+}
 
 /// What the engine last said about friends, and what only this window knows.
+#[derive(Default)]
 pub(super) struct Friends {
     pub view: View,
-    /// Songs sent to us that were played or queued here: off the page the next time it opens, so
-    /// there is still time to put a heart on them.
-    done: HashSet<String>,
-    /// Who is listening, newest arrival first. A new song keeps their place, or a card would slip
+    /// Songs sent to us that were played or queued here: gone from the server, and still drawn until
+    /// the card closes, so there is time to put a heart on them.
+    done: Vec<Item>,
+    /// Who is listening, newest arrival first. A new song keeps their place, or a face would slip
     /// away under the pointer.
     order: Vec<String>,
+    menu: Menu,
     /// Whose card is open under the title bar.
     card: Option<String>,
+    /// Who is unfolded in the list of everyone.
+    unfolded: Option<String>,
+    /// Whose card shows what else can be done, in place of the song.
+    more: Option<String>,
+    /// Where the list stands, and that it has yet to show all of the card that just unfolded.
+    list: ScrollHandle,
+    reveal: bool,
+    /// The field for your line of text, which belongs to the window.
+    note: Option<Entity<InputState>>,
 }
 
 impl Friends {
@@ -63,19 +82,43 @@ impl Friends {
 
     fn set(&mut self, view: View) {
         self.order = in_order(&self.order, &view);
+        if view.phase == Phase::Off {
+            self.done.clear();
+        }
         self.view = view;
     }
 
-    fn listening(&self) -> Vec<Friend> {
-        self.order.iter().filter_map(|id| self.view.friend(id).cloned()).collect()
+    fn is_done(&self, id: &str) -> bool {
+        self.done.iter().any(|i| i.id == id)
     }
 
-    /// Everyone who is here: who is listening first, then by name.
-    fn here(&self) -> Vec<Friend> {
-        let quiet = |f: &&Friend| f.now.is_none() && f.status != Status::Off;
-        let mut all = self.listening();
-        all.extend(self.view.friends.iter().filter(quiet).cloned());
+    /// What friends sent or ask, newest first. An emoji or a new friend is told by a toast and the
+    /// bell on Home.
+    fn waiting(&self) -> Vec<Item> {
+        let kind = |i: &&Item| matches!(i.kind, ItemKind::Song | ItemKind::Room | ItemKind::Knock);
+        let left = self.view.items.iter().filter(kind).filter(|i| !self.is_done(&i.id));
+        let mut all: Vec<Item> = left.chain(&self.done).cloned().collect();
+        all.sort_by_key(|i| std::cmp::Reverse(i.at));
         all
+    }
+
+    /// Something from `id` still waits: their face wears a bell.
+    fn wants(&self, id: &str) -> bool {
+        self.waiting().iter().any(|i| i.from == id && !self.is_done(&i.id))
+    }
+
+    /// Who has a face in the title bar: who is listening, who else is here, and who is not but left
+    /// something. A song coming in moves nobody.
+    fn faces(&self) -> Vec<Friend> {
+        let here = self.view.friends.iter().filter(|f| f.status != Status::Off).map(|f| &f.id);
+        let left = self.view.friends.iter().map(|f| &f.id).filter(|id| self.wants(id));
+        let mut ids: Vec<&String> = Vec::new();
+        for id in self.order.iter().chain(here).chain(left) {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        ids.into_iter().filter_map(|id| self.view.friend(id).cloned()).collect()
     }
 }
 
@@ -94,12 +137,46 @@ impl Global for Model {}
 pub(super) fn init(cx: &mut App) {
     let view = nav::state(cx).friends.view();
     let order = in_order(&[], &view);
-    let m = cx.new(|_| Friends { view, done: HashSet::new(), order, card: None });
+    let m = cx.new(|_| Friends { view, order, ..Friends::default() });
     cx.set_global(Model(m));
 }
 
 pub(super) fn model(cx: &App) -> Entity<Friends> {
     cx.global::<Model>().0.clone()
+}
+
+/// Open one of the two menus, or shut the one that is. Your line of text is kept as its menu goes,
+/// however it does.
+fn show(menu: Menu, window: &mut Window, cx: &mut App) {
+    let m = model(cx);
+    let (was, said, note) = {
+        let f = m.read(cx);
+        (f.menu, f.view.me.note.clone(), f.note.clone())
+    };
+    if was == menu {
+        return;
+    }
+    if let Some(note) = note {
+        if menu == Menu::Mine {
+            note.update(cx, |i, cx| i.set_value(said, window, cx));
+        } else if was == Menu::Mine {
+            let typed = clean_note(&note.read(cx).value()).filter(|n| *n != said);
+            if let Some(note) = typed {
+                act(cx, move |s| async move { s.set_note(&note).await }, |(), _| {});
+            }
+        }
+    }
+    if menu == Menu::Everyone {
+        nav::state(cx).friends.mark_seen();
+    }
+    m.update(cx, |f, cx| {
+        (f.menu, f.unfolded, f.more) = (menu, None, None);
+        f.list = ScrollHandle::new();
+        if was == Menu::Everyone {
+            f.done.clear();
+        }
+        cx.notify();
+    });
 }
 
 pub(super) fn on_event(name: &str, v: &Value, cx: &mut App) {
@@ -276,11 +353,6 @@ pub(super) fn named(key: &str, name: &str, ink: Hsla) -> StyledText {
         .with_highlights(at.map(|at| (at..at + name.len(), strong(ink))))
 }
 
-/// Somebody's name and their line of text after it.
-fn noted(name: &str, note: &str, ink: Hsla) -> StyledText {
-    StyledText::new(format!("{name}  {note}")).with_highlights([(0..name.len(), strong(ink))])
-}
-
 // --- Songs and marks ------------------------------------------------------------------------------
 
 pub(super) fn song_of(t: &Track) -> SongItem {
@@ -291,10 +363,6 @@ pub(super) fn song_of(t: &Track) -> SongItem {
         thumbnail: t.thumbnail.clone(),
         ..Default::default()
     }
-}
-
-fn card_of(t: &Track) -> BrowseItem {
-    super::home::song_card(song_of(t))
 }
 
 /// A mark's own picture, `side` across; one from a later version is a heart. Pictures, not letters
@@ -349,7 +417,7 @@ pub(super) fn action_of(item: &Item) -> Option<(String, Rc<dyn Fn(&mut App)>)> {
         ItemKind::Song => {
             let song = song_of(item.track.as_ref()?);
             let play: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| {
-                done(&i.id, cx);
+                done(&i, cx);
                 super::cards::play_song(song.clone(), cx)
             });
             Some((t("player.play"), play))
@@ -382,8 +450,8 @@ pub(super) fn told(item: &Item, side: f32, cx: &App) -> (AnyElement, String, Opt
 
 fn arrived(item: &Item, cx: &mut App) {
     let m = model(cx);
-    // Do not disturb: it waits on the page and under the bell.
-    if m.read(cx).view.me.status == Status::Dnd {
+    // Quiet: the bell on their face says it.
+    if m.read(cx).view.me.status == Status::Quiet {
         return;
     }
     let Some(f) = m.read(cx).view.friend(&item.from).cloned() else { return };
@@ -392,40 +460,24 @@ fn arrived(item: &Item, cx: &mut App) {
     toast::from_friend(cx, Rc::new(art), line_of(item, &f.name), action_of(item));
 }
 
-/// How much is new, at the sidebar link's right end; a dot where it is folded to its icon.
-pub(super) fn sidebar_mark(rail: bool, cx: &App) -> Option<AnyElement> {
-    let unseen = model(cx).read(cx).view.unseen;
-    let theme = cx.theme();
-    if unseen == 0 {
-        return None;
-    }
-    if rail {
-        let dot = div().absolute().top_1().right_1().size(px(8.)).rounded_full().bg(theme.primary);
-        return Some(dot.into_any_element());
-    }
-    let count = div()
-        .ml_auto()
-        .flex_none()
-        .min_w(px(18.))
-        .h(px(18.))
-        .px_1()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .bg(theme.primary)
-        .text_color(theme.primary_foreground)
-        .text_size(px(11.))
-        .font_weight(FontWeight::BOLD)
-        .child(if unseen > 9 { "9+".to_owned() } else { unseen.to_string() });
-    Some(count.into_any_element())
+/// Played or queued. It leaves when the card it stands on closes.
+fn done(item: &Item, cx: &mut App) {
+    model(cx).update(cx, |f, cx| {
+        if !f.is_done(&item.id) {
+            f.done.push(item.clone());
+            cx.notify();
+        }
+    });
+    dismiss(vec![item.id.clone()], cx)
 }
 
-/// Played or queued: off the page the next time it opens.
-fn done(id: &str, cx: &mut App) {
-    model(cx).update(cx, |f, _| {
-        f.done.insert(id.to_owned());
+/// Off the card or the list, and off the server.
+fn put_away(id: &str, cx: &mut App) {
+    model(cx).update(cx, |f, cx| {
+        f.done.retain(|i| i.id != id);
+        cx.notify();
     });
+    dismiss(vec![id.to_owned()], cx)
 }
 
 pub(super) fn dismiss(ids: Vec<String>, cx: &App) {
@@ -485,68 +537,7 @@ pub(super) fn listen_with(f: &Friend, cx: &mut App) {
     .detach();
 }
 
-// --- A friend's menu ------------------------------------------------------------------------------
-
-pub(super) fn friend_menu(menu: PopupMenu, id: &str, cx: &App) -> PopupMenu {
-    let m = model(cx);
-    let view = &m.read(cx).view;
-    let Some(f) = view.friend(id).cloned() else { return menu };
-    let entry =
-        |label: String, glyph: &'static str| PopupMenuItem::new(label).icon(Icon::new(Hi(glyph)));
-    let mut menu = menu;
-    if let Some(s) = f.now.as_ref().or(f.last.as_ref()) {
-        let song = song_of(&s.track);
-        let (play, queue, radio) = (song.clone(), song.clone(), song);
-        menu = menu
-            .item(
-                entry(t("player.play"), "PlayIcon")
-                    .on_click(move |_, _, cx| super::cards::play_song(play.clone(), cx)),
-            )
-            .item(
-                entry(t("player.add_to_queue"), "ArrowDownWideNarrowIcon").on_click(
-                    move |_, _, cx| nav::enqueue(cx, vec![queue.clone()], false, None, None),
-                ),
-            )
-            .item(entry(t("player.start_radio"), "Radio02Icon").on_click(move |_, _, cx| {
-                nav::start_radio(cx, "song", radio.video_id.clone(), Some(radio.title.clone()))
-            }))
-            .separator();
-    }
-    let (to, with) = (f.id.clone(), f.clone());
-    menu = menu.item(
-        entry(t("friends.send_playing"), "SendIcon")
-            .on_click(move |_, _, cx| send::playing_to(vec![to.clone()], cx)),
-    );
-    if f.now.is_some() {
-        menu = menu.item(
-            entry(tf("friends.listen_with", &[("name", &f.name)]), "HeadphonesIcon")
-                .on_click(move |_, _, cx| listen_with(&with, cx)),
-        );
-    }
-    let (sees, on) = (f.id.clone(), !f.shows);
-    let (gone, blocked, told) = (f.clone(), f.clone(), f.id.clone());
-    menu.separator()
-        .check_side(Side::Right)
-        .item(entry(t("friends.sees"), "ViewIcon").checked(f.shows).on_click(move |_, _, cx| {
-            let id = sees.clone();
-            act(cx, move |s| async move { s.set_shows(&id, on).await }, |(), _| {})
-        }))
-        .separator()
-        .item(entry(t("friends.report"), "Alert02Icon").on_click(move |_, _, cx| {
-            let id = told.clone();
-            let thanks = |(), cx: &mut App| toast::success(cx, t("friends.reported"));
-            act(cx, move |s| async move { s.report(&id).await }, thanks)
-        }))
-        .item(
-            entry(t("friends.block"), "UserBlock01Icon")
-                .on_click(move |_, window, cx| part(blocked.clone(), true, window, cx)),
-        )
-        .item(
-            entry(t("friends.remove"), "UserRemove01Icon")
-                .danger(true)
-                .on_click(move |_, window, cx| part(gone.clone(), false, window, cx)),
-        )
-}
+// --- Leaving somebody -----------------------------------------------------------------------------
 
 /// Remove or block, once they said so twice.
 fn part(f: Friend, block: bool, window: &mut Window, cx: &mut App) {
@@ -625,5 +616,39 @@ mod tests {
         let next = in_order(&first, &view(&[("leo", 5), ("maya", 2), ("noor", 4)]));
         assert_eq!(next, ["noor", "maya", "leo"]);
         assert_eq!(in_order(&next, &view(&[("leo", 5), ("noor", 4)])), ["noor", "leo"]);
+    }
+
+    #[test]
+    fn a_face_for_who_is_here_and_who_left_something() {
+        let song =
+            serde_json::json!({ "track": { "id": "v", "title": "t", "artist": "a" }, "at": 1 });
+        let friends = serde_json::json!([
+            { "id": "ava", "name": "Ava", "status": "away" },
+            { "id": "leo", "name": "Leo", "status": "on", "now": song },
+            { "id": "sam", "name": "Sam", "status": "off" },
+            { "id": "tom", "name": "Tom", "status": "off" },
+        ]);
+        let items = serde_json::json!([
+            { "id": "1", "kind": "song", "from": "sam", "at": 5, "track": song["track"] },
+            { "id": "2", "kind": "react", "from": "tom", "at": 6, "track": song["track"] },
+            { "id": "3", "kind": "knock", "from": "leo", "at": 7 },
+        ]);
+        let view = View {
+            friends: serde_json::from_value(friends).unwrap(),
+            items: serde_json::from_value(items).unwrap(),
+            ..View::default()
+        };
+        let mut f = Friends { order: in_order(&[], &view), view, ..Friends::default() };
+        let ids = |f: &Friends| f.faces().into_iter().map(|f| f.id).collect::<Vec<_>>();
+        let left = |f: &Friends| f.waiting().into_iter().map(|i| i.id).collect::<Vec<_>>();
+        // An emoji waits for nothing.
+        assert_eq!(ids(&f), ["leo", "ava", "sam"]);
+        assert_eq!(left(&f), ["3", "1"]);
+        // Played: no bell and no face for it, and still there to put a heart on.
+        f.done.push(f.view.items[0].clone());
+        f.view.items.remove(0);
+        assert_eq!(ids(&f), ["leo", "ava"]);
+        assert_eq!(left(&f), ["3", "1"]);
+        assert!(f.wants("leo") && !f.wants("sam"));
     }
 }

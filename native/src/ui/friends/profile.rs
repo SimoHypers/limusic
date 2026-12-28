@@ -49,15 +49,16 @@ pub(super) fn label(key: &str, cx: &App) -> Div {
     div().text_xs().text_color(cx.theme().muted_foreground).child(t(key))
 }
 
-/// What the server knows and what it never does, in three sentences.
-pub(in crate::ui) fn keeps(cx: &App) -> Div {
+/// The way to the page that says it all.
+pub(in crate::ui) fn privacy_link(cx: &App) -> impl IntoElement {
+    let fg = cx.theme().foreground;
     div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .text_xs()
-        .text_color(cx.theme().muted_foreground)
-        .children(["friends.kept_on", "friends.kept_never", "friends.kept_delete"].map(t))
+        .id("friends-privacy")
+        .underline()
+        .cursor_pointer()
+        .hover(move |s| s.text_color(fg))
+        .child(t("friends.privacy_more"))
+        .on_click(|_, _, cx| cx.open_url("https://limusic.app/privacy/"))
 }
 
 // --- Making and changing it -----------------------------------------------------------------------
@@ -93,8 +94,6 @@ struct Setup {
     covers: Vec<String>,
     /// Reading a picture, or waiting for the server.
     busy: bool,
-    /// What Limusic keeps is unfolded.
-    keeps: bool,
     _sub: Subscription,
 }
 
@@ -139,7 +138,7 @@ impl Setup {
                 covers.push(url);
             }
         }
-        Setup { edit, then, name, face, photo: None, covers, busy: false, keeps: false, _sub: sub }
+        Setup { edit, then, name, face, photo: None, covers, busy: false, _sub: sub }
     }
 
     fn name(&self, cx: &App) -> Option<String> {
@@ -220,8 +219,11 @@ impl Setup {
                 }
                 if done.is_ok() || there {
                     window.close_dialog(cx);
-                    if let Some(code) = then {
-                        add::accept(code, cx);
+                    match then {
+                        Some(code) => add::accept(code, cx),
+                        // A profile is for having friends: the next step is their link.
+                        None if !edit => add::open(window, cx),
+                        None => {}
                     }
                 }
             });
@@ -229,7 +231,7 @@ impl Setup {
         .detach();
     }
 
-    /// Everything a face can be, in one grid: a picture of your own, covers, colors.
+    /// Everything a face can be: a row of pictures, your own and covers, and one of colours.
     fn choices(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
         let (fg, muted, fill) = (theme.foreground, theme.muted_foreground, theme.muted);
@@ -270,7 +272,7 @@ impl Setup {
                 }));
             out.push(one(on, el.into_any_element()));
         }
-        for n in 0..TINTS {
+        let tints = (0..TINTS).map(|n| {
             let on = !own && self.face.cover.is_none() && self.face.tint == n;
             let el = div()
                 .id(("friends-tint", n as usize))
@@ -281,9 +283,10 @@ impl Setup {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.wear(Face { tint: n, ..Face::default() }, cx)
                 }));
-            out.push(one(on, el.into_any_element()));
-        }
-        div().flex().flex_wrap().gap_3().children(out)
+            one(on, el.into_any_element())
+        });
+        let row = || div().flex().gap_3();
+        div().flex().flex_col().gap_3().child(row().children(out)).child(row().children(tints))
     }
 }
 
@@ -305,9 +308,7 @@ impl Render for Setup {
                 }
             }))
             .on_click(cx.listener(|this, _, window, cx| this.pick(window, cx)));
-        let (edit, keeps_open) = (self.edit, self.keeps);
-        let theme = cx.theme();
-        let (muted, fg) = (theme.muted_foreground, theme.foreground);
+        let edit = self.edit;
         let small_print = (!edit).then(|| {
             div()
                 .flex()
@@ -315,21 +316,9 @@ impl Render for Setup {
                 .items_start()
                 .gap_2()
                 .text_xs()
-                .text_color(muted)
+                .text_color(cx.theme().muted_foreground)
                 .child(div().w_full().child(t("friends.setup_note")))
-                .child(
-                    div()
-                        .id("friends-keeps")
-                        .underline()
-                        .cursor_pointer()
-                        .hover(move |s| s.text_color(fg))
-                        .child(t("friends.what_kept"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.keeps = !this.keeps;
-                            cx.notify();
-                        })),
-                )
-                .when(keeps_open, |d| d.child(keeps(cx).w_full()))
+                .child(privacy_link(cx))
         });
         div()
             .id("friends-setup")

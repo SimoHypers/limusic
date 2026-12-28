@@ -54,7 +54,7 @@ impl Person {
     /// While the last socket is only just gone, what it was before.
     fn idle(&self) -> bool {
         match self.socks.is_empty() {
-            true => self.told == Status::Idle,
+            true => self.told == Status::Away,
             false => self.socks.iter().all(|s| s.idle),
         }
     }
@@ -115,13 +115,13 @@ impl Live {
             .unwrap_or_default()
     }
 
-    /// What friends see of `person`: nothing tells someone invisible from someone who is away.
+    /// What friends see of `person`: nothing tells someone hidden from someone who is not here.
     fn status(&self, person: &str) -> (Status, String) {
         let here = |p: &&Person| !p.socks.is_empty() || p.left_at.is_some();
         let Some(p) = self.people.get(person).filter(here) else { return Default::default() };
         match p.mood.0 {
             Status::Off => Default::default(),
-            Status::On if p.idle() => (Status::Idle, p.mood.1.clone()),
+            Status::On if p.idle() => (Status::Away, p.mood.1.clone()),
             s => (s, p.mood.1.clone()),
         }
     }

@@ -179,7 +179,6 @@ fn on(item: Item, cx: &App) -> bool {
         Item::Discord => s.discord_on,
         Item::LastFm => s.lastfm.is_some(),
         Item::ListenBrainz => s.listenbrainz.is_some(),
-        Item::Friends => friends::bar::any(cx),
         _ => true,
     }
 }
@@ -994,7 +993,7 @@ impl Shell {
                 .into_any_element()
             }
             Item::Bell => bell::title_button(under(side), window, cx).into_any_element(),
-            Item::Friends => friends::bar::faces(under(side), window, cx),
+            Item::Friends => friends::bar::row(under(side), window, cx),
             Item::Palette => {
                 plain("title-palette", item.icon(), 16., name, Ink::Quiet, true, palette::toggle)
                     .into_any_element()

@@ -327,6 +327,7 @@ icons!(
     NextIcon,
     NoInternetIcon,
     Notification01Icon,
+    Notification01IconFill,
     PaintBoardIcon,
     PauseIcon,
     PencilEdit02Icon,

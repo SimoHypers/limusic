@@ -9,13 +9,13 @@ use gpui::{
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, Disableable as _, Icon, WindowExt as _};
-use limusic_core::friends::{clean_code, Link, LinkOwner, Phase};
+use limusic_core::friends::{clean_code, Link, LinkOwner};
 
 use super::super::tracks::Hi;
 use super::super::widgets::{button, dialog_footer, ghost};
 use super::super::{nav, stats};
 use super::profile::{dialog, field, jpeg_src, label, open_setup};
-use super::{act, model, round, toast, words};
+use super::{act, round, toast, words};
 use crate::i18n::{t, tf};
 use crate::theme;
 
@@ -38,16 +38,14 @@ pub(in crate::ui) fn code_in(link: &str) -> Option<String> {
 
 /// "Add friend": your link, and a place for the code you were sent.
 pub(in crate::ui) fn open(window: &mut Window, cx: &mut App) {
-    let view = cx.new(|cx| Invite::new(false, window, cx));
-    view.update(cx, |v, cx| v.load(cx));
+    let view = cx.new(|cx| Invite::new(window, cx));
+    view.update(cx, |v, cx| v.ask(false, cx));
     let body = move || view.clone().into_any_element();
     dialog(t("friends.add"), 448., body, window, cx)
 }
 
-/// Your link, and a field for one you were sent: on the page while there is no friend yet, else in
-/// a dialog.
-pub(super) struct Invite {
-    page: bool,
+/// Your link, and a field for one you were sent.
+struct Invite {
     link: Option<Link>,
     loading: bool,
     /// Just copied: the button says so for a moment. The count keeps an older click's timer from
@@ -55,46 +53,26 @@ pub(super) struct Invite {
     copied: bool,
     copies: u32,
     code: Entity<InputState>,
-    _subs: [Subscription; 2],
+    _sub: Subscription,
 }
 
 impl Invite {
-    pub fn new(page: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let code =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("friends.code_placeholder")));
-        let friends = model(cx);
-        let subs = [
+        let sub =
             cx.subscribe_in(&code, window, |this: &mut Self, _, ev: &InputEvent, window, cx| {
                 match ev {
                     InputEvent::PressEnter { .. } => this.enter(window, cx),
                     InputEvent::Change => cx.notify(),
                     _ => {}
                 }
-            }),
-            cx.observe(&friends, |this, f, cx| {
-                match f.read(cx).view.phase {
-                    // Signed out: another profile's link is not this one's.
-                    Phase::Off => this.link = None,
-                    // The profile was just made, or the server is back.
-                    Phase::On if this.page && this.link.is_none() => this.load(cx),
-                    _ => {}
-                }
-                cx.notify();
-            }),
-        ];
-        Invite { page, link: None, loading: false, copied: false, copies: 0, code, _subs: subs }
+            });
+        Invite { link: None, loading: false, copied: false, copies: 0, code, _sub: sub }
     }
 
-    /// The link as it stands now: how many it still works for changes as people open it.
-    pub fn load(&mut self, cx: &mut Context<Self>) {
-        let view = &model(cx).read(cx).view;
-        // The page shows it to someone with no friends only: nothing to ask for otherwise.
-        if view.phase != Phase::On || (self.page && !view.friends.is_empty()) {
-            return;
-        }
-        self.ask(false, cx)
-    }
-
+    /// The link as it stands now (how many it still works for changes as people open it), or a new
+    /// one in its place.
     fn ask(&mut self, new: bool, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.loading, true) {
             return;
@@ -262,33 +240,14 @@ impl Render for Invite {
         let theme = cx.theme();
         let desc =
             div().text_sm().text_color(theme.muted_foreground).child(t("friends.invite_desc"));
-        let title = self.page.then(|| {
-            div()
-                .mb_1()
-                .font_family(theme::heading())
-                .text_xl()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(t("friends.invite_title"))
-        });
-        let body = div()
+        div()
             .flex()
             .flex_col()
             .gap_5()
-            .child(div().children(title).child(desc))
+            .child(desc)
             .child(link)
             .child(div().h_px().bg(theme.border.opacity(0.6)))
-            .child(code);
-        match self.page {
-            false => body,
-            true => body
-                .w_full()
-                .max_w(px(560.))
-                .p_6()
-                .rounded(theme::radius_2xl())
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme::extra(cx).card),
-        }
+            .child(code)
     }
 }
 

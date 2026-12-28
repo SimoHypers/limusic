@@ -95,7 +95,7 @@ CREATE TABLE reports (
 CREATE INDEX reports_reporter ON reports(reporter);
 "#,
     r#"
-ALTER TABLE people ADD COLUMN status TEXT NOT NULL DEFAULT 'on';  -- on | idle | dnd | off
+ALTER TABLE people ADD COLUMN status TEXT NOT NULL DEFAULT 'on';  -- on | away | quiet | off
 ALTER TABLE people ADD COLUMN note TEXT NOT NULL DEFAULT '';
 "#,
 ];
@@ -220,8 +220,8 @@ pub fn me(conn: &Connection, id: &str) -> Result<Me> {
 fn status_of(word: &str) -> Status {
     match word {
         "off" => Status::Off,
-        "idle" => Status::Idle,
-        "dnd" => Status::Dnd,
+        "away" => Status::Away,
+        "quiet" => Status::Quiet,
         _ => Status::On,
     }
 }
@@ -235,8 +235,8 @@ pub fn mood(conn: &Connection, id: &str) -> Result<(Status, String)> {
 pub fn set_status(conn: &Connection, id: &str, status: Status) -> Result<()> {
     let word = match status {
         Status::Off => "off",
-        Status::Idle => "idle",
-        Status::Dnd => "dnd",
+        Status::Away => "away",
+        Status::Quiet => "quiet",
         Status::On => "on",
     };
     conn.execute("UPDATE people SET status = ?2 WHERE id = ?1", (id, word))?;
@@ -356,7 +356,7 @@ pub fn friend_ids(conn: &Connection, person: &str) -> Result<Vec<String>> {
         .collect()
 }
 
-/// Who may see what `person` plays: nobody while they do not share or are invisible.
+/// Who may see what `person` plays: nobody while they do not share or are hidden.
 pub fn watchers(conn: &Connection, person: &str) -> Result<Vec<String>> {
     conn.prepare_cached(
         "SELECT f.friend FROM friends f JOIN people p ON p.id = f.person

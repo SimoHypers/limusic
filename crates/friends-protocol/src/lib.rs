@@ -45,16 +45,16 @@ fn read_cover<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Erro
     Ok(Option::<String>::deserialize(d)?.filter(|u| u.len() <= 512 && google_image(u)))
 }
 
-/// How a person appears. For a friend, what the server makes of it: `Off` is offline and invisible
+/// How a person appears. For a friend, what the server makes of it: `Off` is offline and hidden
 /// alike, and the reader is never told which. For `Me`, what the person picked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     #[default]
     Off,
-    Idle,
-    /// Do not disturb: their app stays quiet about friends.
-    Dnd,
+    Away,
+    /// Here, and their app shows no pop-ups about friends.
+    Quiet,
     #[serde(other)]
     On,
 }
@@ -163,7 +163,7 @@ pub enum ClientMessage {
         #[serde(default)]
         forget: bool,
     },
-    /// Nobody used this device for a while, or somebody does again. A person is idle once all of
+    /// Nobody used this device for a while, or somebody does again. A person is away once all of
     /// their devices are.
     Idle {
         on: bool,
@@ -195,7 +195,7 @@ pub enum ServerMessage {
     FriendGone {
         id: String,
     },
-    /// A friend came, left, or went idle.
+    /// A friend came, left, or went away.
     Presence {
         id: String,
         status: Status,
@@ -414,7 +414,7 @@ mod tests {
 
     #[test]
     fn a_status_from_a_newer_app_reads_as_online() {
-        assert_eq!(serde_json::from_str::<Status>("\"away\"").unwrap(), Status::On);
+        assert_eq!(serde_json::from_str::<Status>("\"brb\"").unwrap(), Status::On);
         assert_eq!(serde_json::to_string(&Status::On).unwrap(), "\"on\"");
         let me: Me = serde_json::from_str(r#"{"id":"a","name":"b"}"#).unwrap();
         assert_eq!(me.status, Status::On);

@@ -67,7 +67,7 @@ the pinned crate.
 | `Changelog.svelte`, a release's notes | `changelog::open(Some(version), window, cx)`, or `changelog::show` with no window at hand; never the release page in a browser (D116) |
 | A system notification (`notify.rs` in the Tauri app) | `crate::notify`, over notify-rust, never GPUI's `show_system_notification` (D116) |
 | Toast | `toast::error` / `success` / `info`, never a kit `Notification` of its own (D76); it shows over an open dialog, so an action in one can toast; an action that can fail runs through `nav::try_run` (D16). One that can be taken back: `toast::success_with(cx, text, label, go)` |
-| A friend's face, or what one sent | `friends::face(face, name, side, cx)`, `friends::told(item, side, cx)`, with their status on it `status::worn` (D205); an engine call with its errors in words: `friends::act` (D204) |
+| A friend's face, or what one sent | `friends::face(face, name, side, cx)`, `friends::told(item, side, cx)`, with how they are on it `status::worn(friend, side, base, cx)`, `base` being the opaque colour it stands on (D205); an engine call with its errors in words: `friends::act` (D204) |
 | `<Skeleton>` | A shape in `ui/skeleton.rs` (`card`, `grid`, `shelves`, `detail`, `band`, `row`); a new screen adds its own. Never a spinner (D15) |
 | ErrorState | `widgets::error_state(id, msg, cx, retry)` (D19) |
 | `MediaCard` | `cards::card(item, id, cx)` |
@@ -1046,5 +1046,13 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   uncovers it and its one button copies (`settings/friends.rs`). Ask what each button is for before adding the second. (2026-12-28)
 - **Emoji are pictures, never line icons.** A HugeIcons heart or laughing face beside text reads as a control. The five reactions are
   Fluent Emoji PNGs in `assets/emoji`, 48 px for a drawn 18 to 24 (`friends::emoji`), the same on every system. (2026-12-28)
-- **Cards of one page share one grid.** Columns come from the page's width and one smallest card (`FriendsPage::grid`), so a section with one
-  card is not a card across the whole window. (2026-12-28)
+- **Rows of one list share one height and one shape.** Songs that waited stood above the people as blocks of 130 px, and three of them pushed
+  everybody out of sight. As rows like the rest (36 px of picture, two lines, icons at the end, a click for the first thing you would do) the same
+  list fits without scrolling (`everyone::entry`). (2026-12-28)
+- **A popover opens on the press, not the click.** Anything inside its trigger that stops a mouse down keeps it shut, with nothing in the log. The
+  kit's popover stops the press itself, so a trigger in the title bar needs no guard against moving the window; a `HoverCard`'s does.
+  (2026-12-28)
+- **The kit clips a `HoverCard` at its box**, and the edge of `popover_style` is a shadow outside it: with a frame of your own the card has no edge
+  in a light theme until its `overflow` is visible (`friends/bar.rs`). (2026-12-28)
+- **A sign under 12 px needs its parts apart.** A filled bell at 10 px is a blob: the clapper has to stand a pixel off the body to read. Look at it
+  at 1x, scaled up without smoothing. (2026-12-28)

@@ -103,7 +103,7 @@ pub(super) struct Bell {
     /// The reviewers' notes cleared from the card. The service keeps them, so they are hidden
     /// here as they arrive; an id the service no longer lists is forgotten.
     hidden: Vec<i64>,
-    /// Songs from friends cleared from the card: they stay on the Friends page until played.
+    /// Songs from friends cleared from the card: they still wait under the title bar.
     kept: Vec<String>,
     /// When the card last opened: its rows fade in one after another from there.
     opened: Option<Instant>,
@@ -631,7 +631,7 @@ fn leave(keys: Vec<String>, all: bool, cx: &mut App) {
     });
     let wait = last.saturating_duration_since(start) + motion::fast(cx);
     let keys: Vec<String> = bell.read(cx).going.iter().map(|(k, _)| k.clone()).collect();
-    // What is done with once read. A song somebody sent still waits on the Friends page.
+    // What is done with once read. A song somebody sent still waits under the title bar.
     let done = theirs(cx).into_iter().filter(|(i, _)| i.kind != ItemKind::Song);
     let done: Vec<String> =
         done.filter(|(i, _)| keys.contains(&format!("f:{}", i.id))).map(|(i, _)| i.id).collect();
@@ -1053,13 +1053,10 @@ fn entry(
             let key = format!("f:{}", i.id);
             let (picture, said, under) = friends::told(&i, PIC, cx);
             let body = div().child(line(said)).children(under.map(detail));
-            // A song plays; the rest is answered, or just shown, on the page.
-            let go: Click = match friends::action_of(&i).filter(|_| i.kind == ItemKind::Song) {
-                Some((_, play)) => Box::new(move |cx| play(cx)),
-                None => Box::new(|cx| nav::go(nav::Page::Friends, cx)),
-            };
+            // A song plays, a question gets its yes; an emoji is only told.
+            let go = friends::action_of(&i).map(|(_, go)| -> Click { Box::new(move |cx| go(cx)) });
             let lit = lit.contains(&key);
-            row(ix, picture, body, Some(i.at), lit, Some(go), Some(key), shown, dates, now, cx)
+            row(ix, picture, body, Some(i.at), lit, go, Some(key), shown, dates, now, cx)
         }
         Entry::Note(n) => {
             let key = format!("n:{}", n.id);

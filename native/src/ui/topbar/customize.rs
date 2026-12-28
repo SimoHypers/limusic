@@ -676,9 +676,9 @@ mod tests {
         let w = 608.;
         assert_eq!(slot_at(&bar, w, 0.), (Side::Left, 0));
         assert_eq!(slot_at(&bar, w, PAD + TILE), (Side::Left, 1));
-        assert_eq!(slot_at(&bar, w, w), (Side::Right, 10));
+        assert_eq!(slot_at(&bar, w, w), (Side::Right, 9));
         let Spots { middle, .. } = spots(&bar, w);
-        assert_eq!(slot_at(&bar, w, middle.0 + 1.), (Side::Left, 4));
+        assert_eq!(slot_at(&bar, w, middle.0 + 1.), (Side::Left, 6));
         assert_eq!(slot_at(&bar, w, middle.1 - 1.), (Side::Right, 0));
         // Everything there is, in the narrowest dialog: still inside it, the middle kept.
         while let Some(item) = bar.missing().first().copied() {

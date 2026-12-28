@@ -802,7 +802,6 @@ impl Shell {
             Page::Library => self.library.update(cx, |l, cx| l.refresh(cx)),
             Page::History => self.history.update(cx, |h, cx| h.refresh(cx)),
             Page::Stats => self.stats.update(cx, |s, cx| s.refresh(cx)),
-            Page::Friends => self.friends.update(cx, |f, cx| f.refresh(cx)),
             Page::Album(_) | Page::Artist(_) | Page::Playlist(_) => {
                 self.detail = None;
                 self.show_page(window, cx);

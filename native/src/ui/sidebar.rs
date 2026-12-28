@@ -374,7 +374,6 @@ impl Sidebar {
         let folder_model = folders::model(cx);
         let subs = vec![
             cx.observe(&folder_model, |this, _, cx| this.folders_changed(cx)),
-            cx.observe(&super::friends::model(cx), |_, _, cx| cx.notify()),
             cx.observe(&nav, |_, _, cx| cx.notify()),
             cx.observe(&panels, |_, _, cx| cx.notify()),
             cx.observe(&models.library, |this, _, cx| {
@@ -1129,14 +1128,11 @@ impl Sidebar {
             }))
             .child(icon(link.icon()).size(px(20.)).flex_none().text_color(color));
         let name = label.clone();
-        // How much of what they sent is new.
-        let friends = (link == Link::Friends).then(|| super::friends::sidebar_mark(rail, cx));
         let item = if rail {
             item.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
         } else {
             item.child(div().min_w_0().truncate().child(label))
         };
-        let item = item.children(friends.flatten());
         let item = match squeeze {
             Some(p) => p.track(item),
             None => item,

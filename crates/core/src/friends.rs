@@ -37,7 +37,7 @@ const DEFAULT_SERVER: &str = "https://friends.limusic.app";
 /// Who this device is signed in as. A credential: in a backup only with the others, never in
 /// `UI_SETTINGS`, never in the diagnostics report.
 pub(crate) const SETTING: &str = "friends";
-/// The page as it last was, so it is there before the server answers. Without anybody's songs:
+/// The list as it last was, so it is there before the server answers. Without anybody's songs:
 /// what friends play is on no disk, theirs or ours.
 pub(crate) const CACHE: &str = "friends_cache";
 /// When the newest thing the user has seen arrived, on the server's clock.
@@ -47,7 +47,7 @@ const SEEN: &str = "friends_seen";
 const COUNTS: Duration = Duration::from_secs(20);
 /// And this long after it stopped they still do: a pause for the door is not the end of it.
 const LINGERS: Duration = Duration::from_secs(60);
-/// Nobody touched the app and nothing played for this long: idle.
+/// Nobody touched the app and nothing played for this long: away.
 const IDLE: Duration = Duration::from_secs(10 * 60);
 const PING: Duration = Duration::from_secs(45);
 /// Two missed pongs plus slack.
@@ -457,7 +457,7 @@ impl FriendsSession {
         crate::rt::spawn(async move { me.run(gen).await });
     }
 
-    /// The page asks for a try right now instead of waiting the pause out.
+    /// The user asks for a try right now instead of waiting the pause out.
     pub fn retry(&self) {
         self.retry.notify_one();
     }
@@ -792,7 +792,7 @@ impl FriendsSession {
         self.show(|me| me.sharing = on, Profile { sharing: Some(on), ..Profile::default() }).await
     }
 
-    /// How friends see the user. `Off` is invisible: no song leaves this computer either.
+    /// How friends see the user. `Off` is hidden: no song leaves this computer either.
     pub async fn set_status(&self, s: Status) -> Res<()> {
         self.show(|me| me.status = s, Profile { status: Some(s), ..Profile::default() }).await
     }

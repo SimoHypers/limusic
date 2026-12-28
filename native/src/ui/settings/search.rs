@@ -537,7 +537,7 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
             ("friends.recovery_title", Some("friends.recovery_desc"), None),
             ("friends.devices", Some("friends.devices_hint"), None),
             ("friends.blocked", Some("friends.blocked_hint"), None),
-            ("friends.what_kept", None, None),
+            ("friends.privacy", Some("friends.privacy_songs"), None),
             ("friends.sign_out", Some("friends.sign_out_hint"), None),
             ("friends.delete_profile", Some("friends.delete_hint"), None),
         ],

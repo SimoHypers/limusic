@@ -4,11 +4,11 @@
 //!   LIMUSIC_FRIENDS_SERVER=http://127.0.0.1:8082 <the app>, make a profile, Add friend, copy the code
 //!   cargo run -p friends-server --example bots -- K7QM2-XPT9A
 //!
-//! Maya changes songs every 40 seconds, Leo listens and pauses, Noor does not want to be disturbed
-//! but sends a song and asks to listen along, Ava is away, Sam is never on. They love every song
-//! they are sent. With `crowd <n>` instead of a
-//! code it opens that many sockets, 1,200 at most (the limit for one address), and holds them for 30
-//! seconds to see what one costs: 11 KB of the server's memory on 2026-12-28.
+//! Maya changes songs every 40 seconds, Leo listens and pauses, Noor is on Quiet but sends a song
+//! and asks to listen along, Ava is away, Sam is never on and left a song. They love every song they
+//! are sent. With `crowd <n>` instead of a code it opens that many sockets, 1,200 at most (the limit
+//! for one address), and holds them for 30 seconds to see what one costs: 11 KB of the server's
+//! memory on 2026-12-28.
 
 use std::time::Duration;
 
@@ -157,12 +157,14 @@ async fn main() -> Result<(), Err> {
     let sam = person("Sam", json!({ "tint": 2 })).await?;
     let ava = person("Ava", json!({ "tint": 0 })).await?;
     mood(&maya, json!({ "note": "this one is on repeat all week" })).await?;
-    mood(&noor, json!({ "status": "dnd", "note": "studying, back at 8" })).await?;
+    mood(&noor, json!({ "status": "quiet", "note": "studying, back at 8" })).await?;
     let mut you = String::new();
     for p in [&maya, &leo, &noor, &ava, &sam] {
         let v = ask(&format!("/v1/links/{code}/open"), &p.key, Value::Null).await?;
         you = v["id"].as_str().unwrap_or_default().to_string();
     }
+    let left = json!({ "to": [&you], "kind": "song", "track": song(2) });
+    ask("/v1/send", &sam.key, left).await?;
     println!("Maya, Leo, Noor, Ava and Sam are your friends. Ctrl+C sends them home.");
 
     let key = noor.key.clone();

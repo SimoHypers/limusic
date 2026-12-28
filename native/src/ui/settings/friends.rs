@@ -1,5 +1,5 @@
-//! Friends: the profile itself, what friends see, how to get back into it, and the way out. The
-//! page has everything that is about other people (`ui/friends/`).
+//! Friends: the profile itself, what friends see, how to get back into it, and the way out. What is
+//! about other people hangs under the title bar (`ui/friends/`).
 
 use std::future::Future;
 use std::sync::Arc;
@@ -71,7 +71,7 @@ impl Settings {
 
     pub(super) fn friends(&mut self, cx: &mut Context<Self>) -> Vec<Section> {
         let view = model(cx).read(cx).view.clone();
-        let privacy = Section::plain(vec![Row::new("friends.what_kept").below(profile::keeps(cx))]);
+        let privacy = Section::plain(vec![Row::new("friends.privacy").below(privacy(cx))]);
         if view.phase == Phase::Off {
             let have = rows::outline("friends-have", t("friends.have_profile"), |_, window, cx| {
                 profile::open_restore(window, cx)
@@ -126,7 +126,7 @@ impl Settings {
                 Row::new("friends.shares").hint("friends.shares_hint").control(sharing),
             ]),
             Section::new(
-                "friends.your_account",
+                "friends.another_device",
                 vec![self.friends_code(cx), self.friends_devices(cx)],
             ),
         ];
@@ -303,6 +303,27 @@ impl Settings {
         let rows: Vec<_> = rows.collect();
         div().flex().flex_col().gap_2().children(rows)
     }
+}
+
+/// What Friends is and is not, as three plain facts, and the way to all of it.
+fn privacy(cx: &Context<Settings>) -> Div {
+    let muted = cx.theme().muted_foreground;
+    let fact = |glyph, key: &str| {
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(icon(glyph).size(px(18.)).flex_none().text_color(muted))
+            .child(div().flex_1().min_w_0().text_xs().text_color(muted).child(t(key)))
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(fact("UserCircleIcon", "friends.privacy_apart"))
+        .child(fact("MusicNote03Icon", "friends.privacy_songs"))
+        .child(fact("Tick02Icon", "friends.privacy_yours"))
+        .child(div().flex().text_xs().text_color(muted).child(profile::privacy_link(cx)))
 }
 
 /// A device or someone blocked: what it is, its name, when, and what can be done.
