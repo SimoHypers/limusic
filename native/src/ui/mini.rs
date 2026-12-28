@@ -200,7 +200,10 @@ fn build(models: Models, zoom: f32) -> impl FnOnce(&mut Window, &mut App) -> Ent
             false
         });
         #[cfg(windows)]
-        no_border(window);
+        {
+            no_border(window);
+            crate::taskbar::capturable(window);
+        }
         crate::appicon::dress(window);
         cx.new(|cx| MiniPlayer::new(models, window, cx))
     }

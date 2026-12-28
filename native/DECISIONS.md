@@ -920,6 +920,11 @@ go there and are dropped while it is closed. Anything that must outlive the main
 video, the models, where the app is) lives in an app-level entity or global, not in a view. Another
 small window (picture-in-picture) takes the same split per platform and draws its own background,
 rem size and font.
+**Windows, later (2026-12-29):** the mini player is no longer a tool window there: OBS and Streamlabs
+leave those out of their window list. `taskbar::capturable` takes the style off after GPUI opened it
+and deletes the taskbar button each time the shell makes one. A hidden owner window would also keep
+the button away, but Discord and browsers leave owned windows out of theirs. It is in Alt+Tab, as the
+Tauri widget was. The hotkey card stays a tool window.
 
 ### D55. The tray is ksni on async-io, and closing to it closes the window (2026-12-09)
 Refined by D118 (2026-12-19): Windows and macOS have a tray too, and start minimized came with
