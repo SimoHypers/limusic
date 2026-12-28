@@ -218,6 +218,11 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
             ("settings.themes.zoom", Some("settings.themes.zoom_hint"), None),
             ("settings.themes.app_icon", Some(super::appearance::APP_ICON_HINT), None),
             (
+                "settings.themes.keep_track_menu_open",
+                Some("settings.themes.keep_track_menu_open_hint"),
+                None,
+            ),
+            (
                 "settings.themes.blur_playlist_header",
                 Some("settings.themes.blur_playlist_header_hint"),
                 None,
