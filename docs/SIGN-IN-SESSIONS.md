@@ -21,7 +21,7 @@ One row per saved Google account.
 | `id` | Opaque account key: `ga-<md5>` over the cookie's long-lived `SAPISID` value (`db::account_key`). Stable across Rust releases, and the SAPISID itself is not recoverable from it. |
 | `session_cookie` | The full `Cookie:` header captured at sign-in (SAPISID, SID, `__Secure-*`, ...): the actual login credential. |
 | `data_sync_id` | Server-issued delegated identity of the selected YouTube channel within this Google account. |
-| `selected_identity_json` | Canonical account model: name, handle, email, thumbnail, channelId, data_sync_id. `NULL` means the login authenticated but a multi-channel pick is still pending. |
+| `selected_identity_json` | Canonical account model: name, handle, email, thumbnail, channelId, data_sync_id, and google_id, the Google account's own id. `NULL` means the login authenticated but a multi-channel pick is still pending. |
 | `account_json` | The JSON shape the UI consumes (`signedIn`, `name`, ...). |
 | `visitor_data` | Login-bound visitorData for this account. |
 | `added_at` | Unix seconds; the account menu lists oldest first (re-logins do not reorder). |
@@ -82,6 +82,15 @@ WebView2's own Edge user agent (#152).
 Auth material (`session_cookie`, `selected_identity_json`, `data_sync_id`, `account_json`,
 `visitor_data`, `account_selection_pending`, `active_account`) is never drawn, logged or written into
 a backup. The window only gets display fields plus opaque selectors (`id`, `selectionKey`).
+
+## One row per Google account
+
+Google mints a new SAPISID on every fresh sign-in, so signing back into an expired account comes in
+under a new `id`. `Db::upsert_account` then replaces the account's older rows. It knows them by the
+email, or, since YouTube leaves the email out for some accounts, by a `data_sync_id` equal to the new
+session's `google_id`: on an account's own channel the two are the same. Two rows' `data_sync_id` are
+never compared with each other, because on a brand channel it is the page's id, and two Google
+accounts can manage one page.
 
 ## Flow summary
 

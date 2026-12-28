@@ -2,7 +2,7 @@
   "responseContext": {
     "visitorData": "CgtSANITIZEDVISITOR",
     "mainAppWebResponseContext": {
-      "datasyncId": "personal-sync||device-sync"
+      "datasyncId": "personal-sync||"
     }
   },
   "actions": [
