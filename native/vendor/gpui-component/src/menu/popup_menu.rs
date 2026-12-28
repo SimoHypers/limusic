@@ -50,6 +50,7 @@ pub enum PopupMenuItem {
         is_link: bool,
         /// LIMUSIC: deletes, removes or clears (D125).
         danger: bool,
+        keep_open: bool,
         action: Option<Box<dyn Action>>,
         // For link item
         handler: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
@@ -81,7 +82,8 @@ type StripAppearance = Box<dyn Fn(&App) -> (Icon, SharedString, bool)>;
 /// whether it is on (a like already given), which draws it in the primary colour.
 pub struct StripButton {
     appearance: StripAppearance,
-    handler: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
+    keep_open: bool,
+    handler: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
 }
 
 impl StripButton {
@@ -101,8 +103,14 @@ impl StripButton {
     ) -> Self {
         Self {
             appearance: Box::new(appearance),
-            handler: Rc::new(handler),
+            keep_open: false,
+            handler: Box::new(handler),
         }
+    }
+
+    pub fn keep_open(mut self, keep_open: bool) -> Self {
+        self.keep_open = keep_open;
+        self
     }
 }
 
@@ -119,6 +127,7 @@ impl PopupMenuItem {
             action: None,
             is_link: false,
             danger: false,
+            keep_open: false,
             handler: None,
         }
     }
@@ -261,6 +270,14 @@ impl PopupMenuItem {
         self
     }
 
+    /// Keep this action row open after activation when requested.
+    pub fn keep_open(mut self, on: bool) -> Self {
+        if let Self::Item { keep_open, .. } = &mut self {
+            *keep_open = on;
+        }
+        self
+    }
+
     /// Create a link menu item.
     #[inline]
     pub fn link(label: impl Into<SharedString>, href: impl Into<String>) -> Self {
@@ -273,6 +290,7 @@ impl PopupMenuItem {
             action: None,
             is_link: true,
             danger: false,
+            keep_open: false,
             handler: Some(Rc::new(move |_, _, cx| cx.open_url(&href))),
         }
     }
@@ -941,51 +959,47 @@ impl PopupMenu {
     }
 
     fn activate(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        match self.selected_index {
-            Some(index) => {
-                let item = self.menu_items.get(index);
-                if !item.is_some_and(PopupMenuItem::is_clickable) {
+        let Some(item) = self.selected_index.and_then(|index| self.menu_items.get(index)) else {
+            return;
+        };
+        if !item.is_clickable() {
+            return;
+        }
+
+        let focus = window.focused(cx);
+        let keep_open = match item {
+            PopupMenuItem::Item { handler, action, .. }
+            | PopupMenuItem::ElementItem { handler, action, .. } => {
+                if let Some(handler) = handler {
+                    handler(event, window, cx);
+                } else if let Some(action) = action.as_ref() {
+                    self.dispatch_confirm_action(action, window, cx);
+                } else {
+                    self.dismiss(&Cancel, window, cx);
                     return;
                 }
-                match item {
-                    Some(PopupMenuItem::Item {
-                        handler, action, ..
-                    }) => {
-                        if let Some(handler) = handler {
-                            handler(event, window, cx);
-                        } else if let Some(action) = action.as_ref() {
-                            self.dispatch_confirm_action(action, window, cx);
-                        }
 
-                        self.dismiss(&Cancel, window, cx)
-                    }
-                    Some(PopupMenuItem::ElementItem {
-                        handler, action, ..
-                    }) => {
-                        if let Some(handler) = handler {
-                            handler(event, window, cx);
-                        } else if let Some(action) = action.as_ref() {
-                            self.dispatch_confirm_action(action, window, cx);
-                        }
-                        self.dismiss(&Cancel, window, cx)
-                    }
-                    Some(PopupMenuItem::Submenu {
-                        disabled: false, ..
-                    }) => {
-                        self._select_submenu(window, cx);
-                    }
-                    // LIMUSIC: the strip presses its lit button.
-                    Some(PopupMenuItem::Strip(buttons)) => {
-                        if let Some(handler) = buttons.get(self.strip_ix).map(|b| b.handler.clone())
-                        {
-                            handler(event, window, cx);
-                        }
-                        self.dismiss(&Cancel, window, cx)
-                    }
-                    _ => {}
-                }
+                matches!(item, PopupMenuItem::Item { keep_open: true, .. })
             }
-            _ => {}
+            PopupMenuItem::Strip(buttons) => {
+                let Some(button) = buttons.get(self.strip_ix) else {
+                    self.dismiss(&Cancel, window, cx);
+                    return;
+                };
+                (button.handler)(event, window, cx);
+                button.keep_open
+            }
+            PopupMenuItem::Submenu { disabled: false, .. } => {
+                self._select_submenu(window, cx);
+                return;
+            }
+            _ => return,
+        };
+
+        if keep_open && window.focused(cx) == focus {
+            cx.notify();
+        } else {
+            self.dismiss(&Cancel, window, cx);
         }
     }
 
