@@ -1483,7 +1483,7 @@
 		"search_reset": "Voltar para esta música",
 		"search_results": "Resultados para {query}",
 		"translation": "Tradução",
-		"translation_hint": "Mostrar a tradução que algumas fontes adicionam abaixo de cada verso",
+		"translation_hint": "Mostrar a tradução abaixo de cada verso",
 		"about": {
 			"lyricsplus": "Letras do Apple Music, palavra por palavra, com a romanização própria da Apple.",
 			"lrclib": "Biblioteca aberta de letras sincronizadas. A maior abrangência.",
