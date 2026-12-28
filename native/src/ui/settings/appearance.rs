@@ -435,6 +435,7 @@ impl Settings {
             radius,
             zoom_row(window, cx),
             self.app_icon(window, cx),
+            self.keep_track_menu_open(cx),
             self.layout_switch(
                 BLUR_HEADER_KEY,
                 "blur_playlist_header",
@@ -477,6 +478,23 @@ impl Settings {
             Section::new("settings.sections.typography", typography),
             Section::new("settings.sections.player_view", player),
         ]
+    }
+
+    fn keep_track_menu_open(&self, cx: &Context<Self>) -> Row {
+        use crate::ui::tracks::{keep_menu_open, KEEP_MENU_OPEN_KEY};
+
+        let on = keep_menu_open(&self.state);
+        let state = self.state.clone();
+        let settings = cx.entity().downgrade();
+        let switch = rows::switch(KEEP_MENU_OPEN_KEY, on, move |on, _, cx| {
+            state.db.set_setting(KEEP_MENU_OPEN_KEY, if on { "1" } else { "0" });
+            redraw(&settings, cx);
+        });
+
+        Row::new("settings.themes.keep_track_menu_open")
+            .hint("settings.themes.keep_track_menu_open_hint")
+            .wide_desc()
+            .control(switch)
     }
 
     fn preset(&self) -> String {
