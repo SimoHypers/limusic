@@ -1533,7 +1533,7 @@
 		"search_reset": "返回此歌曲",
 		"search_results": "{query} 的结果",
 		"translation": "翻译",
-		"translation_hint": "显示某些来源在每行下方添加的翻译",
+		"translation_hint": "在每一行下方显示翻译",
 		"about": {
 			"lyricsplus": "Apple Music 歌词，逐词显示，并带有 Apple 自己的罗马化。",
 			"lrclib": "开放同步歌词库。覆盖范围最广。",
