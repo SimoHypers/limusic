@@ -143,6 +143,9 @@ struct Inner {
     /// `auto_admit`: each host announces it on taking the role, since the server drops it on a
     /// host change.
     allow_guests: bool,
+    /// Host: people invited by name, who come in without being asked about. Each name lets one
+    /// person in, for as long as an invite is good.
+    expected: Vec<(String, std::time::Instant)>,
     /// The room's flag: the host lets guests control it. What a guest's controls go by.
     guest_control: bool,
     /// Host: when the last guest track change ran, for [`GUEST_SKIP_GAP`].
@@ -152,6 +155,9 @@ struct Inner {
 /// Host: the least time between two guest track changes. Each is a stream resolve on the host's
 /// IP, so a guest holding Next must not turn into a burst of them.
 const GUEST_SKIP_GAP: Duration = Duration::from_millis(500);
+
+/// How long an invite by name holds: what the friends server keeps one for.
+const INVITED_FOR: Duration = Duration::from_secs(friends_protocol::ROOM_SECS as u64);
 
 impl Default for Role {
     fn default() -> Self {
@@ -198,7 +204,7 @@ impl Inner {
     /// What to do with a join request: approve it on the spot, list it for the host, or nothing
     /// (a re-sent request we already list).
     fn join_request(&mut self, user_id: &str, username: &str) -> Join {
-        if self.auto_admit && self.role == Role::Host {
+        if self.role == Role::Host && (self.auto_admit || self.was_invited(username)) {
             return Join::Approve;
         }
         if self.pending_joins.iter().any(|(id, _)| id == user_id) {
@@ -206,6 +212,12 @@ impl Inner {
         }
         self.pending_joins.push((user_id.to_string(), username.to_string()));
         Join::Ask
+    }
+
+    fn was_invited(&mut self, username: &str) -> bool {
+        self.expected.retain(|(_, at)| at.elapsed() < INVITED_FOR);
+        let at = self.expected.iter().position(|(n, _)| n == username);
+        at.map(|i| self.expected.remove(i)).is_some()
     }
 
     /// Set the preference; on, the host approves whoever is already waiting. Their rows go when
@@ -312,6 +324,12 @@ impl LtSession {
             self.send(ClientMessage::ApproveJoin { user_id }).await;
         }
         self.emit_state().await;
+    }
+
+    /// Host: let these people in when they knock, by the name they go by.
+    pub async fn expect(&self, names: Vec<String>) {
+        let now = std::time::Instant::now();
+        self.inner.lock().await.expected.extend(names.into_iter().map(|n| (n, now)));
     }
 
     /// Host: let guests control playback, or stop. Sent at once when hosting, and on taking the
@@ -1140,6 +1158,20 @@ mod tests {
         assert_eq!(off.join_request("a", "Ann"), Join::Ask);
         assert_eq!(off.join_request("a", "Ann"), Join::Known);
         assert_eq!(off.pending_joins.len(), 1);
+    }
+
+    #[test]
+    fn someone_invited_by_name_comes_in_once() {
+        let mut h = host(false);
+        h.expected.push(("Maya".into(), std::time::Instant::now()));
+        h.expected
+            .extend(std::time::Instant::now().checked_sub(INVITED_FOR).map(|t| ("Leo".into(), t)));
+        assert_eq!(h.join_request("a", "Maya"), Join::Approve);
+        assert_eq!(h.join_request("b", "Maya"), Join::Ask, "the name is used up");
+        assert_eq!(h.join_request("c", "Leo"), Join::Ask, "the invite ran out");
+        h.role = Role::Guest;
+        h.expected.push(("Noor".into(), std::time::Instant::now()));
+        assert_eq!(h.join_request("d", "Noor"), Join::Ask);
     }
 
     /// A guest's own setting is not theirs to apply until they hold the host role.

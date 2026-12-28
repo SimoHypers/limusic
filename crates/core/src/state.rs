@@ -22,6 +22,7 @@ use crate::db::{now_secs, Db, StoredAccount};
 use crate::devicelink::{LinkCommand, LinkSession, Publish, RemoteView};
 use crate::discord::DiscordHandle;
 use crate::equalizer::Equalizer;
+use crate::friends::FriendsSession;
 use crate::host::App;
 use crate::listentogether::{LtSession, SyncCommand};
 use crate::media::MediaHandle;
@@ -132,6 +133,8 @@ pub struct AppState {
     crossfade_apply: Mutex<()>,
     /// Device link: the phone as a remote, and Continue here (`crate::devicelink`).
     pub link: Arc<LinkSession>,
+    /// Friends: what they play and what they send (`crate::friends`).
+    pub friends: Arc<FriendsSession>,
     /// mpv's on-disk audio cache dir (context/14) — wiped by the settings "Clear caches" action.
     pub cache_dir: std::path::PathBuf,
     /// The app data dir, where the SQLite file lives.
@@ -1018,6 +1021,7 @@ impl AppState {
         orchestrator: Arc<Orchestrator>,
         lt: Arc<LtSession>,
         link: Arc<LinkSession>,
+        friends: Arc<FriendsSession>,
         cache_dir: std::path::PathBuf,
         data_dir: std::path::PathBuf,
         media: Option<MediaHandle>,
@@ -1035,6 +1039,7 @@ impl AppState {
             orchestrator,
             lt,
             link,
+            friends,
             cache_dir,
             data_dir,
             media,
@@ -4564,6 +4569,7 @@ impl AppState {
         // on the user's public profile. Pressing play runs `start_current`, which lands here again.
         if stream_client != "restored" {
             self.lastfm.set_track(item);
+            self.friends.song(item);
         }
         // New track ⇒ let the next position tick through immediately instead of waiting out the
         // ~1s throttle, so a restored seek position (and the play-state self-heal) lands at once.
@@ -4738,6 +4744,7 @@ impl AppState {
         if let Some(d) = &self.discord {
             d.set_playing(playing);
         }
+        self.friends.playing(playing);
     }
 
     /// Toggle Discord presence at runtime (the `discord_rpc` setting). Turning it off clears the
@@ -4749,8 +4756,8 @@ impl AppState {
     }
 
     /// Private session on or off (D202). While it is on nothing that plays reaches YouTube's
-    /// history, the listens on this computer (stats, On Repeat), Last.fm, ListenBrainz or Discord.
-    /// The track playing as it starts or ends stays out too: part of it was private.
+    /// history, the listens on this computer (stats, On Repeat), Last.fm, ListenBrainz, Discord or
+    /// friends. The track playing as it starts or ends stays out too: part of it was private.
     pub fn set_private(&self, on: bool) {
         self.db.set_setting(crate::db::PRIVATE_KEY, if on { "true" } else { "false" });
         self.history_pinged.store(true, Ordering::Relaxed);
@@ -4758,6 +4765,7 @@ impl AppState {
         // A watch of no play: what is left of this one is never reported, not even its end.
         *self.watch.lock().unwrap() = Watch::new(String::new(), std::time::Instant::now());
         self.lastfm.set_private(on);
+        self.friends.set_private(on);
         self.set_discord_enabled(self.db.get_setting("discord_rpc").as_deref() == Some("true"));
     }
 
@@ -6326,6 +6334,7 @@ impl AppState {
     /// The lyric editor's or /review's hold on crossfade (#694). Session only.
     pub async fn set_crossfade_hold(self: &Arc<Self>, on: bool) {
         self.crossfade_hold.store(on, Ordering::SeqCst);
+        self.friends.hold(on);
         self.apply_crossfade().await;
     }
 
@@ -6334,6 +6343,7 @@ impl AppState {
     /// is synchronous, so a hold the new document sends later wins.
     pub fn drop_crossfade_hold(self: &Arc<Self>) {
         if self.crossfade_hold.swap(false, Ordering::SeqCst) {
+            self.friends.hold(false);
             let me = self.clone();
             crate::rt::spawn(async move { me.apply_crossfade().await });
         }

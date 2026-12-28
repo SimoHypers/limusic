@@ -3096,6 +3096,7 @@ dependencies = [
  "deno_core",
  "discord-rich-presence",
  "flate2",
+ "friends-protocol",
  "futures-util",
  "gethostname",
  "http",

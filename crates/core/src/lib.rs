@@ -18,6 +18,7 @@ pub mod diagnostics;
 pub mod discord;
 pub mod equalizer;
 pub mod folders;
+pub mod friends;
 pub mod home_layout;
 pub mod host;
 pub mod hotkeys;

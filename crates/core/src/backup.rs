@@ -277,7 +277,8 @@ const CONNECTION_KEYS: [&str; 7] = [
 /// restored account's channel. `device_link` is in no section: its device id names this computer
 /// to the others, and a second computer restored from the file joined as this one, so neither
 /// listed the other (#1010).
-const CREDENTIAL_KEYS: [&str; 10] = [
+/// `friends` is this device's key to the friends server, and the way back in if the machine is lost.
+const CREDENTIAL_KEYS: [&str; 11] = [
     "session_cookie",
     "selected_identity_json",
     "data_sync_id",
@@ -288,6 +289,7 @@ const CREDENTIAL_KEYS: [&str; 10] = [
     "listenbrainz_token",
     "limusic_token",
     "account_selection_pending",
+    crate::friends::SETTING,
 ];
 
 /// A preference that stays on this machine: `proxy` is the address this install reaches the network
@@ -806,6 +808,16 @@ fn accounts(conn: &Connection) -> rusqlite::Result<Vec<AccountRow>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A friends key in a "settings only" copy would hand the profile to whoever gets the file, and
+    /// who someone's friends are belongs in none.
+    #[test]
+    fn friends_travel_with_the_credentials_or_not_at_all() {
+        assert!(CREDENTIAL_KEYS.contains(&crate::friends::SETTING));
+        for key in [crate::friends::SETTING, crate::friends::CACHE] {
+            assert!(!is_preference(key) && !CONNECTION_KEYS.contains(&key), "{key}");
+        }
+    }
 
     #[test]
     fn backup_publication_preserves_previous_files_and_leaves_valid_json() {
