@@ -53,6 +53,18 @@ impl From<&SongItem> for ShareItem {
     }
 }
 
+impl From<&ShareItem> for SongItem {
+    fn from(s: &ShareItem) -> Self {
+        SongItem {
+            video_id: s.id.clone(),
+            title: s.title.clone(),
+            artists: s.subtitle.clone().unwrap_or_default(),
+            thumbnail: s.thumbnail.clone(),
+            ..Default::default()
+        }
+    }
+}
+
 impl ShareItem {
     /// Its YouTube Music link, or none for the things YouTube has no page for.
     pub fn url(&self) -> Option<String> {
@@ -225,6 +237,9 @@ impl Render for Share {
             true => ("Tick02Icon", t("common.done")),
             false => ("Copy01Icon", t("dialogs.share.copy_link")),
         };
+        let friends = (self.item.kind == "song")
+            .then(|| super::friends::send::share_row(&SongItem::from(&self.item), cx))
+            .flatten();
         div()
             .flex()
             .flex_col()
@@ -249,6 +264,7 @@ impl Render for Share {
                         })),
                 ),
             )
+            .children(friends.map(|f| div().mt_4().child(f)))
             .child(
                 div()
                     .mt_4()

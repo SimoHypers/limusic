@@ -14,6 +14,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+pub use listen_protocol::google_image;
+
 pub use friends_protocol::{
     clean_code, clean_name, Blocked, Device, Face, Friend, Item, ItemKind, Link, LinkOwner, Me,
     Song, Track, FRIENDS_MAX, KNOCK_SECS, MARKS, NAME_MAX, PHOTO_MAX_BYTES, PHOTO_SIDE, SEND_MAX,

@@ -3850,3 +3850,23 @@ so the whole time, outside what Customize layout can remove, and turns it off.
 - **Not in a backup** (`private_session` is in neither list): a restore could turn it on unseen.
 - **Listen Together is not part of it:** a room is joined to be heard.
 **Binds:** anything new that writes down or sends what plays asks `Db::private_session` first.
+
+### D203. Friends: what it may know, and what it never does (2026-12-28)
+**Decision:** a Friends profile of its own (a name, a face, a random id), on a server of its own (`crates/friends-server`), with nothing in it
+from the Google account. The engine (`crates/core/src/friends.rs`) decides what leaves the computer; the window draws its `View`.
+- **People come in through a link they were sent.** No search, no suggestions, no requests from strangers, no contacts.
+- **What plays is passed on, never written down.** Sent after 20 seconds heard, only while there is a friend to see it and sharing is on, and
+  never in a private session (D202). Friends see the song or the last one, never "online" or "last seen", and cannot tell hiding from silence.
+- **Only songs and five marks go between people.** No text and no counts: nothing to moderate but a name and a picture.
+- **A picture is made again here** from its pixels (256 px, JPEG, 48 KB at most), so a photo's place and camera never leave with it.
+- **No request to YouTube for any of it.** A song is its id, title, artist and cover, as the friend's app had them.
+- **Nothing happens twice for one yes.** "Listen with" asks; the friend's "Let in" is the only answer, and it brings the asker in by itself.
+**Binds:** a new Friends feature keeps to these. Anything it stores on the server also goes on the site's privacy page (`website/src/privacy`).
+
+### D204. A person is drawn by `friends::face`, and told by `friends::told` (2026-12-28)
+**Decision:** one circle everywhere (page, sidebar, toasts, bell, menus, Share): the picture, else the cover they picked, else their first letter
+on one of eight colours. Those eight are fixed and not from the theme: they are the person's, and have to look the same on every friend's
+screen. What a friend sent is one line in one place (`told`), so the toast and the bell never say it differently.
+- **A click on a name sends at once**, with Undo in the toast; the window with ticks is for several friends.
+- **Clearing the bell does not lose a song.** It leaves the bell and waits on the page until it is played, queued or dismissed there.
+**Binds:** anything that shows a friend uses both.

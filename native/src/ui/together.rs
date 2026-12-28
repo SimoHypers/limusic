@@ -190,6 +190,8 @@ struct Together {
     busy: bool,
     copied: Option<Copied>,
     copy_gen: u64,
+    /// Friends asked into this room from here.
+    asked: Vec<String>,
     /// The waiting loader's cycle.
     since: Instant,
     /// The room's server as last seen, to tell an edited server field from a stale one.
@@ -252,6 +254,7 @@ impl Together {
             busy: false,
             copied: None,
             copy_gen: 0,
+            asked: Vec::new(),
             since: Instant::now(),
             last_server: url,
             _subs: subs,
@@ -695,9 +698,40 @@ impl Together {
             .flex_col()
             .gap_4()
             .child(self.invite_card(snap, host, cx))
+            .when(host, |d| d.children(self.friends(cx)))
             .when_some(self.now_playing(snap, cx), |d, now| d.child(now))
             .child(list)
             .child(self.footer(snap, host, cx))
+    }
+
+    /// Friends the host can call in with one click. They come in without a second yes.
+    fn friends(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let me = cx.entity().downgrade();
+        let row = super::friends::send::invite_row(&self.asked, cx, move |id, cx| {
+            let _ = me.update(cx, |this, cx| {
+                this.asked.push(id.clone());
+                cx.notify();
+            });
+            let (me, back) = (me.clone(), id.clone());
+            let s = nav::state(cx).friends.clone();
+            let job = limusic_core::rt::spawn(async move { s.invite(vec![id]).await });
+            cx.spawn(async move |cx| {
+                let done = job.await.unwrap_or_else(|_| Err("internal".into()));
+                cx.update(|cx| {
+                    if let Err(e) = done {
+                        toast::error(cx, super::friends::words(&e));
+                        let _ = me.update(cx, |this, cx| {
+                            this.asked.retain(|a| *a != back);
+                            cx.notify();
+                        });
+                    }
+                });
+            })
+            .detach();
+        })?;
+        let muted = cx.theme().muted_foreground;
+        let title = div().text_sm().text_color(muted).child(t("friends.invite_friend"));
+        Some(div().child(title).child(row))
     }
 
     fn invite_card(&mut self, snap: &Value, host: bool, cx: &mut Context<Self>) -> Div {

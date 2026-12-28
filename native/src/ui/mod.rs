@@ -30,6 +30,7 @@ mod effects;
 mod episode;
 mod equalizer;
 mod folders;
+mod friends;
 mod grid;
 mod history;
 mod home;
@@ -195,6 +196,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     cx.set_global(rating::Ratings::load(&state.db));
     let account = account::init(cx);
     together::init(cx);
+    friends::init(cx);
     devices::init(cx);
     linked::init(cx);
     sleep::init(cx);
@@ -324,6 +326,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                     }
                     settings::scrobbling_event(&name, &v, cx);
                     together::on_event(&name, &v, cx);
+                    friends::on_event(&name, &v, cx);
                     devices::on_event(&name, &v, cx);
                     linked::on_event(&name, &v, cx);
                     sleep::on_event(&name, &v, cx);
@@ -925,6 +928,7 @@ pub struct Shell {
     top_search: Entity<topbar::TopSearch>,
     library: Entity<LibraryPage>,
     history: Entity<HistoryPage>,
+    friends: Entity<friends::FriendsPage>,
     stats: Entity<StatsPage>,
     /// The album, artist or playlist page on screen, or the last one shown.
     detail: Option<Entity<DetailPage>>,
@@ -1013,6 +1017,7 @@ impl Shell {
         let library =
             cx.new(|cx| LibraryPage::new(state.clone(), models.library.clone(), window, cx));
         let history = cx.new(|cx| HistoryPage::new(state.clone(), window, cx));
+        let friends = cx.new(|cx| friends::FriendsPage::new(state.clone(), window, cx));
         let stats = cx.new(|cx| StatsPage::new(state.clone(), cx));
         let edit_spot = std::rc::Rc::new(std::cell::Cell::new(None));
         let playhead = {
@@ -1207,6 +1212,7 @@ impl Shell {
             library,
             detail: None,
             history,
+            friends,
             stats,
             grid: None,
             folder: None,
@@ -1386,6 +1392,7 @@ impl Shell {
             Page::Library => self.library.update(cx, |l, cx| l.refresh(cx)),
             Page::History => self.history.update(cx, |h, cx| h.refresh(cx)),
             Page::Stats => self.stats.update(cx, |s, cx| s.refresh(cx)),
+            Page::Friends => self.friends.update(cx, |f, cx| f.refresh(cx)),
             Page::Search => {
                 // Back and the sidebar land on the search this entry holds (`afterNavigate`).
                 let route = self.nav.read(cx).search().cloned();
@@ -1721,6 +1728,7 @@ impl Render for Shell {
             (Page::Library, _) => AnyView::from(self.library.clone()),
             (Page::History, _) => AnyView::from(self.history.clone()),
             (Page::Stats, _) => AnyView::from(self.stats.clone()),
+            (Page::Friends, _) => AnyView::from(self.friends.clone()),
             (Page::Album(_) | Page::Artist(_) | Page::Playlist(_), Some(d)) => {
                 AnyView::from(d.clone())
             }
@@ -1750,6 +1758,7 @@ impl Render for Shell {
             Page::Library => Some(self.library.read(cx).list.clone()),
             Page::History => Some(self.history.read(cx).list.clone()),
             Page::Stats => Some(self.stats.read(cx).list.clone()),
+            Page::Friends => Some(self.friends.read(cx).list.clone()),
             Page::Album(_) | Page::Artist(_) | Page::Playlist(_) => {
                 self.detail.as_ref().map(|d| d.read(cx).list.clone())
             }

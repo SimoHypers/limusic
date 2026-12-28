@@ -66,7 +66,8 @@ the pinned crate.
 | Something the listener should learn of later (a release, an update, a reviewer's note) | A notice in the bell (`bell.rs`): an `Item` kept on disk, or an `Entry` drawn from state another module keeps; never a YouTube request of its own (D88) |
 | `Changelog.svelte`, a release's notes | `changelog::open(Some(version), window, cx)`, or `changelog::show` with no window at hand; never the release page in a browser (D116) |
 | A system notification (`notify.rs` in the Tauri app) | `crate::notify`, over notify-rust, never GPUI's `show_system_notification` (D116) |
-| Toast | `toast::error` / `success` / `info`, never a kit `Notification` of its own (D76); it shows over an open dialog, so an action in one can toast; an action that can fail runs through `nav::try_run` (D16) |
+| Toast | `toast::error` / `success` / `info`, never a kit `Notification` of its own (D76); it shows over an open dialog, so an action in one can toast; an action that can fail runs through `nav::try_run` (D16). One that can be taken back: `toast::success_with(cx, text, label, go)` |
+| A friend's face, or what one sent | `friends::face(face, name, side, cx)`, `friends::told(item, side, ring, cx)`; an engine call with its errors in words: `friends::act` (D204) |
 | `<Skeleton>` | A shape in `ui/skeleton.rs` (`card`, `grid`, `shelves`, `detail`, `band`, `row`); a new screen adds its own. Never a spinner (D15) |
 | ErrorState | `widgets::error_state(id, msg, cx, retry)` (D19) |
 | `MediaCard` | `cards::card(item, id, cx)` |
@@ -603,6 +604,8 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   field it does not remake would be subscribed twice and commit twice (backup interval, D97).
 - **A field focused in a dialog view's constructor loses the focus to the dialog as it opens.**
   Focus it from `cx.defer_in(window, ..)` instead (Ctrl+K palette, save picker, 2026-12-10).
+  In a dialog over a dialog it costs more: the focus goes back to that dead field on closing, and the dialog
+  underneath no longer answers Escape (editing a Friends profile, 2026-12-28).
 - **With nothing focused inside it, a dialog answers `enter` as its own `Confirm`, which closes it.**
   A dialog whose field is only sometimes there keeps the focus itself when it is not (a
   `track_focus` root, focused from `cx.defer_in` in the constructor so it lands after the dialog
@@ -1032,3 +1035,7 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   colours and draw once (`sweep::blend`, D186, 2026-12-27).
 - **A `Scroll` measures in the interface font.** A line set in the heading font starts scrolling too late, or not at all, unless it
   is made with `Scroll::heading()` (the mini player's title, 2026-12-27).
+- **A list that changes by itself keeps everyone's place.** Sorted by the newest song, the Friends cards traded places under the
+  pointer and a click landed on somebody else. New ones come in front, the rest stay where they were (`friends::in_order`, 2026-12-28).
+- **A name inside a translated sentence is one `StyledText` with a highlight** (`friends::named`), never three divs in a row: those cannot
+  wrap together, and each of them was cut short on its own (2026-12-28).

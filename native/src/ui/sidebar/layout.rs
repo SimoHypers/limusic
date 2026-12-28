@@ -19,20 +19,29 @@ pub(in crate::ui) enum Link {
     Home,
     Search,
     Library,
+    Friends,
     History,
     Stats,
     Settings,
 }
 
 impl Link {
-    pub const ALL: [Link; 6] =
-        [Link::Home, Link::Search, Link::Library, Link::History, Link::Stats, Link::Settings];
+    pub const ALL: [Link; 7] = [
+        Link::Home,
+        Link::Search,
+        Link::Library,
+        Link::Friends,
+        Link::History,
+        Link::Stats,
+        Link::Settings,
+    ];
 
     pub fn key(self) -> &'static str {
         match self {
             Link::Home => "home",
             Link::Search => "search",
             Link::Library => "library",
+            Link::Friends => "friends",
             Link::History => "history",
             Link::Stats => "stats",
             Link::Settings => "settings",
@@ -45,6 +54,7 @@ impl Link {
             Link::Home => "nav.home",
             Link::Search => "nav.search",
             Link::Library => "nav.library",
+            Link::Friends => "nav.friends",
             Link::History => "nav.history",
             Link::Stats => "nav.stats",
             Link::Settings => "nav.settings",
@@ -56,6 +66,7 @@ impl Link {
             Link::Home => "Home01Icon",
             Link::Search => "Search01Icon",
             Link::Library => "LibraryIcon",
+            Link::Friends => "UserMultipleIcon",
             Link::History => "HistoryIcon",
             Link::Stats => "Chart02Icon",
             Link::Settings => "Settings01Icon",
@@ -68,6 +79,7 @@ impl Link {
             Link::Home => Some(Page::Home),
             Link::Search => Some(Page::Search),
             Link::Library => Some(Page::Library),
+            Link::Friends => Some(Page::Friends),
             Link::History => Some(Page::History),
             Link::Stats => Some(Page::Stats),
             Link::Settings => None,
@@ -130,7 +142,14 @@ impl Layout {
     }
 
     pub fn links(&self) -> Vec<Link> {
-        self.arranged(Link::ALL, Link::key)
+        let mut links = self.arranged(Link::ALL, Link::key);
+        // It came after many had arranged theirs: beside Library, not under Settings.
+        if !self.order.iter().any(|k| k == Link::Friends.key()) {
+            links.retain(|l| *l != Link::Friends);
+            let at = links.iter().position(|l| *l == Link::Library).map_or(0, |at| at + 1);
+            links.insert(at, Link::Friends);
+        }
+        links
     }
 
     pub fn parts(&self) -> Vec<Part> {
@@ -164,7 +183,8 @@ mod tests {
         let mut l = Layout::default();
         l.set_order(&["library", "home", "search", "history", "stats", "settings"]);
         l.set_order(&["artists", "pinned", "recent", "folders", "playlists", "albums"]);
-        assert_eq!(l.links()[..2], [Link::Library, Link::Home]);
+        // An order from before there was Friends: it stands beside Library.
+        assert_eq!(l.links()[..3], [Link::Library, Link::Friends, Link::Home]);
         assert_eq!(l.parts()[..2], [Part::Artists, Part::Pinned]);
         // Put back by hand, it is as it comes again.
         l.set_order(&Link::ALL.map(Link::key));

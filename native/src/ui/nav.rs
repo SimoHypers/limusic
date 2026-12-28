@@ -17,6 +17,8 @@ pub enum Page {
     Library,
     History,
     Stats,
+    /// What friends play, and the songs they sent.
+    Friends,
     Album(String),
     Artist(String),
     Playlist(String),
