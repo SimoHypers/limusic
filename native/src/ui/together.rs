@@ -782,6 +782,7 @@ impl Together {
                     .mt_4()
                     .w_full()
                     .flex()
+                    .flex_wrap()
                     .gap_2()
                     .child(copy_button("lt-copy-code", Copied::Code, "Copy01Icon", copy_key))
                     .child(copy_button(
