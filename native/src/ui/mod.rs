@@ -1787,6 +1787,7 @@ impl Render for Shell {
         let lyrics_foot =
             if playing { bar::under_card(lyrics_x0, w - queue_w, window, cx) } else { 0. };
         let queue_foot = if playing { bar::under_card(w - PANEL_W, w, window, cx) } else { 0. };
+        let lyrics_under = if material && q > 0. { SHEET_R } else { 0. };
 
         let lyrics_panel = (l > 0.).then(|| {
             let panels = self.panels.clone();
@@ -1814,12 +1815,15 @@ impl Render for Shell {
             .relative()
             .left(px(slide(l)))
             .opacity(l)
-            .pb(px(lyrics_foot));
+            .pb(px(lyrics_foot))
+            // On under the queue panel's round corners, like the player (#1001).
+            .mr(px(-lyrics_under))
+            .pr(px(lyrics_under));
             // Enlarged, it covers the page up to the queue panel.
             if big {
                 panel.flex_1().min_w_0()
             } else {
-                panel.w(px(PANEL_W)).flex_none()
+                panel.w(px(PANEL_W + lyrics_under)).flex_none()
             }
         });
         let queue_panel = (q > 0.).then(|| {
