@@ -1051,7 +1051,7 @@ fn entry(
         }
         Entry::Friend(i) => {
             let key = format!("f:{}", i.id);
-            let (picture, said, under) = friends::told(&i, PIC, theme.popover, cx);
+            let (picture, said, under) = friends::told(&i, PIC, cx);
             let body = div().child(line(said)).children(under.map(detail));
             // A song plays; the rest is answered, or just shown, on the page.
             let go: Click = match friends::action_of(&i).filter(|_| i.kind == ItemKind::Song) {

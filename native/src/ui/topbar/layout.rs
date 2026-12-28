@@ -28,6 +28,8 @@ pub(in crate::ui) enum Item {
     /// One of the sidebar's links.
     Go(Link),
     Bell,
+    /// The faces of friends who are here.
+    Friends,
     Palette,
     Effects,
     Equalizer,
@@ -45,11 +47,22 @@ pub(in crate::ui) enum Side {
 }
 
 const LEFT: [Item; 4] = [Logo, Back, Forward, Refresh];
-const RIGHT: [Item; 9] =
-    [Discord, LastFm, ListenBrainz, Divider(0), Together, Theater, Mini, Divider(1), Account];
+/// Friends come and go, so they stand where they push nothing else along.
+const RIGHT: [Item; 10] = [
+    Friends,
+    Discord,
+    LastFm,
+    ListenBrainz,
+    Divider(0),
+    Together,
+    Theater,
+    Mini,
+    Divider(1),
+    Account,
+];
 
 impl Item {
-    pub const ALL: [Item; 27] = [
+    pub const ALL: [Item; 28] = [
         Logo,
         Back,
         Forward,
@@ -61,6 +74,7 @@ impl Item {
         Go(Link::Stats),
         Go(Link::Settings),
         Bell,
+        Friends,
         Palette,
         Effects,
         Equalizer,
@@ -95,6 +109,7 @@ impl Item {
             Account => "account",
             Go(link) => link.key(),
             Bell => "bell",
+            Friends => "friends",
             Palette => "palette",
             Effects => "effects",
             Equalizer => "equalizer",
@@ -124,6 +139,7 @@ impl Item {
             Account => "nav.account",
             Go(link) => link.label(),
             Bell => "notifications.title",
+            Friends => "friends.title",
             Palette => "dialogs.link.command_menu",
             Effects => "dialogs.tempo_pitch.title",
             Equalizer => "dialogs.equalizer.title",
@@ -150,6 +166,7 @@ impl Item {
             Account => "UserCircleIcon",
             Go(link) => link.icon(),
             Bell => "Notification01Icon",
+            Friends => "UserMultiple02Icon",
             Palette => "SearchList01Icon",
             Effects => "PreferenceVerticalIcon",
             Equalizer => "AudioLinesIcon",
@@ -167,7 +184,8 @@ impl Item {
         matches!(self, Divider(_))
     }
 
-    /// How wide the bar draws it. The account's width is its own: a name, or Sign in.
+    /// How wide the bar draws it. The account's width is its own (a name, or Sign in), and so is
+    /// the friends' (as many as are here).
     pub fn width(self) -> f32 {
         match self {
             Logo => 24.,
@@ -415,7 +433,7 @@ mod tests {
             "off": ["logo", "forward", "refresh", "discord", "together", "theater"] });
         let bar = Bar::read(&old);
         assert_eq!(bar.left, [Back]);
-        assert_eq!(bar.right, [LastFm, ListenBrainz, Mini, Account]);
+        assert_eq!(bar.right, [Friends, LastFm, ListenBrainz, Mini, Account]);
         assert!(bar.search);
         assert_eq!(Bar::read(&json!({})), {
             let mut bar = Bar::default();
@@ -442,7 +460,7 @@ mod tests {
     fn a_step_crosses_the_middle() {
         let bar = Bar::default();
         assert_eq!(bar.next_to(Refresh, true), Some((Side::Right, 0)));
-        assert_eq!(bar.next_to(Discord, false), Some((Side::Left, 4)));
+        assert_eq!(bar.next_to(Friends, false), Some((Side::Left, 4)));
         assert_eq!(bar.next_to(Logo, false), None);
         assert_eq!(bar.next_to(Account, true), None);
         assert_eq!(bar.next_to(Search, true), None);
@@ -453,7 +471,7 @@ mod tests {
         let off = |i: Item| !i.is_service();
         let [left, right] = Bar::default().fit(9_000., off, Item::width);
         assert_eq!(left, LEFT);
-        assert_eq!(right, [Together, Theater, Mini, Divider(1), Account]);
+        assert_eq!(right, [Friends, Divider(0), Together, Theater, Mini, Divider(1), Account]);
         assert_eq!(
             tidy(vec![Divider(0), Back, Divider(1), Divider(2), Mini, Divider(3)]),
             [Back, Divider(1), Mini]

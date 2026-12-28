@@ -2,36 +2,43 @@
 //! what may leave this computer are the engine's (`limusic_core::friends`); this draws its `View`
 //! and calls it.
 //!
-//! In files of their own: the page (`page.rs`), the dialogs that make and edit a profile
-//! (`profile.rs`, with the picture maker in `picture.rs`), adding someone (`add.rs`) and sending a
-//! song (`send.rs`).
+//! In files of their own: the page (`page.rs`) and its cards (`cards.rs`), the dots and your own
+//! menu (`status.rs`), the faces in the title bar (`bar.rs`), the dialogs that make and edit a
+//! profile (`profile.rs`, with the picture maker in `picture.rs`), adding someone (`add.rs`) and
+//! sending a song (`send.rs`). The account behind it is a tab in Settings (`settings/friends.rs`).
 
 use std::collections::HashSet;
 use std::future::Future;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use gpui::{
-    div, hsla, img, prelude::*, px, AnyElement, App, Entity, FontWeight, Global, HighlightStyle,
-    Hsla, ImageSource, SharedString, StyledText, Window,
+    canvas, div, hsla, img, prelude::*, px, AnyElement, App, DispatchPhase, Entity, FontWeight,
+    Global, HighlightStyle, Hsla, ImageSource, MouseDownEvent, MouseMoveEvent, SharedString,
+    StyledText, Window,
 };
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::{ActiveTheme as _, Icon, Side, WindowExt as _};
 use innertube::{BrowseItem, SongItem};
 pub(super) use limusic_core::friends::Item;
-use limusic_core::friends::{Face, Friend, FriendsSession, ItemKind, Phase, Track, View};
+use limusic_core::friends::{
+    Face, Friend, FriendsSession, ItemKind, Phase, Status, Track, View, MARKS,
+};
 use serde_json::Value;
 
 use super::tracks::Hi;
 use super::widgets::{icon, thumb};
-use super::{cards, covers, nav, toast};
+use super::{covers, nav, toast};
 use crate::i18n::{t, tf};
 
 pub(super) mod add;
+pub(super) mod bar;
+mod cards;
 mod page;
 mod picture;
 pub(super) mod profile;
 pub(super) mod send;
+mod status;
 
 pub(super) use page::FriendsPage;
 
@@ -44,6 +51,8 @@ pub(super) struct Friends {
     /// Who is listening, newest arrival first. A new song keeps their place, or a card would slip
     /// away under the pointer.
     order: Vec<String>,
+    /// Whose card is open under the title bar.
+    card: Option<String>,
 }
 
 impl Friends {
@@ -59,6 +68,14 @@ impl Friends {
 
     fn listening(&self) -> Vec<Friend> {
         self.order.iter().filter_map(|id| self.view.friend(id).cloned()).collect()
+    }
+
+    /// Everyone who is here: who is listening first, then by name.
+    fn here(&self) -> Vec<Friend> {
+        let quiet = |f: &&Friend| f.now.is_none() && f.status != Status::Off;
+        let mut all = self.listening();
+        all.extend(self.view.friends.iter().filter(quiet).cloned());
+        all
     }
 }
 
@@ -77,7 +94,7 @@ impl Global for Model {}
 pub(super) fn init(cx: &mut App) {
     let view = nav::state(cx).friends.view();
     let order = in_order(&[], &view);
-    let m = cx.new(|_| Friends { view, done: HashSet::new(), order });
+    let m = cx.new(|_| Friends { view, done: HashSet::new(), order, card: None });
     cx.set_global(Model(m));
 }
 
@@ -107,6 +124,34 @@ pub(super) fn on_event(name: &str, v: &Value, cx: &mut App) {
         }
         _ => {}
     }
+}
+
+/// The pointer moving or pressing anywhere in the window: whoever does that is not away. Keys say
+/// the same from `keys.rs`.
+pub(super) fn touched() -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        |_, _, window, _| {
+            window.on_mouse_event(|_: &MouseMoveEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    nav::state(cx).friends.used()
+                }
+            });
+            window.on_mouse_event(|_: &MouseDownEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    nav::state(cx).friends.used()
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
+/// How long ago a last song was, or nothing in the first minute: "Now" reads as if it still played.
+fn since(at: i64, dates: &super::stats::Dates) -> Option<String> {
+    let now = chrono::Utc::now().timestamp();
+    (now - at >= 60).then(|| super::bell::ago(at, now, dates))
 }
 
 /// Run one of the engine's actions. What went wrong is a toast in words, what came back goes to
@@ -215,17 +260,25 @@ fn round(picture: Option<ImageSource>, f: &Face, name: &str, side: f32, cx: &App
         .into_any_element()
 }
 
+fn strong(ink: Hsla) -> HighlightStyle {
+    HighlightStyle {
+        font_weight: Some(FontWeight::SEMIBOLD),
+        color: Some(ink),
+        ..Default::default()
+    }
+}
+
 /// Somebody's name in bold inside a sentence, wherever the language puts it.
-pub(super) fn named(key: &str, name: &str, strong: Hsla) -> StyledText {
+pub(super) fn named(key: &str, name: &str, ink: Hsla) -> StyledText {
     let said = t(key);
     let at = said.find("{name}");
-    let mark = HighlightStyle {
-        font_weight: Some(FontWeight::SEMIBOLD),
-        color: Some(strong),
-        ..Default::default()
-    };
     StyledText::new(said.replacen("{name}", name, 1))
-        .with_highlights(at.map(|at| (at..at + name.len(), mark)))
+        .with_highlights(at.map(|at| (at..at + name.len(), strong(ink))))
+}
+
+/// Somebody's name and their line of text after it.
+fn noted(name: &str, note: &str, ink: Hsla) -> StyledText {
+    StyledText::new(format!("{name}  {note}")).with_highlights([(0..name.len(), strong(ink))])
 }
 
 // --- Songs and marks ------------------------------------------------------------------------------
@@ -244,16 +297,31 @@ fn card_of(t: &Track) -> BrowseItem {
     super::home::song_card(song_of(t))
 }
 
-/// A mark's icon and name; one from a later version is a heart.
-pub(super) fn mark(m: &str) -> (&'static str, String) {
-    let (icon, key) = match m {
-        "fire" => ("FireIcon", "friends.mark_fire"),
-        "laugh" => ("LaughingIcon", "friends.mark_laugh"),
-        "cry" => ("CryingIcon", "friends.mark_cry"),
-        "headphones" => ("HeadphonesIcon", "friends.mark_headphones"),
-        _ => ("FavouriteIcon", "friends.mark_heart"),
-    };
-    (icon, t(key))
+/// A mark's own picture, `side` across; one from a later version is a heart. Pictures, not letters
+/// of a font: not every Linux has the font, and each system's looks different.
+fn emoji(m: &str, side: f32) -> AnyElement {
+    static ART: LazyLock<[Arc<gpui::Image>; 5]> = LazyLock::new(|| {
+        [
+            include_bytes!("../../assets/emoji/heart.png").as_slice(),
+            include_bytes!("../../assets/emoji/fire.png"),
+            include_bytes!("../../assets/emoji/laugh.png"),
+            include_bytes!("../../assets/emoji/cry.png"),
+            include_bytes!("../../assets/emoji/headphones.png"),
+        ]
+        .map(|png| Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png.to_vec())))
+    });
+    let at = MARKS.iter().position(|x| *x == m).unwrap_or(0);
+    img(ImageSource::Image(ART[at].clone())).size(px(side)).flex_none().into_any_element()
+}
+
+fn mark_name(m: &str) -> String {
+    t(match m {
+        "fire" => "friends.mark_fire",
+        "laugh" => "friends.mark_laugh",
+        "cry" => "friends.mark_cry",
+        "headphones" => "friends.mark_headphones",
+        _ => "friends.mark_heart",
+    })
 }
 
 pub(super) fn react(friend: String, track: Track, mark: &'static str, cx: &App) {
@@ -282,7 +350,7 @@ pub(super) fn action_of(item: &Item) -> Option<(String, Rc<dyn Fn(&mut App)>)> {
             let song = song_of(item.track.as_ref()?);
             let play: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| {
                 done(&i.id, cx);
-                cards::play_song(song.clone(), cx)
+                super::cards::play_song(song.clone(), cx)
             });
             Some((t("player.play"), play))
         }
@@ -292,34 +360,14 @@ pub(super) fn action_of(item: &Item) -> Option<(String, Rc<dyn Fn(&mut App)>)> {
     }
 }
 
-/// An item as a row tells it: the face it is from (with the mark on it), the line, and what it is
-/// about. `ring` is the colour it stands on.
-pub(super) fn told(
-    item: &Item,
-    side: f32,
-    ring: Hsla,
-    cx: &App,
-) -> (AnyElement, String, Option<String>) {
+/// An item as a row tells it: the face it is from (with the emoji on it), the line, and what it is
+/// about.
+pub(super) fn told(item: &Item, side: f32, cx: &App) -> (AnyElement, String, Option<String>) {
     let m = model(cx);
     let from = m.read(cx).view.friend(&item.from).cloned().unwrap_or_default();
     let badge = (item.kind == ItemKind::React).then(|| {
-        div()
-            .absolute()
-            .right(px(-5.))
-            .bottom(px(-5.))
-            .size(px(22.))
-            .rounded_full()
-            .border_2()
-            .border_color(Hsla { a: 1., ..ring })
-            .bg(cx.theme().primary)
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                icon(mark(item.mark.as_deref().unwrap_or_default()).0)
-                    .size(px(12.))
-                    .text_color(cx.theme().primary_foreground),
-            )
+        let mark = item.mark.as_deref().unwrap_or_default();
+        div().absolute().right(px(-6.)).bottom(px(-4.)).child(emoji(mark, 20.))
     });
     let art =
         div().relative().flex_none().child(face(&from.face, &from.name, side, cx)).children(badge);
@@ -334,53 +382,43 @@ pub(super) fn told(
 
 fn arrived(item: &Item, cx: &mut App) {
     let m = model(cx);
+    // Do not disturb: it waits on the page and under the bell.
+    if m.read(cx).view.me.status == Status::Dnd {
+        return;
+    }
     let Some(f) = m.read(cx).view.friend(&item.from).cloned() else { return };
     let i = item.clone();
-    let art = move |cx: &App| told(&i, 36., cx.theme().popover, cx).0;
+    let art = move |cx: &App| told(&i, 36., cx).0;
     toast::from_friend(cx, Rc::new(art), line_of(item, &f.name), action_of(item));
 }
 
-/// The sidebar link's right end: the faces of who is listening, and how much is new. Folded to its
-/// icon, a dot.
+/// How much is new, at the sidebar link's right end; a dot where it is folded to its icon.
 pub(super) fn sidebar_mark(rail: bool, cx: &App) -> Option<AnyElement> {
-    let m = model(cx);
-    let view = &m.read(cx).view;
+    let unseen = model(cx).read(cx).view.unseen;
     let theme = cx.theme();
-    let (primary, on_primary, base) = (theme.primary, theme.primary_foreground, theme.sidebar);
-    if rail {
-        let dot = div().absolute().top_1().right_1().size(px(8.)).rounded_full().bg(primary);
-        return (view.unseen > 0).then(|| dot.into_any_element());
-    }
-    let on = m.read(cx).listening();
-    if on.is_empty() && view.unseen == 0 {
+    if unseen == 0 {
         return None;
     }
-    let faces = on.into_iter().take(3).enumerate().map(|(n, f)| {
-        div()
-            .when(n > 0, |d| d.ml(px(-8.)))
-            .p(px(1.5))
-            .rounded_full()
-            .bg(base)
-            .child(face(&f.face, &f.name, 20., cx))
-    });
-    let faces: Vec<_> = faces.collect();
-    let count = (view.unseen > 0).then(|| {
-        div()
-            .min_w(px(18.))
-            .h(px(18.))
-            .px_1()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .bg(primary)
-            .text_color(on_primary)
-            .text_size(px(11.))
-            .font_weight(FontWeight::BOLD)
-            .child(if view.unseen > 9 { "9+".to_owned() } else { view.unseen.to_string() })
-    });
-    let end = div().ml_auto().flex_none().flex().items_center().gap_2();
-    Some(end.child(div().flex().children(faces)).children(count).into_any_element())
+    if rail {
+        let dot = div().absolute().top_1().right_1().size(px(8.)).rounded_full().bg(theme.primary);
+        return Some(dot.into_any_element());
+    }
+    let count = div()
+        .ml_auto()
+        .flex_none()
+        .min_w(px(18.))
+        .h(px(18.))
+        .px_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(theme.primary)
+        .text_color(theme.primary_foreground)
+        .text_size(px(11.))
+        .font_weight(FontWeight::BOLD)
+        .child(if unseen > 9 { "9+".to_owned() } else { unseen.to_string() });
+    Some(count.into_any_element())
 }
 
 /// Played or queued: off the page the next time it opens.
@@ -462,7 +500,7 @@ pub(super) fn friend_menu(menu: PopupMenu, id: &str, cx: &App) -> PopupMenu {
         menu = menu
             .item(
                 entry(t("player.play"), "PlayIcon")
-                    .on_click(move |_, _, cx| cards::play_song(play.clone(), cx)),
+                    .on_click(move |_, _, cx| super::cards::play_song(play.clone(), cx)),
             )
             .item(
                 entry(t("player.add_to_queue"), "ArrowDownWideNarrowIcon").on_click(
@@ -476,7 +514,7 @@ pub(super) fn friend_menu(menu: PopupMenu, id: &str, cx: &App) -> PopupMenu {
     }
     let (to, with) = (f.id.clone(), f.clone());
     menu = menu.item(
-        entry(t("friends.send_playing"), "SentIcon")
+        entry(t("friends.send_playing"), "SendIcon")
             .on_click(move |_, _, cx| send::playing_to(vec![to.clone()], cx)),
     );
     if f.now.is_some() {
@@ -494,7 +532,7 @@ pub(super) fn friend_menu(menu: PopupMenu, id: &str, cx: &App) -> PopupMenu {
             act(cx, move |s| async move { s.set_shows(&id, on).await }, |(), _| {})
         }))
         .separator()
-        .item(entry(t("friends.report"), "Flag01Icon").on_click(move |_, _, cx| {
+        .item(entry(t("friends.report"), "Alert02Icon").on_click(move |_, _, cx| {
             let id = told.clone();
             let thanks = |(), cx: &mut App| toast::success(cx, t("friends.reported"));
             act(cx, move |s| async move { s.report(&id).await }, thanks)
@@ -533,7 +571,7 @@ fn part(f: Friend, block: bool, window: &mut Window, cx: &mut App) {
 }
 
 /// The question before something that cannot be undone.
-fn ask(
+pub(super) fn ask(
     title: String,
     desc: String,
     ok: String,

@@ -36,6 +36,7 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
         &[("settings.tabs.scrobbling", Some("settings.tabs.scrobbling_hint"), None)],
     ),
     (Tab::Hotkeys, None, &[("settings.tabs.hotkeys", Some("settings.tabs.hotkeys_hint"), None)]),
+    (Tab::Friends, None, &[("settings.tabs.friends", Some("settings.tabs.friends_hint"), None)]),
     (Tab::Devices, None, &[("settings.tabs.devices", Some("settings.tabs.devices_hint"), None)]),
     (Tab::Data, None, &[("settings.tabs.data", Some("settings.tabs.data_hint"), None)]),
     (
@@ -528,6 +529,20 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
         ],
     ),
     (
+        Tab::Friends,
+        None,
+        &[
+            ("friends.edit_title", None, None),
+            ("friends.shares", Some("friends.shares_hint"), None),
+            ("friends.recovery_title", Some("friends.recovery_desc"), None),
+            ("friends.devices", Some("friends.devices_hint"), None),
+            ("friends.blocked", Some("friends.blocked_hint"), None),
+            ("friends.what_kept", None, None),
+            ("friends.sign_out", Some("friends.sign_out_hint"), None),
+            ("friends.delete_profile", Some("friends.delete_hint"), None),
+        ],
+    ),
+    (
         Tab::Data,
         Some("settings.sections.network"),
         &[("settings.general.proxy", Some("settings.general.proxy_hint"), None)],
@@ -854,6 +869,7 @@ mod tests {
             include_str!("discord.rs"),
             include_str!("scrobbling.rs"),
             include_str!("hotkeys.rs"),
+            include_str!("./friends.rs"),
             include_str!("about.rs"),
         ]
         .concat();

@@ -3,8 +3,8 @@
 
 use base64::Engine as _;
 use gpui::{
-    div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, App, ClipboardItem,
-    Context, Div, Entity, FontWeight, SharedString, Subscription, Window,
+    div, prelude::*, px, AnyElement, App, ClipboardItem, Context, Div, Entity, FontWeight,
+    SharedString, Subscription, Window,
 };
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{InputEvent, InputState};
@@ -12,10 +12,10 @@ use gpui_component::{ActiveTheme as _, Disableable as _, Icon, WindowExt as _};
 use limusic_core::friends::{clean_code, Link, LinkOwner, Phase};
 
 use super::super::tracks::Hi;
-use super::super::widgets::{button, dialog_footer_icon, ghost, selectable};
-use super::super::{cards, nav, stats};
-use super::profile::{dialog, field, jpeg_src, open_setup, spaced};
-use super::{act, model, round, tint, toast, words};
+use super::super::widgets::{button, dialog_footer, ghost};
+use super::super::{nav, stats};
+use super::profile::{dialog, field, jpeg_src, label, open_setup};
+use super::{act, model, round, toast, words};
 use crate::i18n::{t, tf};
 use crate::theme;
 
@@ -41,14 +41,19 @@ pub(in crate::ui) fn open(window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| Invite::new(false, window, cx));
     view.update(cx, |v, cx| v.load(cx));
     let body = move || view.clone().into_any_element();
-    dialog("UserAdd01Icon", t("friends.add"), 480., body, window, cx)
+    dialog(t("friends.add"), 448., body, window, cx)
 }
 
-/// Your link and its code: on the page while there is no friend yet, else in a dialog.
+/// Your link, and a field for one you were sent: on the page while there is no friend yet, else in
+/// a dialog.
 pub(super) struct Invite {
     page: bool,
     link: Option<Link>,
     loading: bool,
+    /// Just copied: the button says so for a moment. The count keeps an older click's timer from
+    /// ending a newer one's.
+    copied: bool,
+    copies: u32,
     code: Entity<InputState>,
     _subs: [Subscription; 2],
 }
@@ -77,7 +82,7 @@ impl Invite {
                 cx.notify();
             }),
         ];
-        Invite { page, link: None, loading: false, code, _subs: subs }
+        Invite { page, link: None, loading: false, copied: false, copies: 0, code, _subs: subs }
     }
 
     /// The link as it stands now: how many it still works for changes as people open it.
@@ -119,9 +124,29 @@ impl Invite {
         }
     }
 
-    fn card(&self, cx: &mut Context<Self>) -> Div {
-        let muted = cx.theme().muted_foreground;
-        let code = self.link.as_ref().map(|l| l.code.clone()).unwrap_or_default();
+    fn copy(&mut self, url: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(url));
+        self.copied = true;
+        self.copies += 1;
+        let n = self.copies;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(1800)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.copies == n {
+                    this.copied = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The link in a box with its Copy, and how long it works under it.
+    fn link(&self, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let url = self.link.as_ref().map(|l| format!("{PAGE}{}", l.code));
         let works = self.link.as_ref().map(|l| {
             let lang = nav::state(cx).db.get_setting("locale");
             let dates = stats::Dates::new(crate::i18n::current(lang.as_deref()));
@@ -133,75 +158,74 @@ impl Invite {
                 n => tf("friends.works_for", &[("count", &n.to_string()), ("date", &date)]),
             }
         });
-        let off = code.is_empty();
-        let (link, copy) = (format!("{PAGE}{code}"), code.clone());
-        let put = |text: String| {
-            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
-                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                toast::success(cx, t("friends.copied"));
-            }
+        let (glyph, word) = match self.copied {
+            true => ("Tick02Icon", "friends.copied"),
+            false => ("Copy01Icon", "player.copy_link"),
         };
-        let big = if self.page { 40. } else { 34. };
+        // Without the part that is the same in every link.
+        let shown = url.as_deref().map(|u| u.trim_start_matches("https://").to_owned());
         div()
             .flex()
             .flex_col()
-            .when(self.page, |d| {
-                d.child(
-                    div()
-                        .font_family(theme::heading())
-                        .text_2xl()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(t("friends.invite_title")),
-                )
-            })
-            .child(div().mt_1().text_color(muted).child(t("friends.invite_desc")))
+            .gap_2()
             .child(
                 div()
-                    .mt_4()
-                    .h(px(big * 1.3))
-                    .font_family(theme::heading())
-                    .font_weight(FontWeight::BOLD)
-                    .text_size(px(big))
-                    .line_height(px(big * 1.3))
-                    .child(selectable("friends-link-code", spaced(&code, CODE / 2))),
-            )
-            .child(
-                div().min_h(px(20.)).text_sm().text_color(muted).child(works.unwrap_or_default()),
-            )
-            .child(
-                div()
-                    .mt_4()
                     .flex()
-                    .flex_wrap()
+                    .items_center()
                     .gap_2()
+                    .rounded(theme::radius_lg())
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.muted.opacity(0.4))
+                    .p_1()
+                    .pl_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .child(shown.unwrap_or_default()),
+                    )
                     .child(
                         button("friends-copy-link")
                             .primary()
-                            .icon(Icon::new(Hi("Link04Icon")))
-                            .label(t("player.copy_link"))
-                            .h(px(40.))
-                            .px_4()
-                            .disabled(off)
-                            .on_click(put(link)),
-                    )
-                    .child(
-                        button("friends-copy-code")
-                            .outline()
-                            .icon(Icon::new(Hi("Copy01Icon")))
-                            .label(t("friends.copy_code"))
-                            .h(px(40.))
-                            .px_4()
-                            .disabled(off)
-                            .on_click(put(copy)),
-                    )
+                            .icon(Icon::new(Hi(glyph)))
+                            .label(t(word))
+                            .flex_none()
+                            .h(px(34.))
+                            .px_3()
+                            .rounded(theme::radius_md())
+                            .disabled(url.is_none())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(url) = url.clone() {
+                                    this.copy(url, cx)
+                                }
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .min_h(px(28.))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(div().flex_1().min_w_0().child(works.unwrap_or_default()))
                     .child(
                         button("friends-new-link")
                             .custom(ghost(muted, cx))
                             .label(t("friends.new_link"))
                             .tooltip(t("friends.new_link_hint"))
-                            .h(px(40.))
-                            .px_3()
-                            .disabled(off || self.loading)
+                            .flex_none()
+                            .h(px(28.))
+                            .px(px(10.))
+                            .text_xs()
+                            // Its word, not its wash, ends where the box does.
+                            .mr(px(-10.))
+                            .rounded(theme::radius_md())
+                            .disabled(self.link.is_none() || self.loading)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.ask(true, cx);
                                 cx.notify();
@@ -210,93 +234,61 @@ impl Invite {
             )
     }
 
-    /// What the friend sees when they open it.
-    fn preview(&self, cx: &App) -> Div {
-        let me = &model(cx).read(cx).view.me;
-        let theme = cx.theme();
-        let own = tint(me.face.tint);
-        let (from, to) = (0.34, 0.12);
-        let base = theme::extra(cx).card;
-        div()
-            .flex_1()
-            .min_w_0()
-            .rounded_r(theme::radius_2xl())
-            .bg(linear_gradient(
-                160.,
-                linear_color_stop(base.blend(own.opacity(from)), 0.),
-                linear_color_stop(base.blend(own.opacity(to)), 1.),
-            ))
-            .p_8()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_4()
-            .text_center()
-            .child(super::face(&me.face, &me.name, 104., cx))
-            .child(
-                div()
-                    .max_w(px(340.))
-                    .font_family(theme::heading())
-                    .text_xl()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(tf("friends.wants", &[("name", &me.name)])),
-            )
-            .child(div().text_sm().text_color(theme.muted_foreground).child(t("friends.they_see")))
-    }
-
     fn got_code(&self, cx: &mut Context<Self>) -> Div {
         let empty = clean_code(&self.code.read(cx).value()).is_empty();
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_x_3()
-            .gap_y_2()
-            .child(div().child(t("friends.got_code")))
-            .child(field(&self.code, if self.page { 190. } else { 140. }, cx))
-            .child(
-                button("friends-code-go")
-                    .outline()
-                    .label(t("common.add"))
-                    .h(px(34.))
-                    .px_4()
-                    .disabled(empty)
-                    .on_click(cx.listener(|this, _, window, cx| this.enter(window, cx))),
-            )
+        div().child(label("friends.got_code", cx)).child(
+            div()
+                .flex()
+                .items_end()
+                .gap_3()
+                .child(div().flex_1().min_w_0().child(field(&self.code, cx)))
+                .child(
+                    button("friends-code-go")
+                        .outline()
+                        .label(t("common.add"))
+                        .flex_none()
+                        .h(px(34.))
+                        .px_4()
+                        .disabled(empty)
+                        .on_click(cx.listener(|this, _, window, cx| this.enter(window, cx))),
+                ),
+        )
     }
 }
 
 impl Render for Invite {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let card = self.card(cx);
-        let enter = self.got_code(cx);
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (link, code) = (self.link(cx), self.got_code(cx));
         let theme = cx.theme();
-        if !self.page {
-            return div()
-                .flex()
-                .flex_col()
-                .gap_5()
-                .child(card)
-                .child(div().h(px(1.)).bg(theme.border))
-                .child(enter)
-                .into_any_element();
+        let desc =
+            div().text_sm().text_color(theme.muted_foreground).child(t("friends.invite_desc"));
+        let title = self.page.then(|| {
+            div()
+                .mb_1()
+                .font_family(theme::heading())
+                .text_xl()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(t("friends.invite_title"))
+        });
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .child(div().children(title).child(desc))
+            .child(link)
+            .child(div().h_px().bg(theme.border.opacity(0.6)))
+            .child(code);
+        match self.page {
+            false => body,
+            true => body
+                .w_full()
+                .max_w(px(560.))
+                .p_6()
+                .rounded(theme::radius_2xl())
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme::extra(cx).card),
         }
-        let wide = super::super::detail::page_width(window, cx) >= 860.;
-        let radius = theme::radius_2xl();
-        div()
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .rounded(radius)
-                    .bg(theme::extra(cx).card)
-                    .child(div().flex_1().min_w_0().p_8().child(card))
-                    .when(wide, |d| d.child(self.preview(cx)))
-                    .child(cards::hairline(radius, theme.foreground)),
-            )
-            .child(div().mt_6().child(enter))
-            .into_any_element()
     }
 }
 
@@ -330,7 +322,7 @@ fn question(code: String, owner: LinkOwner, window: &mut Window, cx: &mut App) {
         Question { code: code.clone(), owner: owner.clone(), picture: picture.clone() }
             .into_any_element()
     };
-    dialog("UserAdd01Icon", t("friends.add"), 420., body, window, cx)
+    dialog(t("friends.add"), 400., body, window, cx)
 }
 
 #[derive(IntoElement)]
@@ -367,18 +359,13 @@ impl RenderOnce for Question {
                     )
                     .child(div().mt_1().text_sm().text_color(muted).child(desc)),
             )
-            .child(div().w_full().child(dialog_footer_icon(
-                ok,
-                Some("UserAdd01Icon"),
-                false,
-                move |_, window, cx| {
-                    window.close_dialog(cx);
-                    match ready {
-                        true => accept(code.clone(), cx),
-                        false => open_setup(Some(code.clone()), window, cx),
-                    }
-                },
-            )))
+            .child(div().mt_2().w_full().child(dialog_footer(ok, false, move |_, window, cx| {
+                window.close_dialog(cx);
+                match ready {
+                    true => accept(code.clone(), cx),
+                    false => open_setup(Some(code.clone()), window, cx),
+                }
+            })))
     }
 }
 

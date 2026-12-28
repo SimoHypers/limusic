@@ -78,7 +78,7 @@ pub(in crate::ui) fn menu_entry(
     if people.is_empty() {
         return menu;
     }
-    let mark = Icon::new(Hi("SentIcon"));
+    let mark = Icon::new(Hi("SendIcon"));
     menu.submenu_with_icon(Some(mark), t("friends.send_to_friend"), window, cx, move |sub, _, _| {
         let mut sub = sub.min_w(px(200.)).max_w(px(280.));
         for f in people.iter().take(LISTED) {
@@ -236,7 +236,7 @@ fn person(
 fn open(track: Track, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| Several { track, people: people(cx), picked: Vec::new() });
     let body = move || view.clone().into_any_element();
-    dialog("SentIcon", t("friends.send_title"), 448., body, window, cx)
+    dialog(t("friends.send_title"), 448., body, window, cx)
 }
 
 struct Several {
@@ -334,6 +334,8 @@ impl Render for Several {
             .child(
                 div()
                     .id("send-people")
+                    // The wash runs past the faces, which stand under the title.
+                    .mx(px(-8.))
                     .max_h((window.viewport_size().height - px(330.)).min(px(364.)))
                     .overflow_y_scroll()
                     .flex()
@@ -342,7 +344,7 @@ impl Render for Several {
             )
             .child(dialog_footer_icon(
                 t("friends.send"),
-                Some("SentIcon"),
+                Some("SendIcon"),
                 self.picked.is_empty(),
                 cx.listener(|this, _, window, cx| {
                     window.close_dialog(cx);

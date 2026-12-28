@@ -1510,6 +1510,7 @@ impl Shell {
             .text_color(fg)
             .track_focus(&self.focus)
             .on_drop(files_dropped)
+            .child(friends::touched())
             // The editor's F/J, armed by the interceptor: tapped here, where `is_held` is known.
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 if let Some(e) = this.editor.clone() {

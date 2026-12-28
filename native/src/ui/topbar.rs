@@ -34,8 +34,8 @@ use super::suggest::{self, Host, Typeahead};
 use super::tracks::Hi;
 use super::widgets::{button, ghost, icon};
 use super::{
-    account, bell, cards, close_main, devices, effects, equalizer, mini, motion, nav, palette,
-    settings, sleep, theater, toast, together, Models, Shell,
+    account, bell, cards, close_main, devices, effects, equalizer, friends, mini, motion, nav,
+    palette, settings, sleep, theater, toast, together, Models, Shell,
 };
 use crate::i18n::{t, tf};
 use crate::theme;
@@ -97,6 +97,11 @@ pub(super) fn watch(models: &Models, cx: &mut Context<Shell>) -> Vec<Subscriptio
         cx.observe_global::<Bar>(|_, cx| cx.notify()),
         cx.observe(&bell::model(cx), |_, _, cx| {
             if cx.global::<Bar>().has(Item::Bell) {
+                cx.notify();
+            }
+        }),
+        cx.observe(&friends::model(cx), |_, _, cx| {
+            if cx.global::<Bar>().has(Item::Friends) {
                 cx.notify();
             }
         }),
@@ -174,6 +179,7 @@ fn on(item: Item, cx: &App) -> bool {
         Item::Discord => s.discord_on,
         Item::LastFm => s.lastfm.is_some(),
         Item::ListenBrainz => s.listenbrainz.is_some(),
+        Item::Friends => friends::bar::any(cx),
         _ => true,
     }
 }
@@ -988,6 +994,7 @@ impl Shell {
                 .into_any_element()
             }
             Item::Bell => bell::title_button(under(side), window, cx).into_any_element(),
+            Item::Friends => friends::bar::faces(under(side), window, cx),
             Item::Palette => {
                 plain("title-palette", item.icon(), 16., name, Ink::Quiet, true, palette::toggle)
                     .into_any_element()
@@ -1051,7 +1058,12 @@ impl Shell {
         let space =
             f32::from(window.viewport_size().width) - LEAD - controls - account_w - MIDDLE - mark;
         // The account's own width is out of the sum already.
-        let width = |i: Item| if i == Item::Account { 0. } else { i.width() };
+        let faces = friends::bar::width(window, cx);
+        let width = |i: Item| match i {
+            Item::Account => 0.,
+            Item::Friends => faces,
+            i => i.width(),
+        };
         let [left, right] = bar.fit(space, |i| shows(i, cx), width);
         let field = bar.has(Item::Search);
         let mut draw = |items: Vec<Item>, side: Side| -> Vec<AnyElement> {

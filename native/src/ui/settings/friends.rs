@@ -1,0 +1,327 @@
+//! Friends: the profile itself, what friends see, how to get back into it, and the way out. The
+//! page has everything that is about other people (`ui/friends/`).
+
+use std::future::Future;
+use std::sync::Arc;
+
+use gpui::{
+    div, prelude::*, px, AnyElement, ClipboardItem, Context, Div, FontWeight, SharedString,
+};
+use gpui_component::button::ButtonVariants as _;
+use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
+use limusic_core::friends::{Blocked, Device, FriendsSession, Phase};
+
+use super::super::friends::{act, ask, face, model, profile};
+use super::super::tracks::Hi;
+use super::super::widgets::{self, button, danger, ghost, icon};
+use super::super::{stats, toast};
+use super::rows::{self, Row, Section};
+use super::Settings;
+use crate::i18n::{t, tf};
+use crate::theme;
+
+/// What only this tab asks the server for.
+#[derive(Default)]
+pub(super) struct Account {
+    devices: Vec<Device>,
+    blocked: Vec<Blocked>,
+    /// The recovery code is readable.
+    shown: bool,
+    /// The code another device can come in with, while it is up.
+    adding: Option<String>,
+}
+
+impl Settings {
+    pub(super) fn friends_opened(&mut self, cx: &mut Context<Self>) {
+        self.friends = Account::default();
+        if !self.state.friends.signed_in() {
+            return;
+        }
+        let s = self.state.friends.clone();
+        let job = limusic_core::rt::spawn(async move { (s.devices().await, s.blocked().await) });
+        cx.spawn(async move |this, cx| {
+            let Ok((devices, blocked)) = job.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                this.friends.devices = devices.unwrap_or_default();
+                this.friends.blocked = blocked.unwrap_or_default();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Run an action and read the lists again after it.
+    fn friends_do<F>(
+        &self,
+        job: impl FnOnce(Arc<FriendsSession>) -> F,
+        shown: bool,
+        cx: &mut Context<Self>,
+    ) where
+        F: Future<Output = Result<(), String>> + Send + 'static,
+    {
+        let this = cx.entity().downgrade();
+        act(cx, job, move |(), cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.friends_opened(cx);
+                this.friends.shown = shown;
+                cx.notify();
+            });
+        });
+    }
+
+    pub(super) fn friends(&mut self, cx: &mut Context<Self>) -> Vec<Section> {
+        let view = model(cx).read(cx).view.clone();
+        let privacy = Section::plain(vec![Row::new("friends.what_kept").below(profile::keeps(cx))]);
+        if view.phase == Phase::Off {
+            let have = rows::outline("friends-have", t("friends.have_profile"), |_, window, cx| {
+                profile::open_restore(window, cx)
+            });
+            let start = button("friends-start")
+                .primary()
+                .label(t("friends.start"))
+                .px_3()
+                .on_click(|_, window, cx| profile::open_setup(None, window, cx));
+            // No search entry of its own: the tab's says the same.
+            let title = "friends.title";
+            let start = Row::new(title)
+                .hint("friends.intro_text")
+                .below(div().flex().flex_wrap().gap_2().child(start).child(have));
+            return vec![Section::plain(vec![start]), privacy];
+        }
+        let muted = cx.theme().muted_foreground;
+        let count = match view.friends.len() {
+            1 => t("friends.one_friend"),
+            n => tf("friends.friends_count", &[("count", &n.to_string())]),
+        };
+        let me = div()
+            .flex()
+            .items_center()
+            .gap_4()
+            .child(face(&view.me.face, &view.me.name, 48., cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_base()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(view.me.name.clone()),
+                    )
+                    .child(div().text_xs().text_color(muted).child(count)),
+            )
+            .child(
+                rows::outline("friends-edit", t("friends.edit_title"), |_, window, cx| {
+                    profile::open_edit(window, cx)
+                })
+                .flex_none(),
+            );
+        let sharing = rows::switch("friends-sharing", view.me.sharing, |on, _, cx| {
+            act(cx, move |s| async move { s.set_sharing(on).await }, |(), _| {})
+        });
+        let mut out = vec![
+            Section::plain(vec![
+                Row::new("friends.edit_title").untitled().below(me),
+                Row::new("friends.shares").hint("friends.shares_hint").control(sharing),
+            ]),
+            Section::new(
+                "friends.your_account",
+                vec![self.friends_code(cx), self.friends_devices(cx)],
+            ),
+        ];
+        if !self.friends.blocked.is_empty() {
+            let row = Row::new("friends.blocked").hint("friends.blocked_hint");
+            out.push(Section::plain(vec![row.below(self.friends_blocked(cx))]));
+        }
+        out.push(privacy);
+        let leave = rows::outline("friends-out", t("nav.sign_out"), |_, window, cx| {
+            let (title, desc) = (t("friends.sign_out_title"), t("friends.sign_out_desc"));
+            ask(title, desc, t("nav.sign_out"), "Logout03Icon", false, window, cx, |_, cx| {
+                act(cx, |s| async move { s.sign_out().await }, |(), _| {})
+            })
+        });
+        let delete = button("friends-delete")
+            .custom(danger(cx))
+            .icon(Icon::new(Hi("Delete02Icon")))
+            .label(t("common.delete"))
+            .px_3()
+            .on_click(|_, window, cx| {
+                let (title, desc) = (t("friends.delete_title"), t("friends.delete_desc"));
+                ask(title, desc, t("common.delete"), "Delete02Icon", true, window, cx, |_, cx| {
+                    act(cx, |s| async move { s.delete().await }, |(), _| {})
+                })
+            });
+        out.push(Section::plain(vec![
+            Row::new("friends.sign_out").hint("friends.sign_out_hint").control(leave),
+            Row::new("friends.delete_profile").hint("friends.delete_hint").control(delete),
+        ]));
+        out
+    }
+
+    /// The recovery code in one box: covered until it is clicked, and copied without that.
+    fn friends_code(&self, cx: &mut Context<Self>) -> Row {
+        let theme = cx.theme();
+        let (fg, muted) = (theme.foreground, theme.muted_foreground);
+        let row = Row::new("friends.recovery_title");
+        let Some(code) = self.state.friends.recovery() else {
+            let new = button("friends-code-new")
+                .outline()
+                .label(t("friends.new_code"))
+                .px_3()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let new =
+                        |s: Arc<FriendsSession>| async move { s.new_recovery().await.map(|_| ()) };
+                    this.friends_do(new, true, cx)
+                }));
+            return row.hint("friends.recovery_none").control(new).wraps();
+        };
+        let shown = self.friends.shown;
+        let code = profile::spaced(&code, 4);
+        let text = match shown {
+            true => code.clone(),
+            false => profile::spaced(&"•".repeat(profile::RECOVERY), 4),
+        };
+        let words = t(if shown { "friends.hide" } else { "friends.show" });
+        let read = div()
+            .id("friends-code-read")
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .cursor_pointer()
+            .text_sm()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(if shown { fg } else { muted })
+            .child(text)
+            .tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(words.clone()).build(window, cx)
+            })
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.friends.shown = !this.friends.shown;
+                cx.notify();
+            }));
+        let copy = button("friends-code-copy")
+            .custom(ghost(fg, cx))
+            .icon(Icon::new(Hi("Copy01Icon")))
+            .tooltip(t("friends.copy_code"))
+            .small()
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
+                toast::success(cx, t("friends.copied"));
+            });
+        row.hint("friends.recovery_desc").below(rows::inset(cx).child(read).child(copy))
+    }
+
+    fn friends_devices(&self, cx: &mut Context<Self>) -> Row {
+        let muted = cx.theme().muted_foreground;
+        let today = chrono::Utc::now().timestamp() / 86_400;
+        let row = |d: &Device| {
+            let glyph = match d.name.as_str() {
+                "Android" | "iPhone" | "Phone" => "SmartPhone01Icon",
+                _ => "LaptopIcon",
+            };
+            let when = match d {
+                d if d.this => Some(t("friends.this_device")),
+                d if d.day == today => Some(t("friends.today")),
+                d => chrono::DateTime::from_timestamp(d.day * 86_400, 0).map(|at| {
+                    let lang = self.state.db.get_setting("locale");
+                    stats::Dates::new(crate::i18n::current(lang.as_deref())).medium(at.date_naive())
+                }),
+            };
+            let (id, this) = (d.id.clone(), d.this);
+            let end = (!this).then(|| {
+                button(SharedString::from(format!("friends-end-{id}")))
+                    .custom(ghost(muted, cx))
+                    .flex_none()
+                    .label(t("nav.sign_out"))
+                    .small()
+                    .px(px(10.))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let id = id.clone();
+                        let shown = this.friends.shown;
+                        this.friends_do(|s| async move { s.end_device(&id).await }, shown, cx)
+                    }))
+            });
+            one(glyph, d.name.clone(), when, end.map(|b| b.into_any_element()), cx)
+        };
+        let list: Vec<_> = self.friends.devices.iter().map(row).collect();
+        let code = self.friends.adding.as_ref().map(|code| {
+            div()
+                .p_4()
+                .rounded(theme::radius_lg())
+                .bg(cx.theme().muted.opacity(0.6))
+                .child(
+                    div()
+                        .font_family(theme::heading())
+                        .text_2xl()
+                        .font_weight(FontWeight::BOLD)
+                        .child(widgets::selectable(
+                            "friends-device-code",
+                            profile::spaced(code, 4),
+                        )),
+                )
+                .child(div().mt_1().text_xs().text_color(muted).child(tf(
+                    "friends.add_device_desc",
+                    &[("button", &t("friends.have_profile"))],
+                )))
+        });
+        let add =
+            button("friends-device-add").outline().label(t("friends.add_device")).px_3().on_click(
+                cx.listener(|_, _, _, cx| {
+                    let this = cx.entity().downgrade();
+                    let show = move |code, cx: &mut gpui::App| {
+                        let _ = this.update(cx, |this, cx| {
+                            this.friends.adding = Some(code);
+                            cx.notify();
+                        });
+                    };
+                    act(cx, |s| async move { s.device_code().await }, show)
+                }),
+            );
+        Row::new("friends.devices")
+            .hint("friends.devices_hint")
+            .control(add)
+            // Empty until the server says, or for good without a connection.
+            .below(div().flex().flex_col().gap_2().children(code).children(list))
+    }
+
+    fn friends_blocked(&self, cx: &mut Context<Self>) -> Div {
+        let rows = self.friends.blocked.iter().map(|b| {
+            let id = b.id.clone();
+            let back = button(SharedString::from(format!("friends-unblock-{id}")))
+                .custom(ghost(cx.theme().muted_foreground, cx))
+                .flex_none()
+                .label(t("friends.unblock"))
+                .small()
+                .px(px(10.))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let (id, shown) = (id.clone(), this.friends.shown);
+                    this.friends_do(|s| async move { s.unblock(&id).await }, shown, cx)
+                }));
+            one("UserBlock01Icon", b.name.clone(), None, Some(back.into_any_element()), cx)
+        });
+        let rows: Vec<_> = rows.collect();
+        div().flex().flex_col().gap_2().children(rows)
+    }
+}
+
+/// A device or someone blocked: what it is, its name, when, and what can be done.
+fn one(
+    glyph: &'static str,
+    name: String,
+    when: Option<String>,
+    end: Option<AnyElement>,
+    cx: &Context<Settings>,
+) -> Div {
+    let muted = cx.theme().muted_foreground;
+    rows::inset(cx)
+        .min_h(px(40.))
+        .gap_3()
+        .child(icon(glyph).size(px(18.)).flex_none().text_color(muted))
+        .child(div().flex_1().min_w_0().truncate().text_sm().child(name))
+        .children(when.map(|w| {
+            let last = end.is_none();
+            div().flex_none().when(last, |d| d.pr_2()).text_xs().text_color(muted).child(w)
+        }))
+        .children(end)
+}

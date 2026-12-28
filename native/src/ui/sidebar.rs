@@ -1129,7 +1129,7 @@ impl Sidebar {
             }))
             .child(icon(link.icon()).size(px(20.)).flex_none().text_color(color));
         let name = label.clone();
-        // Who is on right now, and how much of what they sent is new.
+        // How much of what they sent is new.
         let friends = (link == Link::Friends).then(|| super::friends::sidebar_mark(rail, cx));
         let item = if rail {
             item.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))

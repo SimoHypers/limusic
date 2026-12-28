@@ -67,7 +67,7 @@ the pinned crate.
 | `Changelog.svelte`, a release's notes | `changelog::open(Some(version), window, cx)`, or `changelog::show` with no window at hand; never the release page in a browser (D116) |
 | A system notification (`notify.rs` in the Tauri app) | `crate::notify`, over notify-rust, never GPUI's `show_system_notification` (D116) |
 | Toast | `toast::error` / `success` / `info`, never a kit `Notification` of its own (D76); it shows over an open dialog, so an action in one can toast; an action that can fail runs through `nav::try_run` (D16). One that can be taken back: `toast::success_with(cx, text, label, go)` |
-| A friend's face, or what one sent | `friends::face(face, name, side, cx)`, `friends::told(item, side, ring, cx)`; an engine call with its errors in words: `friends::act` (D204) |
+| A friend's face, or what one sent | `friends::face(face, name, side, cx)`, `friends::told(item, side, cx)`, with their status on it `status::worn` (D205); an engine call with its errors in words: `friends::act` (D204) |
 | `<Skeleton>` | A shape in `ui/skeleton.rs` (`card`, `grid`, `shelves`, `detail`, `band`, `row`); a new screen adds its own. Never a spinner (D15) |
 | ErrorState | `widgets::error_state(id, msg, cx, retry)` (D19) |
 | `MediaCard` | `cards::card(item, id, cx)` |
@@ -1039,3 +1039,12 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   pointer and a click landed on somebody else. New ones come in front, the rest stay where they were (`friends::in_order`, 2026-12-28).
 - **A name inside a translated sentence is one `StyledText` with a highlight** (`friends::named`), never three divs in a row: those cannot
   wrap together, and each of them was cut short on its own (2026-12-28).
+- **Space from one scale: 4, 8, 12, 16, 24, and one left edge.** The first Friends dialogs had 16 px round them, rows with paddings of their
+  own and five different gaps, and read as cramped and crooked. Now a dialog is 24 round and 24 between its groups, 8 to 12 inside one;
+  everything starts at the title's left edge, and a row whose wash needs room takes it outside (`mx(px(-8.))`). (2026-12-28)
+- **One value, one control.** A code with Show, Copy and Save to a file under it was three buttons for one job: now it is one box, a click
+  uncovers it and its one button copies (`settings/friends.rs`). Ask what each button is for before adding the second. (2026-12-28)
+- **Emoji are pictures, never line icons.** A HugeIcons heart or laughing face beside text reads as a control. The five reactions are
+  Fluent Emoji PNGs in `assets/emoji`, 48 px for a drawn 18 to 24 (`friends::emoji`), the same on every system. (2026-12-28)
+- **Cards of one page share one grid.** Columns come from the page's width and one smallest card (`FriendsPage::grid`), so a section with one
+  card is not a card across the whole window. (2026-12-28)

@@ -10,6 +10,7 @@ mod contributing;
 pub(super) use contributing::compact as compact_count;
 mod data;
 mod discord;
+mod friends;
 mod general;
 mod hotkeys;
 mod playback;
@@ -64,6 +65,7 @@ pub(super) enum Tab {
     Discord,
     Scrobbling,
     Hotkeys,
+    Friends,
     Devices,
     Contributing,
     Data,
@@ -71,13 +73,14 @@ pub(super) enum Tab {
 }
 
 impl Tab {
-    const ALL: [Tab; 10] = [
+    const ALL: [Tab; 11] = [
         Tab::General,
         Tab::Themes,
         Tab::Playback,
         Tab::Discord,
         Tab::Scrobbling,
         Tab::Hotkeys,
+        Tab::Friends,
         Tab::Devices,
         Tab::Contributing,
         Tab::Data,
@@ -93,6 +96,7 @@ impl Tab {
             Tab::Discord => "discord",
             Tab::Scrobbling => "scrobbling",
             Tab::Hotkeys => "hotkeys",
+            Tab::Friends => "friends",
             Tab::Devices => "devices",
             Tab::Contributing => "contributing",
             Tab::Data => "data",
@@ -108,6 +112,7 @@ impl Tab {
             Tab::Discord => "DiscordIcon",
             Tab::Scrobbling => "LastFmIcon",
             Tab::Hotkeys => "KeyboardIcon",
+            Tab::Friends => "UserMultiple02Icon",
             Tab::Devices => "ComputerPhoneSyncIcon",
             Tab::Contributing => "MicVocalIcon",
             Tab::Data => "Database02Icon",
@@ -216,6 +221,8 @@ pub(super) struct Settings {
     scrob: scrobbling::Scrobbling,
     /// Playback: the fields of the listener's own AI, for translated lyrics.
     translator: translate::Form,
+    /// Friends: the devices and the blocked, and the codes being shown.
+    friends: friends::Account,
     /// Contributing: the account and lists, kept while the dialog is open.
     contrib: Option<Entity<contributing::Contributing>>,
     /// Devices: the link's page, kept while the dialog is open.
@@ -270,6 +277,8 @@ impl Settings {
             cx.observe_global_in::<super::linked::Arrived>(window, |this, window, cx| {
                 this.follow_look(window, cx)
             }),
+            // The profile, made, edited or gone.
+            cx.observe(&super::friends::model(cx), |_, _, cx| cx.notify()),
             // A hotkey's status, a press lighting its row, a recording.
             cx.observe(&super::hotkeys::entity(cx), |_, _, cx| cx.notify()),
             // A recording left running when the dialog goes keeps the keys let go: give them back.
@@ -311,6 +320,7 @@ impl Settings {
             open_select: None,
             scrob,
             translator,
+            friends: Default::default(),
             contrib: None,
             devices: None,
             _subs: subs,
@@ -397,6 +407,7 @@ impl Settings {
         match self.tab {
             Tab::Data => self.measure(cx),
             Tab::Scrobbling => self.scrob_opened(window, cx),
+            Tab::Friends => self.friends_opened(cx),
             _ => {}
         }
     }
@@ -641,6 +652,7 @@ impl Settings {
             Tab::Discord => self.discord(window, cx),
             Tab::Scrobbling => self.scrobbling(window, cx),
             Tab::Hotkeys => self.hotkeys(window, cx),
+            Tab::Friends => self.friends(cx),
             Tab::Contributing => {
                 let c = self.contrib.get_or_insert_with(|| {
                     let st = self.state.clone();

@@ -66,7 +66,7 @@ impl Link {
             Link::Home => "Home01Icon",
             Link::Search => "Search01Icon",
             Link::Library => "LibraryIcon",
-            Link::Friends => "UserMultipleIcon",
+            Link::Friends => "UserMultiple02Icon",
             Link::History => "HistoryIcon",
             Link::Stats => "Chart02Icon",
             Link::Settings => "Settings01Icon",

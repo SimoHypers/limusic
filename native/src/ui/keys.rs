@@ -407,6 +407,7 @@ fn shortcut(k: &Keystroke, typing: bool, owned: bool, playing: bool) -> Option<S
 pub(super) fn init(shell: WeakEntity<Shell>, cx: &mut App) -> gpui::Subscription {
     cx.intercept_keystrokes(move |ev, window, cx| {
         let Some(shell) = shell.upgrade() else { return };
+        super::nav::state(cx).friends.used();
         // It may open another page, which the last one's flick must not scroll.
         super::motion::stop_coast();
         // Settings › Hotkeys is recording a combination: every key is for it.
