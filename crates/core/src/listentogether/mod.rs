@@ -144,7 +144,9 @@ struct Inner {
     /// host change.
     allow_guests: bool,
     /// Host: people invited by name, who come in without being asked about. Each name lets one
-    /// person in, for as long as an invite is good.
+    /// person into this room, for as long as an invite is good.
+    // shortcut: a name is no proof. Whoever has the room's code and takes the name first gets in; a
+    // ticket in the join message when the sync server's protocol is next extended.
     expected: Vec<(String, std::time::Instant)>,
     /// The room's flag: the host lets guests control it. What a guest's controls go by.
     guest_control: bool,
@@ -193,6 +195,7 @@ impl Inner {
         self.current_track = None;
         self.queue.clear();
         self.pending_joins.clear();
+        self.expected.clear();
         self.suggestions.clear();
         self.guest_control = false;
         self.outbound = None;
@@ -1172,6 +1175,9 @@ mod tests {
         h.role = Role::Guest;
         h.expected.push(("Noor".into(), std::time::Instant::now()));
         assert_eq!(h.join_request("d", "Noor"), Join::Ask);
+        h.reset_room();
+        h.role = Role::Host;
+        assert_eq!(h.join_request("e", "Noor"), Join::Ask, "that was another room");
     }
 
     /// A guest's own setting is not theirs to apply until they hold the host role.

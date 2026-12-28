@@ -529,27 +529,30 @@ async fn send(State(app): State<Arc<App>>, who: Who, body: Bytes) -> Res<Respons
         ItemKind::Knock => ("room", 60),
         ItemKind::Friend | ItemKind::Unknown => return Err(BAD),
     };
-    let mut ids = Vec::new();
-    for to in &s.to {
-        let mut item = item.clone();
-        {
-            let db = app.db();
+    // Everybody gets it or nobody does: an answer that is an error names nothing to take back.
+    let mut all = Vec::new();
+    {
+        let db = app.db();
+        for to in &s.to {
             if store::friend(&db, &who.id, to)?.is_none() {
                 continue;
             }
-            if !app.allow(what, &who.id, max, store::DAY) {
-                return Err(SLOW_DOWN);
+            if s.kind == ItemKind::Song && store::waiting_songs(&db, to, &who.id)? >= WAITING_MAX {
+                return Err(Fail(StatusCode::TOO_MANY_REQUESTS, "waiting"));
             }
-            if matches!(s.kind, ItemKind::Room | ItemKind::Knock) {
-                item.id = store::new_id();
-            } else {
-                if s.kind == ItemKind::Song
-                    && store::waiting_songs(&db, to, &who.id)? >= WAITING_MAX
-                {
-                    return Err(Fail(StatusCode::TOO_MANY_REQUESTS, "waiting"));
-                }
-                item = store::put_item(&db, to, item)?;
-            }
+            all.push(to);
+        }
+    }
+    if !all.iter().all(|_| app.allow(what, &who.id, max, store::DAY)) {
+        return Err(SLOW_DOWN);
+    }
+    let mut ids = Vec::new();
+    for to in all {
+        let mut item = item.clone();
+        if matches!(s.kind, ItemKind::Room | ItemKind::Knock) {
+            item.id = store::new_id();
+        } else {
+            item = store::put_item(&app.db(), to, item)?;
         }
         ids.push(item.id.clone());
         let mut live = app.live();

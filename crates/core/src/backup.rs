@@ -637,7 +637,11 @@ pub fn restore(db: &Db, b: &Backup, kinds: &[String]) -> Result<Restored, String
             write_settings(conn, &only(c, |k| CONNECTION_KEYS.contains(&k)))?;
         }
         if let Some(cr) = b.credentials.as_ref().filter(|_| want("credentials")) {
-            for key in CREDENTIAL_KEYS {
+            // A file without a friends profile leaves the one here: its key is the only way in, where
+            // every other account can be signed in to again. One with a profile takes the old list too.
+            let friends = cr.values.contains_key(crate::friends::SETTING);
+            let old = CREDENTIAL_KEYS.into_iter().filter(|k| *k != crate::friends::SETTING);
+            for key in old.chain(crate::friends::KEYS.into_iter().filter(|_| friends)) {
                 conn.execute("DELETE FROM settings WHERE key = ?1", [key])?;
             }
             write_settings(conn, &only(&cr.values, |k| CREDENTIAL_KEYS.contains(&k)))?;
@@ -817,6 +821,26 @@ mod tests {
         for key in [crate::friends::SETTING, crate::friends::CACHE] {
             assert!(!is_preference(key) && !CONNECTION_KEYS.contains(&key), "{key}");
         }
+    }
+
+    #[test]
+    fn a_restore_never_mixes_two_friends_profiles_or_loses_the_only_key() {
+        let there = db();
+        let creds = ["credentials".to_owned()];
+        let without = export(&there, &creds, None).unwrap();
+        there.set_setting(crate::friends::SETTING, "theirs");
+        let with = export(&there, &creds, None).unwrap();
+        let here = db();
+        for key in crate::friends::KEYS {
+            here.set_setting(key, "ours");
+        }
+        restore(&here, &without, &creds).unwrap();
+        assert!(crate::friends::KEYS
+            .iter()
+            .all(|k| here.get_setting(k).as_deref() == Some("ours")));
+        restore(&here, &with, &creds).unwrap();
+        let now = crate::friends::KEYS.map(|k| here.get_setting(k));
+        assert_eq!(now, [Some("theirs".into()), None, None]);
     }
 
     #[test]

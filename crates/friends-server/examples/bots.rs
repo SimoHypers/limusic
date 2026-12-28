@@ -51,7 +51,7 @@ async fn ask(path: &str, key: &str, body: Value) -> Result<Value, Err> {
 }
 
 async fn call(way: reqwest::Method, path: &str, key: &str, body: Value) -> Result<Value, Err> {
-    // An address of its own each: the server allows five new profiles an hour from one.
+    // An address of its own each: the server allows ten new profiles a day from one.
     let ip = rand::random::<[u8; 4]>().map(|b| b.to_string()).join(".");
     let r = reqwest::Client::new()
         .request(way, format!("{}{path}", server()))

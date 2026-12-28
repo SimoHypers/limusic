@@ -230,6 +230,29 @@ fn the_cache_has_friends_and_no_songs() {
     assert!(s.view().items.is_empty());
 }
 
+/// Signed out of one profile and into another while a request is on its way: what comes back is not
+/// written into the new one.
+#[test]
+fn an_answer_for_a_profile_that_left_is_dropped() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let dir = tempfile::tempdir().unwrap();
+    crate::rt::block_on(async {
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let s = session(dir.path(), &format!("http://{}", server.local_addr().unwrap()));
+        s.lock().account = Some(Account { key: "old".into(), recovery: None });
+        let asks = s.clone();
+        let answer = crate::rt::spawn(async move { asks.new_recovery().await });
+        let (mut c, _) = server.accept().await.unwrap();
+        c.read(&mut [0; 1024]).await.unwrap();
+        s.forget_account(false);
+        s.lock().account = Some(Account { key: "new".into(), recovery: None });
+        let said = b"HTTP/1.1 200 OK\r\ncontent-length: 18\r\n\r\n{\"recovery\":\"OLD\"}";
+        c.write_all(said).await.unwrap();
+        assert_eq!(answer.await.unwrap().unwrap_err(), "signed_out");
+        assert_eq!(s.recovery(), None);
+    });
+}
+
 /// Two desktops and a real server on this machine:
 /// `PORT=8092 DB_PATH=/tmp/f.db limusic-friends`, then
 /// `LIMUSIC_FRIENDS_SERVER=http://127.0.0.1:8092 cargo test -p limusic-core --lib friends -- --ignored`.

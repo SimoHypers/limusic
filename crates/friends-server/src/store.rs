@@ -13,7 +13,8 @@ const ITEM_SECS: i64 = 14 * DAY;
 const REPORT_SECS: i64 = 90 * DAY;
 /// Unseen for this many days, a person or a device is gone.
 const UNSEEN_DAYS: i64 = 365;
-/// This many people reporting a name or a picture hide it until it is changed.
+/// This many people reporting somebody hide the name until it is changed, and the picture until that
+/// is.
 const REPORTS_HIDE: i64 = 3;
 
 /// Each entry moves the schema one version up (`PRAGMA user_version`). Append, never edit.
@@ -26,7 +27,7 @@ CREATE TABLE people (
     cover    TEXT,
     photo    TEXT,                    -- photos.id
     sharing  INTEGER NOT NULL DEFAULT 1,
-    hidden   INTEGER NOT NULL DEFAULT 0,  -- reported: shown without name and face until changed
+    hidden   INTEGER NOT NULL DEFAULT 0,  -- reported: 1 the name, 2 the picture, until each is changed
     recovery BLOB NOT NULL UNIQUE,    -- SHA-256
     made_day INTEGER NOT NULL,
     seen_day INTEGER NOT NULL
@@ -147,11 +148,13 @@ fn day(now: i64) -> i64 {
 
 /// `name, tint, cover, photo, hidden` from column `i` on, as friends see them.
 fn seen_as(r: &Row, i: usize) -> Result<(String, Face)> {
-    if r.get(i + 4)? {
-        return Ok(("Friend".into(), Face::default()));
+    let hidden: u8 = r.get(i + 4)?;
+    let name = if hidden & 1 == 0 { r.get(i)? } else { "Friend".into() };
+    let mut face = Face { tint: r.get(i + 1)?, ..Face::default() };
+    if hidden & 2 == 0 {
+        (face.cover, face.photo) = (r.get(i + 2)?, r.get(i + 3)?);
     }
-    let face = Face { tint: r.get(i + 1)?, cover: r.get(i + 2)?, photo: r.get(i + 3)? };
-    Ok((r.get(i)?, face))
+    Ok((name, face))
 }
 
 // --- People -----------------------------------------------------------------------------------
@@ -247,25 +250,28 @@ pub fn set_note(conn: &Connection, id: &str, note: &str) -> Result<()> {
     Ok(())
 }
 
-/// A new name or face ends what was reported about the old one.
-fn changed(conn: &Connection, id: &str) -> Result<()> {
-    conn.execute("UPDATE people SET hidden = 0 WHERE id = ?1", [id])?;
-    conn.execute("UPDATE reports SET live = 0 WHERE person = ?1", [id])?;
+/// A name or a picture that really is another one ends what was reported.
+fn changed(conn: &Connection, id: &str, rows: usize) -> Result<()> {
+    if rows > 0 {
+        conn.execute("UPDATE reports SET live = 0 WHERE person = ?1", [id])?;
+    }
     Ok(())
 }
 
 pub fn set_name(conn: &Connection, id: &str, name: &str) -> Result<()> {
-    conn.execute("UPDATE people SET name = ?2 WHERE id = ?1", (id, name))?;
-    changed(conn, id)
+    let sql = "UPDATE people SET name = ?2, hidden = hidden & 2 WHERE id = ?1 AND name <> ?2";
+    changed(conn, id, conn.execute(sql, (id, name))?)
 }
 
 pub fn set_face(conn: &Connection, id: &str, face: &Face) -> Result<()> {
-    conn.execute(
-        "UPDATE people SET tint = ?2, cover = ?3, photo = NULL WHERE id = ?1",
-        params![id, face.tint, face.cover],
+    conn.execute("UPDATE people SET tint = ?2 WHERE id = ?1", (id, face.tint))?;
+    let rows = conn.execute(
+        "UPDATE people SET cover = ?2, photo = NULL, hidden = hidden & 1
+         WHERE id = ?1 AND (photo IS NOT NULL OR cover IS NOT ?2)",
+        (id, &face.cover),
     )?;
     conn.execute("DELETE FROM photos WHERE person = ?1", [id])?;
-    changed(conn, id)
+    changed(conn, id, rows)
 }
 
 pub fn set_photo(conn: &mut Connection, id: &str, jpeg: &[u8]) -> Result<()> {
@@ -276,8 +282,9 @@ pub fn set_photo(conn: &mut Connection, id: &str, jpeg: &[u8]) -> Result<()> {
          ON CONFLICT(person) DO UPDATE SET id = excluded.id, jpeg = excluded.jpeg",
         params![id, photo, jpeg],
     )?;
-    tx.execute("UPDATE people SET photo = ?2, cover = NULL WHERE id = ?1", (id, &photo))?;
-    changed(&tx, id)?;
+    let sql = "UPDATE people SET photo = ?2, cover = NULL, hidden = hidden & 1 WHERE id = ?1";
+    let rows = tx.execute(sql, (id, &photo))?;
+    changed(&tx, id, rows)?;
     tx.commit()
 }
 
@@ -420,11 +427,11 @@ pub fn report(conn: &Connection, person: &str, reporter: &str, now: i64) -> Resu
         conn.query_row("SELECT COUNT(*) FROM reports WHERE person = ?1 AND live", [person], |r| {
             r.get(0)
         })?;
-    Ok(n >= REPORTS_HIDE
-        && conn.execute(
-            "UPDATE people SET hidden = 1, note = '' WHERE id = ?1 AND NOT hidden",
-            [person],
-        )? > 0)
+    // A person without a picture has only a name to hide.
+    let all = "iif(photo IS NULL AND cover IS NULL, 1, 3)";
+    let sql =
+        format!("UPDATE people SET hidden = {all}, note = '' WHERE id = ?1 AND hidden <> {all}");
+    Ok(n >= REPORTS_HIDE && conn.execute(&sql, [person])? > 0)
 }
 
 // --- Links ------------------------------------------------------------------------------------

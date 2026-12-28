@@ -389,6 +389,11 @@ async fn sent_songs_wait_and_can_be_taken_back() {
         sam.send(&maya, json!({ "kind": "song", "track": track(B) })).await.1["error"],
         "waiting"
     );
+    // To several: nobody gets what one of them has no room for.
+    eve.befriend(&sam).await;
+    let both = json!({ "to": [eve.me.id, maya.me.id], "kind": "song", "track": track(B) });
+    assert_eq!(sam.ask(Method::POST, "/v1/send", both).await.1["error"], "waiting");
+    assert!(eve.come().await.2.iter().all(|i| i.kind != ItemKind::Song));
 
     let mut items = maya.come().await.2;
     at_maya.quiet_after_me().await;
@@ -490,9 +495,11 @@ async fn a_picture_is_seen_by_friends_and_through_the_link() {
 }
 
 #[tokio::test]
-async fn three_reports_hide_a_name_until_it_changes() {
+async fn three_reports_hide_a_name_and_a_picture_until_each_changes() {
     let s = server().await;
     let rude = s.person("Rude").await;
+    let cover = |n: u8| json!({ "tint": 3, "cover": format!("https://i.ytimg.com/{n}") });
+    rude.ask(Method::PATCH, "/v1/me", json!({ "face": cover(1) })).await;
     let code = rude.code().await;
     let mut others = Vec::new();
     for i in 0..3 {
@@ -505,10 +512,20 @@ async fn three_reports_hide_a_name_until_it_changes() {
         assert_eq!(p.come().await.1[0].name, "Rude", "{}", named(p));
         p.ask(Method::POST, "/v1/reports", json!({ "id": rude.me.id })).await;
     }
-    assert_eq!(others[0].come().await.1[0].name, "Friend");
+    let seen = || async {
+        let f = others[0].come().await.1.remove(0);
+        (f.name, f.face.cover.is_some())
+    };
+    assert_eq!(seen().await, ("Friend".into(), false));
     assert!(admin::act(&s.app.db(), &["reports"]).unwrap().unwrap().contains("Rude"));
+    // The same again is no change, and neither is another colour.
+    let same = json!({ "name": "Rude", "face": { "tint": 5, "cover": "https://i.ytimg.com/1" } });
+    rude.ask(Method::PATCH, "/v1/me", same).await;
+    assert_eq!(seen().await, ("Friend".into(), false));
     rude.ask(Method::PATCH, "/v1/me", json!({ "name": "Kind" })).await;
-    assert_eq!(others[0].come().await.1[0].name, "Kind");
+    assert_eq!(seen().await, ("Kind".into(), false));
+    rude.ask(Method::PATCH, "/v1/me", json!({ "face": cover(2) })).await;
+    assert_eq!(seen().await, ("Kind".into(), true));
     // One of the three again is one report, not a third.
     others[0].ask(Method::POST, "/v1/reports", json!({ "id": rude.me.id })).await;
     assert_eq!(others[0].come().await.1[0].name, "Kind");
@@ -680,6 +697,15 @@ async fn full_unknown_messages_and_the_yearly_sweep() {
         panic!()
     };
     assert_eq!((reason.as_str(), retry_after_s), ("full", 300));
+    // One person cannot take the room everybody has: the oldest socket makes way.
+    let s = server().await;
+    let sam = s.person("Sam").await;
+    let mut socks = Vec::new();
+    for _ in 0..11 {
+        socks.push(sam.come().await.0);
+    }
+    assert!(!matches!(socks[0].0.next().await, Some(Ok(Message::Text(_)))));
+    socks[1].quiet().await;
     store::sweep(&mut s.app.db(), now_secs() + 364 * store::DAY).unwrap();
     assert_eq!(sam.ask(Method::GET, "/v1/me/devices", Value::Null).await.0, StatusCode::OK);
     store::sweep(&mut s.app.db(), now_secs() + 367 * store::DAY).unwrap();

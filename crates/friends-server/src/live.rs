@@ -20,7 +20,10 @@ const KEEP_SECS: i64 = 90;
 const KEEP_LAST_SECS: i64 = store::DAY;
 /// Messages an app may be behind before its socket closes and it starts over from a fresh `state`.
 const QUEUE: usize = 64;
-/// Apps ping every 50 s.
+/// More devices than anybody has: past it the oldest socket goes, so one person cannot take the room
+/// everybody shares.
+const SOCKETS: usize = 10;
+/// Apps ping every 45 s.
 const SILENCE: Duration = Duration::from_secs(150);
 const HELLO: Duration = Duration::from_secs(15);
 
@@ -365,6 +368,9 @@ async fn join(app: &App, ws: &mut WebSocket, key: &str, idle: bool) -> Option<Jo
             live.next += 1;
             let id = live.next;
             let p = live.people.entry(person.clone()).or_default();
+            if p.socks.len() >= SOCKETS {
+                p.socks.remove(0);
+            }
             p.socks.push(Sock { id, session: session.clone(), idle, tx: tx.clone() });
             p.left_at = None;
             p.mood = mood;

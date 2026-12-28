@@ -67,7 +67,7 @@ export default function Privacy() {
           </table>
           <p>
             You can delete your profile whenever you like, in Settings under Friends, and all of it goes at once. The
-            daily backups leave out the songs you sent, and are a week old at most.
+            daily backups never have the songs you sent or a picture you uploaded, and each is deleted after a week.
           </p>
         </Part>
 

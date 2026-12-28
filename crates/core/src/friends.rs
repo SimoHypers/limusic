@@ -42,6 +42,8 @@ pub(crate) const SETTING: &str = "friends";
 pub(crate) const CACHE: &str = "friends_cache";
 /// When the newest thing the user has seen arrived, on the server's clock.
 const SEEN: &str = "friends_seen";
+/// Every row a profile has here. They come and go together.
+pub(crate) const KEYS: [&str; 3] = [SETTING, CACHE, SEEN];
 
 /// This much of a song has to be heard before friends see it.
 const COUNTS: Duration = Duration::from_secs(20);
@@ -513,6 +515,18 @@ impl FriendsSession {
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
     {
+        // Another profile may have signed in while this one was still connecting: `out` is theirs.
+        let (tx, mut out) = mpsc::unbounded_channel();
+        let ours = |i: &mut Inner, to| {
+            let ours = self.gen.load(Ordering::SeqCst) == gen;
+            if ours {
+                i.out = to;
+            }
+            ours
+        };
+        if !ours(&mut self.lock(), Some(tx)) {
+            return (End::Dropped, false);
+        }
         let (mut say, mut hear) = ws.split();
         let line = |m: &ClientMessage| {
             Message::Text(serde_json::to_string(m).expect("a message serializes"))
@@ -523,8 +537,6 @@ impl FriendsSession {
         if say.send(line(&hello)).await.is_err() {
             return (End::Dropped, false);
         }
-        let (tx, mut out) = mpsc::unbounded_channel();
-        self.lock().out = Some(tx);
         let mut worked = false;
         let mut ping = tokio::time::interval(PING);
         let mut heard = tokio::time::Instant::now();
@@ -579,7 +591,7 @@ impl FriendsSession {
                 }
             }
         };
-        self.lock().out = None;
+        ours(&mut self.lock(), None);
         (end, worked)
     }
 
@@ -696,7 +708,22 @@ impl FriendsSession {
         body: impl Serialize,
     ) -> Res<T> {
         let body = serde_json::to_string(&body).map_err(|e| e.to_string())?;
-        self.ask(m, path, body.into()).await?.json().await.map_err(|_| "internal".into())
+        self.read(m, path, body.into()).await
+    }
+
+    async fn read<T: serde::de::DeserializeOwned>(
+        &self,
+        m: Method,
+        path: &str,
+        body: reqwest::Body,
+    ) -> Res<T> {
+        let gen = self.gen.load(Ordering::SeqCst);
+        let answer = self.ask(m, path, body).await?.json().await.map_err(|_| "internal")?;
+        // About a profile that was signed out meanwhile: none of it belongs in the one here now.
+        if self.gen.load(Ordering::SeqCst) != gen {
+            return Err("signed_out".into());
+        }
+        Ok(answer)
     }
 
     // --- The profile --------------------------------------------------------------------------
@@ -782,7 +809,8 @@ impl FriendsSession {
         done
     }
 
-    /// Whether friends see what plays here. Turned off it holds from this moment, server or not.
+    /// Whether friends see what plays here. Off, nothing is said from this moment on; should the
+    /// server not hear of it, the switch goes back on with the error, and says what is true.
     pub async fn set_sharing(&self, on: bool) -> Res<()> {
         self.show(|me| me.sharing = on, Profile { sharing: Some(on), ..Profile::default() }).await
     }
@@ -800,8 +828,7 @@ impl FriendsSession {
     }
 
     pub async fn set_photo(self: &Arc<Self>, jpeg: Vec<u8>) -> Res<()> {
-        let r = self.ask(Method::PUT, "/v1/me/photo", jpeg.clone().into()).await?;
-        let me: Me = r.json().await.map_err(|_| "internal".to_string())?;
+        let me: Me = self.read(Method::PUT, "/v1/me/photo", jpeg.clone().into()).await?;
         if let Some(path) = self.photo(&me.face, false) {
             let _ = std::fs::create_dir_all(&self.photos);
             let _ = std::fs::write(path, jpeg);
@@ -859,7 +886,7 @@ impl FriendsSession {
 
     fn forget_account(&self, signed_out: bool) {
         self.gen.fetch_add(1, Ordering::SeqCst);
-        for key in [SETTING, CACHE, SEEN] {
+        for key in KEYS {
             self.db.delete_setting(key);
         }
         let _ = std::fs::remove_dir_all(&self.photos);
