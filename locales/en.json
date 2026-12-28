@@ -1112,7 +1112,7 @@
 		},
 		"themes": {
 			"keep_track_menu_open": "Keep track menu open after quick actions",
-			"keep_track_menu_open_hint": "Like, Play next, and Add to queue leave the menu open. Click outside or press Escape to close it.",
+			"keep_track_menu_open_hint": "Like, Play next, and Add to queue leave the menu open. Click outside or press Escape to close it. Choosing a playlist from the submenu closes the menu. Use Save to playlist to select several playlists.",
 			"interface_font": "Interface font",
 			"load_font_file": "Load font from file",
 			"primary_color": "Primary Accent",
