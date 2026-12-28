@@ -190,8 +190,11 @@ impl RenderOnce for Radio {
             .clone()
             .or_else(|| self.label.as_ref().map(|label| label.get_text(cx)));
 
+        let material = cx.theme().material;
         let (border_color, bg) = if checked {
             (cx.theme().primary, cx.theme().primary)
+        } else if let Some(outline) = material {
+            (outline, gpui::transparent_black())
         } else {
             (cx.theme().input, cx.theme().input.opacity(0.5))
         };
@@ -200,6 +203,10 @@ impl RenderOnce for Radio {
         } else {
             (border_color, bg)
         };
+        let m3_dot = material.map(|_| {
+            crate::material::spring_fast((self.id.clone(), "m3-radio"), checked, window, cx)
+                .clamp(0., 1.15)
+        });
 
         self.base
             .id(self.id.clone())
@@ -237,16 +244,34 @@ impl RenderOnce for Radio {
                     .when(has_content, |this| this.mt(indicator_size * 0.125))
                     .flex_shrink_0()
                     .rounded_full_style(cx)
-                    .border_1()
-                    .border_color(border_color)
-                    .map(|this| match self.checked {
-                        false => this.bg(cx.theme().input_background()),
-                        true if disabled => this.bg(bg),
-                        true => this.bg(cx.theme().tokens.primary),
-                    })
-                    .child(checkbox_check_icon(
-                        self.id, self.size, checked, disabled, window, cx,
-                    )),
+                    .map(|this| match m3_dot {
+                        Some(dot_t) => this
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .border_2()
+                            .border_color(border_color)
+                            .bg(gpui::transparent_black())
+                            .when(dot_t > 0.01, |this| {
+                                this.child(
+                                    div()
+                                        .size(indicator_size * (0.5 * dot_t))
+                                        .rounded_full()
+                                        .bg(border_color),
+                                )
+                            }),
+                        None => this
+                            .border_1()
+                            .border_color(border_color)
+                            .map(|this| match self.checked {
+                                false => this.bg(cx.theme().input_background()),
+                                true if disabled => this.bg(bg),
+                                true => this.bg(cx.theme().tokens.primary),
+                            })
+                            .child(checkbox_check_icon(
+                                self.id, self.size, checked, disabled, window, cx,
+                            )),
+                    }),
             )
             .when(!self.children.is_empty() || self.label.is_some(), |this| {
                 this.child(

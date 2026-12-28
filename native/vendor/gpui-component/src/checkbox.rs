@@ -246,14 +246,15 @@ impl RenderOnce for Checkbox {
             .clone();
         let is_focused = focus_handle.is_focused(window);
 
-        let unchecked_border = cx.theme().input;
+        let material = cx.theme().material;
+        let unchecked_border = material.unwrap_or(cx.theme().input);
         let checked_color = cx.theme().primary;
         let disabled_indicator_color = if checked {
             checked_color.opacity(0.5)
         } else {
             unchecked_border.opacity(0.5)
         };
-        let radius = cx.theme().radius.min(px(4.));
+        let radius = if material.is_some() { px(2.) } else { cx.theme().radius.min(px(4.)) };
         let disabled_text_color = cx.theme().muted_foreground;
         let instance_style = self.style.clone();
         base.role(self.role)
@@ -301,11 +302,15 @@ impl RenderOnce for Checkbox {
                     // Center on the first 1.25em line, including when the label wraps.
                     .when(has_content, |this| this.mt(indicator_size * 0.125))
                     .flex_shrink_0()
-                    .border_1()
+                    .map(|this| if material.is_some() { this.border_2() } else { this.border_1() })
                     .rounded(radius)
                     .when(!checked, |this| {
-                        this.bg(cx.theme().input_background())
-                            .when(!self.disabled, |this| this.border_color(unchecked_border))
+                        this.bg(if material.is_some() {
+                            gpui::transparent_black()
+                        } else {
+                            cx.theme().input_background()
+                        })
+                        .when(!self.disabled, |this| this.border_color(unchecked_border))
                     })
                     .styles(|styles| {
                         styles

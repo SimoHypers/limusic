@@ -198,6 +198,7 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
             ("settings.sections.theme", None, None),
             ("settings.themes.mode", Some("settings.themes.mode_hint"), None),
             ("settings.themes.match", Some("settings.themes.match_hint_any"), None),
+            ("settings.themes.material_scheme", Some("settings.themes.material_scheme_hint"), None),
         ],
     ),
     (

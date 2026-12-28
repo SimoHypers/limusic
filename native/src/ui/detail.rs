@@ -1693,17 +1693,11 @@ impl DetailPage {
         let description = a.description.clone();
         let songs = a.items.clone();
         let partial = a.continuation.is_some();
-        let controls = div()
+        let material = theme::extra(cx).material;
+        let secondary_controls = div()
             .flex()
-            .flex_wrap()
             .items_center()
-            .gap_3()
-            .child(
-                // The web writes foreground on primary, dark on red in light themes: the theme's pair reads.
-                solid("play", "PlayIcon", t("player.play"), primary, on_primary, 24., cx)
-                    .disabled(none)
-                    .on_click(cx.listener(|this, _, _, cx| this.play(None, false, None, cx))),
-            )
+            .gap(if material { px(2.) } else { px(12.) })
             .child(shuffle_control(
                 self.queue_source(),
                 self.shuffle,
@@ -1711,6 +1705,7 @@ impl DetailPage {
                 none,
                 muted,
                 cx.entity().downgrade(),
+                cx,
             ))
             .child(
                 select::toggle_button(
@@ -1720,8 +1715,15 @@ impl DetailPage {
                     cx.entity().downgrade(),
                     cx,
                 )
-                .border_1()
-                .border_color(cx.theme().border)
+                .map(|b| {
+                    if material {
+                        let r = if self.selecting { px(20.) } else { px(8.) };
+                        b.custom(tonal_button_variant(self.selecting, cx))
+                            .squeeze_corners((r, r, r, r), px(8.))
+                    } else {
+                        b.border_1().border_color(cx.theme().border)
+                    }
+                })
                 .size(px(40.)),
             )
             .child(more_button("album-more", muted, cx, {
@@ -1737,6 +1739,18 @@ impl DetailPage {
                     )
                 }
             }));
+        let controls = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(if material { px(8.) } else { px(12.) })
+            .child(
+                // The web writes foreground on primary, dark on red in light themes: the theme's pair reads.
+                solid("play", "PlayIcon", t("player.play"), primary, on_primary, 24., cx)
+                    .disabled(none)
+                    .on_click(cx.listener(|this, _, _, cx| this.play(None, false, None, cx))),
+            )
+            .child(secondary_controls);
         let name = a.title.clone().unwrap_or_default();
         let size = title_size(title_width(&name, window), title_room(width, side), width);
         let head = div().min_w_0().child(title(name, size)).children(artist.map(|d| d.mt_3()));
@@ -1945,17 +1959,11 @@ impl DetailPage {
         let preparing = self.pending.is_some() || self.resorting;
         let play_off = none || preparing;
         let label = t(if preparing { "common.sorting" } else { "player.play" });
-        let controls = div()
+        let material = theme::extra(cx).material;
+        let secondary_controls = div()
             .flex()
-            .flex_wrap()
             .items_center()
-            .gap_3()
-            .child(
-                solid("play", "PlayIcon", label, primary, on_primary, 24., cx)
-                    .disabled(play_off)
-                    .when(play_off, |b| b.cursor_default())
-                    .on_click(cx.listener(|this, _, _, cx| this.play(None, false, None, cx))),
-            )
+            .gap(if material { px(2.) } else { px(12.) })
             .child(shuffle_control(
                 self.queue_source(),
                 self.shuffle,
@@ -1963,11 +1971,19 @@ impl DetailPage {
                 none,
                 muted,
                 cx.entity().downgrade(),
+                cx,
             ))
             .child(
                 select::toggle_button("playlist-select", self.selecting, none, this.clone(), cx)
-                    .border_1()
-                    .border_color(cx.theme().border)
+                    .map(|b| {
+                        if material {
+                            let r = if self.selecting { px(20.) } else { px(8.) };
+                            b.custom(tonal_button_variant(self.selecting, cx))
+                                .squeeze_corners((r, r, r, r), px(8.))
+                        } else {
+                            b.border_1().border_color(cx.theme().border)
+                        }
+                    })
                     .size(px(40.)),
             )
             .child(more_button("playlist-more", muted, cx, {
@@ -2035,6 +2051,18 @@ impl DetailPage {
                     }
                 }
             }));
+        let controls = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(if material { px(8.) } else { px(12.) })
+            .child(
+                solid("play", "PlayIcon", label, primary, on_primary, 24., cx)
+                    .disabled(play_off)
+                    .when(play_off, |b| b.cursor_default())
+                    .on_click(cx.listener(|this, _, _, cx| this.play(None, false, None, cx))),
+            )
+            .child(secondary_controls);
         let tools = div()
             .flex()
             .flex_wrap()
@@ -2283,12 +2311,18 @@ impl DetailPage {
             subtitle: fact(&a.subscribers),
             thumbnail: a.avatar.clone().or_else(|| a.thumbnail.clone()),
         };
+        let material = theme::extra(cx).material;
+        let play_hover = if material {
+            crate::m3::state_layer(primary, on_primary, crate::m3::STATE_HOVER)
+        } else {
+            bg.blend(primary.opacity(0.9))
+        };
         let play = button("artist-play")
             .custom(
                 ButtonCustomVariant::new(cx)
                     .color(clear)
                     .foreground(on_primary)
-                    .hover(bg.blend(primary.opacity(0.9)))
+                    .hover(play_hover)
                     .active(primary),
             )
             .bg(primary)
@@ -2296,6 +2330,7 @@ impl DetailPage {
             .with_size(px(24. / 0.75))
             .size(px(56.))
             .rounded_full()
+            .when(material, |b| b.squeeze(Some((px(28.), px(12.)))))
             .tooltip(t("player.play"))
             .disabled(none)
             .on_click(cx.listener(|this, _, _, cx| this.play_artist(false, cx)));
@@ -2323,9 +2358,16 @@ impl DetailPage {
             };
             let channel = a.channel_id.clone();
             button("artist-subscribe")
-                .custom(ghost(if on { primary } else { muted }, cx))
-                .border_1()
-                .border_color(border)
+                .map(|b| {
+                    if material {
+                        let rest = if on { px(12.) } else { px(20.) };
+                        b.custom(tonal_button_variant(on, cx)).squeeze(Some((rest, px(8.))))
+                    } else {
+                        b.custom(ghost(if on { primary } else { muted }, cx))
+                            .border_1()
+                            .border_color(border)
+                    }
+                })
                 .icon(Icon::new(Hi(if on { "FavouriteIconFill" } else { "FavouriteIcon" })))
                 .with_size(px(20. / 0.75))
                 .size(px(40.))
@@ -3428,6 +3470,17 @@ fn played(n: i64) -> String {
     }
 }
 
+fn tonal_button_variant(active: bool, cx: &App) -> ButtonCustomVariant {
+    let theme = cx.theme();
+    let (bg, fg) = if active {
+        (theme.secondary, theme.secondary_foreground)
+    } else {
+        (theme.muted, theme.foreground)
+    };
+    let hover = crate::m3::state_layer(bg, fg, crate::m3::STATE_HOVER);
+    ButtonCustomVariant::new(cx).color(bg).foreground(fg).hover(hover).active(hover)
+}
+
 /// A header's filled pill (`rounded-full px-* py-2.5 text-sm font-semibold hover:opacity-90`):
 /// `text` on `fill`, `pad` either side.
 pub(super) fn solid(
@@ -3440,10 +3493,15 @@ pub(super) fn solid(
     cx: &App,
 ) -> Button {
     let theme = cx.theme();
+    let hover = if theme::extra(cx).material {
+        crate::m3::state_layer(fill, text, crate::m3::STATE_HOVER)
+    } else {
+        theme.background.blend(fill.opacity(0.9))
+    };
     let variant = ButtonCustomVariant::new(cx)
         .color(theme.transparent)
         .foreground(text)
-        .hover(theme.background.blend(fill.opacity(0.9)))
+        .hover(hover)
         .active(fill);
     button(id)
         .custom(variant)
@@ -3463,10 +3521,21 @@ pub(super) fn more_button(
     cx: &App,
     menu: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
 ) -> impl IntoElement {
+    let material = theme::extra(cx).material;
+    let connected_end = matches!(id, "album-more" | "playlist-more");
     button(id)
-        .custom(ghost(muted, cx))
-        .border_1()
-        .border_color(cx.theme().border)
+        .map(|b| {
+            if material {
+                let b = b.custom(tonal_button_variant(false, cx));
+                if connected_end {
+                    b.squeeze_corners((px(8.), px(20.), px(20.), px(8.)), px(8.))
+                } else {
+                    b
+                }
+            } else {
+                b.custom(ghost(muted, cx)).border_1().border_color(cx.theme().border)
+            }
+        })
         .icon(Icon::new(Hi("MoreVerticalIcon")))
         .with_size(px(20. / 0.75))
         .size(px(40.))
@@ -3698,12 +3767,31 @@ fn shuffle_control(
     disabled: bool,
     muted: Hsla,
     page: WeakEntity<DetailPage>,
+    cx: &App,
 ) -> AnyElement {
     let offered = shuffle_offer(source.as_deref());
     let dynamic = now == Some(Shuffle::Dynamic);
     let lit = now.is_some_and(|mode| mode != Shuffle::Off);
-    let variant =
-        if lit { button("shuffle").primary().outline() } else { button("shuffle").outline() };
+    let material = theme::extra(cx).material;
+    let variant = if material {
+        let right_r = if lit { px(20.) } else { px(8.) };
+        button("shuffle")
+            .custom(tonal_button_variant(lit, cx))
+            .squeeze_corners((px(20.), right_r, right_r, px(20.)), px(8.))
+    } else if lit {
+        button("shuffle").primary().outline()
+    } else {
+        button("shuffle").outline()
+    };
+    let chevron_color = if material {
+        if lit {
+            cx.theme().secondary_foreground
+        } else {
+            cx.theme().foreground
+        }
+    } else {
+        muted
+    };
     let pill = variant
         .icon(Icon::new(Hi(if dynamic { "DynamicShuffleIcon" } else { "ShuffleIcon" })))
         .label(t("common.shuffle"))
@@ -3716,7 +3804,7 @@ fn shuffle_control(
         // the menu is out, as the player view's does in the bar.
         .when(offered, |pill| {
             let chevron = if open { "ArrowUp01Icon" } else { "ArrowDown01Icon" };
-            pill.child(Icon::new(Hi(chevron)).size(px(14.)).text_color(muted))
+            pill.child(Icon::new(Hi(chevron)).size(px(14.)).text_color(chevron_color))
         });
     if !offered {
         return pill

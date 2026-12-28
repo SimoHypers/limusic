@@ -244,6 +244,9 @@ pub struct Button {
     /// LIMUSIC: Material You's corners at rest and pressed (the app's D130), drawn only while its
     /// shapes are on: a press squeezes them.
     squeeze: Option<(Pixels, Pixels)>,
+    /// LIMUSIC: M3E connected button group asymmetric corners `(tl, tr, br, bl)` at rest and
+    /// uniform radius when pressed.
+    squeeze_corners: Option<((Pixels, Pixels, Pixels, Pixels), Pixels)>,
 }
 
 impl From<Button> for AnyElement {
@@ -298,6 +301,7 @@ impl Button {
             tab_index: 0,
             tab_stop: true,
             squeeze: None,
+            squeeze_corners: None,
         }
     }
 
@@ -350,6 +354,16 @@ impl Button {
     /// shape under Material too.
     pub fn squeeze(mut self, squeeze: Option<(Pixels, Pixels)>) -> Self {
         self.squeeze = squeeze;
+        self
+    }
+
+    /// LIMUSIC: M3E connected button group corners `(tl, tr, br, bl)` at rest and `pressed` on hold.
+    pub fn squeeze_corners(
+        mut self,
+        rest: (Pixels, Pixels, Pixels, Pixels),
+        pressed: Pixels,
+    ) -> Self {
+        self.squeeze_corners = Some((rest, pressed));
         self
     }
 
@@ -663,14 +677,28 @@ impl RenderOnce for Button {
             }
             s
         };
-        let squeeze = self.squeeze.filter(|_| cx.theme().material.is_some());
-        let press = squeeze
+        let is_material = cx.theme().material.is_some();
+        let squeeze_corners = self.squeeze_corners.filter(|_| is_material);
+        let squeeze = self.squeeze.filter(|_| is_material && squeeze_corners.is_none());
+        let has_squeeze = squeeze_corners.is_some() || squeeze.is_some();
+        let press = has_squeeze
+            .then_some(())
             .filter(|_| interactive && !disabled)
             .map(|_| crate::material::Press::new((self.id.clone(), "m3-press"), window, cx));
-        if let Some((rest, pressed)) = squeeze {
+        if let Some(((tl, tr, br, bl), pressed)) = squeeze_corners {
             let on = press.as_ref().is_some_and(|p| p.on);
-            let t = crate::material::ease((self.id.clone(), "m3-squeeze"), on, 260, window, cx);
-            instance_style = instance_style.rounded(rest + (pressed - rest) * t);
+            let t = crate::material::spring_fast((self.id.clone(), "m3-squeeze"), on, window, cx);
+            let mix = |r: Pixels| (r + (pressed - r) * t).max(gpui::px(0.));
+            instance_style = instance_style
+                .rounded_tl(mix(tl))
+                .rounded_tr(mix(tr))
+                .rounded_br(mix(br))
+                .rounded_bl(mix(bl));
+        } else if let Some((rest, pressed)) = squeeze {
+            let on = press.as_ref().is_some_and(|p| p.on);
+            let t = crate::material::spring_fast((self.id.clone(), "m3-squeeze"), on, window, cx);
+            instance_style =
+                instance_style.rounded((rest + (pressed - rest) * t).max(gpui::px(0.)));
         }
         let normal_style = m3(style.normal(self.outline, cx));
         let selected_style = m3(style.selected(self.outline, cx));
