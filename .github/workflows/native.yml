@@ -121,6 +121,17 @@ jobs:
       - name: AppImage self-check
         run: APPIMAGE_EXTRACT_AND_RUN=1 ./limusic-native-x86_64.AppImage --self-check
 
+      # The copy an update replaces leaves its folders, libmpv included, on the library path: they
+      # must not pass the check on a system without one (#1063).
+      - name: AppImage self-check without libmpv
+        run: |
+          old=$(mktemp -d /tmp/.mount_XXXXXX)
+          sudo mv /usr/lib/x86_64-linux-gnu/libmpv.so* "$old"
+          if LD_LIBRARY_PATH="$old" APPIMAGE_EXTRACT_AND_RUN=1 ./limusic-native-x86_64.AppImage --self-check; then
+            exit 1
+          fi
+          sudo mv "$old"/* /usr/lib/x86_64-linux-gnu/
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: limusic-native-linux

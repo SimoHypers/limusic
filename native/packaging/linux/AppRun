@@ -8,6 +8,20 @@ NEED_GLIBC=@GLIBC@
 HERE="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
 BIN="$HERE/usr/bin/limusic-native"
 
+# An update restarts the app from inside the copy it replaced, and that copy's folders stay on the
+# library path with its mount still open. The classic app brings its own libmpv, so a system without
+# one passed the check, lost the classic app and never started this one again (#1063).
+own=
+IFS=:
+for dir in $LD_LIBRARY_PATH; do
+  case "$dir" in
+    '' | */.mount_* | */appimage_extracted_*) ;;
+    *) own="$own${own:+:}$dir" ;;
+  esac
+done
+unset IFS
+if [ -n "$own" ]; then export LD_LIBRARY_PATH="$own"; else unset LD_LIBRARY_PATH; fi
+
 # Started straight away: checking first loads its 200-odd libraries twice, about 70 ms a launch.
 # Only the loader exits 127 (the app's own codes are 0, 1 and 101), so 127 means it never ran: a
 # library is missing. A glibc too old is a 1 from the loader, told apart by asking for its version.
