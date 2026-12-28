@@ -105,7 +105,7 @@ pub fn track_menu(
     };
     let mut menu = menu.min_w(px(240.));
     if !local {
-        menu = menu.item(strip(song, songs.clone(), cx)).separator();
+        menu = menu.item(strip(song, songs.clone())).separator();
     }
     menu = playlist_rows(menu, songs.clone(), window, cx).separator();
     // Not red: it only changes what plays next, and red is for what leaves your playlist (D125).
@@ -390,23 +390,39 @@ pub(super) fn square(url: &str) -> String {
 
 /// The menu's quick actions: like and dislike (lit when given), save to playlist (the picker, for
 /// every playlist at once) and share. Like and dislike rate the song the menu is for.
-fn strip(song: &SongItem, songs: Vec<SongItem>, cx: &App) -> PopupMenuItem {
-    let rating = super::rating::rating_of(song, cx);
-    let (liked, disliked) = (rating == Rating::Like, rating == Rating::Dislike);
-    let (s, s2) = (song.clone(), song.clone());
+fn strip(song: &SongItem, songs: Vec<SongItem>) -> PopupMenuItem {
     let share = super::share::ShareItem::from(song);
+    let song_to_like = song.clone();
+    let song_to_dislike = song.clone();
+    let like_state = song.clone();
+    let dislike_state = song.clone();
+
     PopupMenuItem::Strip(vec![
-        StripButton::new(
-            Hi(if liked { "ThumbsUpIconFill" } else { "ThumbsUpIcon" }),
-            t(if liked { "player.remove_from_liked" } else { "common.like" }),
-            liked,
-            move |_, _, cx| super::rating::toggle_like(&s, cx),
+        StripButton::dynamic(
+            move |cx| {
+                let liked = super::rating::rating_of(&like_state, cx) == Rating::Like;
+                let (icon_name, label_key) = if liked {
+                    ("ThumbsUpIconFill", "player.remove_from_liked")
+                } else {
+                    ("ThumbsUpIcon", "common.like")
+                };
+
+                (Icon::new(Hi(icon_name)), t(label_key).into(), liked)
+            },
+            move |_, _, cx| super::rating::toggle_like(&song_to_like, cx),
         ),
-        StripButton::new(
-            Hi(if disliked { "ThumbsDownIconFill" } else { "ThumbsDownIcon" }),
-            t(if disliked { "player.remove_dislike" } else { "common.dislike" }),
-            disliked,
-            move |_, _, cx| super::rating::toggle_dislike(&s2, cx),
+        StripButton::dynamic(
+            move |cx| {
+                let disliked = super::rating::rating_of(&dislike_state, cx) == Rating::Dislike;
+                let (icon_name, label_key) = if disliked {
+                    ("ThumbsDownIconFill", "player.remove_dislike")
+                } else {
+                    ("ThumbsDownIcon", "common.dislike")
+                };
+
+                (Icon::new(Hi(icon_name)), t(label_key).into(), disliked)
+            },
+            move |_, _, cx| super::rating::toggle_dislike(&song_to_dislike, cx),
         ),
         StripButton::new(Hi("PlayListAddIcon"), t("player.save_to_playlist"), false, {
             move |_, window, cx| super::picker::open_many(songs.clone(), false, window, cx)

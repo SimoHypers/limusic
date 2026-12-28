@@ -75,12 +75,12 @@ pub enum PopupMenuItem {
     Strip(Vec<StripButton>),
 }
 
+type StripAppearance = Box<dyn Fn(&App) -> (Icon, SharedString, bool)>;
+
 /// LIMUSIC: one button of a [`PopupMenuItem::Strip`]: an icon, the label its tooltip reads, and
 /// whether it is on (a like already given), which draws it in the primary colour.
 pub struct StripButton {
-    icon: Icon,
-    label: SharedString,
-    active: bool,
+    appearance: StripAppearance,
     handler: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
 }
 
@@ -91,10 +91,16 @@ impl StripButton {
         active: bool,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
+        let (icon, label) = (icon.into(), label.into());
+        Self::dynamic(move |_| (icon.clone(), label.clone(), active), handler)
+    }
+
+    pub fn dynamic(
+        appearance: impl Fn(&App) -> (Icon, SharedString, bool) + 'static,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
         Self {
-            icon: icon.into(),
-            label: label.into(),
-            active,
+            appearance: Box::new(appearance),
             handler: Rc::new(handler),
         }
     }
@@ -1564,7 +1570,8 @@ impl PopupMenu {
                         .w_full()
                         .gap_0p5()
                         .children(buttons.iter().enumerate().flat_map(|(b, button)| {
-                            let label = button.label.clone();
+                            let (icon, label, active) = (button.appearance)(cx);
+
                             let hairline = (b > 0).then(|| {
                                 div().w(px(1.)).h(px(14.)).flex_none().bg(rule).into_any_element()
                             });
@@ -1597,11 +1604,7 @@ impl PopupMenu {
                                     this.on_click(ix, event, window, cx)
                                 }))
                                 .child(
-                                    button
-                                        .icon
-                                        .clone()
-                                        .size(px(17.))
-                                        .text_color(if button.active { on } else { fg }),
+                                    icon.size(px(17.)).text_color(if active { on } else { fg }),
                                 )
                                 .into_any_element();
                             hairline.into_iter().chain([button])
