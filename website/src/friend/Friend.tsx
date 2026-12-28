@@ -114,7 +114,7 @@ export default function Friend() {
                 Get Limusic
               </a>
               <p className="mt-8 text-sm text-muted-foreground">
-                Didn't open? In Limusic, go to Friends and type this code:
+                Didn't open? In Limusic, open Friends at the top, choose Add friend and type this code:
               </p>
               <div className="mt-2 flex items-center gap-3">
                 <code className="font-mono text-xl font-semibold tracking-widest select-all">
@@ -132,7 +132,7 @@ export default function Friend() {
               <p className="mt-8 text-xs text-muted-foreground">
                 Needs Limusic 2.2 or newer.{' '}
                 <a href="../privacy/" className="underline underline-offset-4 hover:text-foreground">
-                  What Limusic keeps
+                  Privacy
                 </a>
               </p>
             </>

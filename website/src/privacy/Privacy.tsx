@@ -14,7 +14,7 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
 }
 
 const FRIENDS: [string, string][] = [
-  ['A random number for you, the name you typed, your picture or color, your status and the line under your name, and whether friends see what you play', 'Until you delete your profile, or a year without opening Limusic'],
+  ['What you picked: a nickname, a picture or color, a status and a line of text, and whether friends see what you play. A random number holds it together', 'Until you delete your profile, or a year without opening Limusic'],
   ['Who your friends are, and who you blocked', 'Until one of you removes the other, or you unblock them'],
   ['The devices you are signed in on, and the day each was last used', 'A year after the last use'],
   ['A scrambled copy of your recovery code, which cannot be turned back into it', 'Until you make a new one'],
@@ -45,13 +45,14 @@ export default function Privacy() {
 
         <Part title="Friends">
           <p>
-            Friends is off until you set it up. It never knows your Google account, your email or your YouTube name.
-            It is for people who are 16 or older.
+            Friends is optional. You pick a nickname and a picture, and your friends see those and the song you have
+            on. It has nothing to do with your Google account: the server never sees that, your email or your YouTube
+            name. It is for people who are 16 or older.
           </p>
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-border text-foreground">
-                <th className="py-2 pr-6 font-medium">What the server has</th>
+                <th className="py-2 pr-6 font-medium">What is stored</th>
                 <th className="py-2 font-medium">For how long</th>
               </tr>
             </thead>
@@ -65,14 +66,14 @@ export default function Privacy() {
             </tbody>
           </table>
           <p>
-            Deleting your profile, in Friends under Your profile, removes all of it at once. Backups are made daily,
-            leave out the songs you sent, and are a week old at most.
+            You can delete your profile whenever you like, in Settings under Friends, and all of it goes at once. The
+            daily backups leave out the songs you sent, and are a week old at most.
           </p>
         </Part>
 
         <Part title="Listen Together">
           <p>
-            A room exists only while people are in it: the name you typed, the room's code and its queue. Nothing is
+            A room exists only while people are in it: the name you picked, the room's code and its queue. Nothing is
             written down.
           </p>
         </Part>
@@ -85,8 +86,8 @@ export default function Privacy() {
 
         <Part title="Who else is involved">
           <p>
-            Our servers are rented from OVH. The traffic to them passes through Cloudflare, which could technically
-            read it. We sell nothing and show no ads.
+            Our servers are rented from OVH, and the traffic to them passes through Cloudflare, which keeps attacks
+            away. We sell nothing and show no ads.
           </p>
         </Part>
 
