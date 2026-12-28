@@ -295,13 +295,13 @@ fn two_desktops_and_a_server() {
 
         assert_eq!(maya.view().friends[0].status, Status::On);
         sam.set_note(" exam  week ").await.unwrap();
-        sam.set_status(Status::Quiet).await.unwrap();
+        sam.set_status(Status::Dnd).await.unwrap();
         let m = maya.clone();
         until(
             "a status and its line",
             Box::new(move || {
                 let f = &m.view().friends[0];
-                (f.status, f.note.as_str()) == (Status::Quiet, "exam week")
+                (f.status, f.note.as_str()) == (Status::Dnd, "exam week")
             }),
         )
         .await;

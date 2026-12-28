@@ -6,13 +6,16 @@ use std::rc::Rc;
 use gpui::{div, prelude::*, px, AnyElement, App, Div, FontWeight, Hsla, SharedString};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::tooltip::Tooltip;
-use gpui_component::ActiveTheme as _;
+use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
 use limusic_core::friends::{track_of, Friend, Item, ItemKind, Track, MARKS};
 
+use super::super::tracks::Hi;
 use super::super::widgets::{button, cover, ghost, icon, icon_button};
 use super::super::{bell, cards, motion, nav, stats};
-use super::status::{flick, line, rule, word, worn};
-use super::{act, emoji, listen_with, mark_name, model, named, part, react, send, song_of};
+use super::status::{flick, glyph, line, rule, word, worn};
+use super::{
+    act, body, emoji, fine, listen_with, mark_name, model, named, part, react, send, song_of,
+};
 use super::{show, Menu};
 use crate::i18n::{t, tf};
 use crate::theme;
@@ -60,7 +63,7 @@ pub(super) fn card(f: &Friend, place: Place, cx: &mut App) -> AnyElement {
     div()
         .flex()
         .flex_col()
-        .gap_3()
+        .gap(px(10.))
         .child(head(f, more, place, cx))
         .when(!more, |d| d.children(newest).children(others))
         .children(body)
@@ -90,33 +93,91 @@ fn head(f: &Friend, more: bool, place: Place, cx: &App) -> Div {
     div()
         .flex()
         .items_center()
-        .gap_3()
-        .child(worn(f, 40., place.base(cx), cx))
+        .gap(px(10.))
+        .child(worn(f, 32., place.base(cx), cx))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(f.name.clone()))
-                .child(div().line_clamp(2).text_ellipsis().text_xs().text_color(muted).child(how)),
+                .child(body().truncate().font_weight(FontWeight::SEMIBOLD).child(f.name.clone()))
+                .child(fine().line_clamp(2).text_ellipsis().text_color(muted).child(how)),
         )
         // Its glyph, not its box, ends where the rest does.
-        .child(dots.size(px(28.)).flex_none().mr(px(-6.)))
+        .child(dots.size(px(24.)).flex_none().mr(px(-4.)))
 }
 
 /// A button of a card: one size for all of them.
 fn small(id: SharedString) -> Button {
-    button(id).h(px(30.)).px_3().text_xs().min_w_0()
+    button(id).xsmall().h(px(26.)).px(px(10.)).min_w_0()
 }
 
 /// One without a fill, its word on the card's left edge.
 fn quiet(id: SharedString, ink: Hsla, cx: &App) -> Button {
-    small(id).custom(ghost(ink, cx)).ml(px(-8.)).px_2()
+    small(id).custom(ghost(ink, cx)).ml(px(-10.))
+}
+
+/// The round one that plays.
+fn play_button(id: SharedString) -> Button {
+    let sign = Icon::new(Hi("PlayIcon")).size(px(14.));
+    small(id).icon(sign).w(px(36.)).px_0().flex_none().tooltip(t("player.play"))
+}
+
+/// Play next and Add to queue, the two halves of one button. `then` follows either.
+pub(super) fn line_up(
+    id: SharedString,
+    track: &Track,
+    then: impl Fn(&mut App) + Clone + 'static,
+    cx: &App,
+) -> Div {
+    let round = cx.theme().radius_full();
+    let half = |next: bool| {
+        let (what, name, label) = match next {
+            true => ("next", "ArrowUpNarrowWideIcon", t("player.play_next")),
+            false => ("last", "ArrowDownWideNarrowIcon", t("player.add_to_queue")),
+        };
+        let id = SharedString::from(format!("{id}-{what}"));
+        let (song, then) = (song_of(track), then.clone());
+        motion::hovered(id.clone(), move |h, _, cx| {
+            let theme = cx.theme();
+            let ink = theme.muted_foreground.blend(theme.foreground.opacity(h.t));
+            let el = div()
+                .id(id)
+                .w(px(26.))
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .map(|d| if next { d.rounded_l(round) } else { d.rounded_r(round) })
+                .bg(theme.foreground.opacity(0.08 * h.t))
+                .cursor_pointer()
+                .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+                .on_click(move |_, _, cx| {
+                    // It can stand on a row with a click of its own.
+                    cx.stop_propagation();
+                    nav::enqueue(cx, vec![song.clone()], next, None, None);
+                    then(cx)
+                })
+                .child(icon(name).size(px(14.)).text_color(ink));
+            h.track(el).into_any_element()
+        })
+    };
+    let border = cx.theme().border;
+    div()
+        .h(px(26.))
+        .flex_none()
+        .flex()
+        .rounded(round)
+        .border_1()
+        .border_color(border)
+        .child(half(true))
+        .child(div().w_px().h_full().bg(border))
+        .child(half(false))
 }
 
 /// A song's cover, `side` across, with a play sign on it as far as the pointer is in.
 pub(super) fn played(track: &Track, side: f32, lit: f32, cx: &App) -> AnyElement {
     let r = theme::radius_md();
-    let sign = icon("PlayIcon").size(px(20.)).text_color(gpui::white());
+    let sign = icon("PlayIcon").size(px(16.)).text_color(gpui::white());
     let over = div().absolute().inset_0().rounded(r).bg(gpui::black().opacity(0.5)).opacity(lit);
     div()
         .relative()
@@ -137,26 +198,20 @@ fn about_song(
 ) -> AnyElement {
     let (track, muted) = (track.clone(), cx.theme().muted_foreground);
     let whole = motion::hovered(id.clone(), move |h, _, cx| {
-        let art = played(&track, 52., h.t, cx);
+        let art = played(&track, 44., h.t, cx);
         let words = div()
             .flex_1()
             .min_w_0()
-            .child(div().truncate().text_xs().text_color(muted).child(label))
-            .child(
-                div()
-                    .truncate()
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(track.title.clone()),
-            )
-            .child(div().truncate().text_xs().text_color(muted).child(track.artist.clone()));
+            .child(fine().truncate().text_color(muted).child(label))
+            .child(body().truncate().font_weight(FontWeight::MEDIUM).child(track.title.clone()))
+            .child(fine().truncate().text_color(muted).child(track.artist.clone()));
         let el = div()
             .id(id)
             .flex_1()
             .min_w_0()
             .flex()
             .items_center()
-            .gap_3()
+            .gap(px(10.))
             .cursor_pointer()
             .on_click(move |_, _, cx| go(cx))
             .child(art)
@@ -169,8 +224,8 @@ fn about_song(
 /// What they play and what can be done with it; without a song, what they played last. `first`:
 /// nothing above it asks for more.
 fn song(f: &Friend, first: bool, place: Place, cx: &mut App) -> Vec<AnyElement> {
-    let muted = cx.theme().muted_foreground;
     let mut out = Vec::new();
+    let row = || div().flex().items_center().gap(px(6.));
     if let Some(s) = f.now.as_ref().or(f.last.as_ref()) {
         let label = match f.now {
             Some(_) => t("friends.listening_to"),
@@ -179,35 +234,24 @@ fn song(f: &Friend, first: bool, place: Place, cx: &mut App) -> Vec<AnyElement> 
                 super::since(s.at, &dates(cx)).map_or(last.clone(), |ago| format!("{last} · {ago}"))
             }
         };
-        let (play, queue) = (song_of(&s.track), song_of(&s.track));
-        let queue = icon_button(
-            place.id("queue"),
-            "ArrowDownWideNarrowIcon",
-            16.,
-            t("player.add_to_queue"),
-            muted,
-            cx,
-            move |_, _, cx| nav::enqueue(cx, vec![queue.clone()], false, None, None),
-        );
-        let queue = queue.size(px(28.)).flex_none().mr(px(-6.)).into_any_element();
-        let go = Rc::new(move |cx: &mut App| cards::play_song(play.clone(), cx));
-        out.push(about_song(label, &s.track, place.id("song"), Some(queue), go, cx));
-    }
-    let row = div().flex().gap_2();
-    if let Some(s) = &f.now {
-        let (play, with) = (song_of(&s.track), f.clone());
-        let asking = model(cx).read(cx).view.asked.contains_key(&f.id);
-        let label = t(if asking { "friends.asking" } else { "friends.listen_along" });
-        let play = small(place.id("play"))
+        let song = song_of(&s.track);
+        let go: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| cards::play_song(song.clone(), cx));
+        out.push(about_song(label, &s.track, place.id("song"), None, go.clone(), cx));
+        let play = play_button(place.id("play"))
             .map(|b| if first { b.primary() } else { b.outline() })
-            .label(t("player.play"))
-            .on_click(move |_, _, cx| cards::play_song(play.clone(), cx));
-        let join = small(place.id("join"))
-            .outline()
-            .label(label)
-            .when(!asking, |b| b.on_click(move |_, _, cx| listen_with(&with, cx)));
-        // Each its word and half of what is left: in some languages one is much the longer.
-        out.push(row.child(play.flex_auto()).child(join.flex_auto()).into_any_element());
+            .on_click(move |_, _, cx| go(cx));
+        let join = f.now.is_some().then(|| {
+            let (with, asking) = (f.clone(), model(cx).read(cx).view.asked.contains_key(&f.id));
+            small(place.id("join"))
+                .outline()
+                .flex_1()
+                .label(t(if asking { "friends.asking" } else { "friends.listen_along" }))
+                .when(!asking, |b| b.on_click(move |_, _, cx| listen_with(&with, cx)))
+        });
+        let line_up = line_up(place.id("line-up"), &s.track, |_| {}, cx);
+        out.push(row().child(play).child(line_up).children(join).into_any_element());
+    }
+    if let Some(s) = &f.now {
         out.push(marks(&f.id, &s.track, place, cx));
     } else if plays(cx) {
         let to = f.id.clone();
@@ -215,7 +259,7 @@ fn song(f: &Friend, first: bool, place: Place, cx: &mut App) -> Vec<AnyElement> 
             .outline()
             .label(t("friends.send_playing"))
             .on_click(move |_, _, cx| send::playing_to(vec![to.clone()], cx));
-        out.push(row.child(send.flex_1()).into_any_element());
+        out.push(row().child(send.flex_1()).into_any_element());
     }
     out
 }
@@ -243,7 +287,7 @@ pub(super) fn marks(friend: &str, track: &Track, place: Place, cx: &App) -> AnyE
         motion::hovered(id.clone(), move |h, _, _| {
             let el = div()
                 .id(id)
-                .size(px(36.))
+                .size(px(28.))
                 .rounded_full()
                 .bg(fg.opacity(if on { 0.16 } else { 0.08 * h.t }))
                 .flex()
@@ -252,7 +296,7 @@ pub(super) fn marks(friend: &str, track: &Track, place: Place, cx: &App) -> AnyE
                 .cursor_pointer()
                 .tooltip(move |window, cx| Tooltip::new(mark_name(m)).build(window, cx))
                 .on_click(move |_, _, cx| react(friend.clone(), track.clone(), m, cx))
-                .child(emoji(m, 22.));
+                .child(emoji(m, 18.));
             h.track(el).into_any_element()
         })
     });
@@ -266,8 +310,13 @@ fn waits(item: &Item, from: &Friend, place: Place, cx: &mut App) -> AnyElement {
     let at = |what: &str| place.id(&format!("{what}-{}", item.id));
     let gone = item.id.clone();
     let away = move |cx: &mut App| super::put_away(&gone, cx);
-    let boxed =
-        div().p_3().flex().flex_col().gap_3().rounded(theme::radius_lg()).bg(fg.opacity(0.06));
+    let boxed = div()
+        .p(px(10.))
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .rounded(theme::radius_lg())
+        .bg(fg.opacity(0.06));
     let yes = super::action_of(item);
     let Some(track) = item.track.as_ref().filter(|_| item.kind == ItemKind::Song) else {
         let (line, hint) = match item.kind {
@@ -275,10 +324,10 @@ fn waits(item: &Item, from: &Friend, place: Place, cx: &mut App) -> AnyElement {
             _ => ("friends.knocks", "friends.knocks_hint"),
         };
         let words = div()
-            .child(div().text_sm().child(named(line, &from.name, fg)))
-            .child(div().mt_1().text_xs().text_color(muted).child(t(hint)));
+            .child(body().child(named(line, &from.name, fg)))
+            .child(fine().mt(px(2.)).text_color(muted).child(t(hint)));
         let yes = yes.map(|(label, go)| {
-            small(at("yes")).primary().label(label).px_4().on_click(move |_, _, cx| go(cx))
+            small(at("yes")).primary().label(label).on_click(move |_, _, cx| go(cx))
         });
         let no = small(at("no"))
             .custom(ghost(muted, cx))
@@ -296,27 +345,16 @@ fn waits(item: &Item, from: &Friend, place: Place, cx: &mut App) -> AnyElement {
     let cross = icon_button(at("away"), "Cancel01Icon", 14., t("common.remove"), muted, cx, {
         move |_, _, cx| away(cx)
     });
-    let cross = cross.size(px(28.)).flex_none().mr(px(-6.)).into_any_element();
-    let (go, i, queued) = (play.clone(), item.clone(), song_of(track));
+    let cross = cross.size(px(24.)).flex_none().mr(px(-4.)).into_any_element();
+    let (go, i) = (play.clone(), item.clone());
     // Played or queued: what is left to say is how it was.
     let foot = match done {
         true => marks(&from.id, track, place, cx),
         false => div()
             .flex()
-            .gap_2()
-            .child(
-                small(at("play"))
-                    .primary()
-                    .label(t("player.play"))
-                    .px_4()
-                    .on_click(move |_, _, cx| go(cx)),
-            )
-            .child(small(at("queue")).outline().label(t("player.add_to_queue")).on_click(
-                move |_, _, cx| {
-                    super::done(&i, cx);
-                    nav::enqueue(cx, vec![queued.clone()], false, None, None)
-                },
-            ))
+            .gap(px(6.))
+            .child(play_button(at("play")).primary().on_click(move |_, _, cx| go(cx)))
+            .child(line_up(at("line-up"), track, move |cx| super::done(&i, cx), cx))
             .into_any_element(),
     };
     boxed
@@ -329,7 +367,6 @@ fn waits(item: &Item, from: &Friend, place: Place, cx: &mut App) -> AnyElement {
 fn options(f: &Friend, place: Place, cx: &mut App) -> Vec<AnyElement> {
     let theme = cx.theme();
     let (muted, red) = (theme.muted_foreground, theme.danger);
-    let glyph = |name, ink| icon(name).size(px(18.)).text_color(ink).into_any_element();
     let see = {
         let id = f.id.clone();
         move |on: bool, cx: &mut App| {

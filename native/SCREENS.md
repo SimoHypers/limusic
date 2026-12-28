@@ -1047,12 +1047,14 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **Emoji are pictures, never line icons.** A HugeIcons heart or laughing face beside text reads as a control. The five reactions are
   Fluent Emoji PNGs in `assets/emoji`, 48 px for a drawn 18 to 24 (`friends::emoji`), the same on every system. (2026-12-28)
 - **Rows of one list share one height and one shape.** Songs that waited stood above the people as blocks of 130 px, and three of them pushed
-  everybody out of sight. As rows like the rest (36 px of picture, two lines, icons at the end, a click for the first thing you would do) the same
+  everybody out of sight. As rows like the rest (a small picture, two lines, icons at the end, a click for the first thing you would do) the same
   list fits without scrolling (`everyone::entry`). (2026-12-28)
 - **A popover opens on the press, not the click.** Anything inside its trigger that stops a mouse down keeps it shut, with nothing in the log. The
   kit's popover stops the press itself, so a trigger in the title bar needs no guard against moving the window; a `HoverCard`'s does.
   (2026-12-28)
 - **The kit clips a `HoverCard` at its box**, and the edge of `popover_style` is a shadow outside it: with a frame of your own the card has no edge
   in a light theme until its `overflow` is visible (`friends/bar.rs`). (2026-12-28)
+- **`.text_size()` on a kit `Button` or `Input` changes nothing**: the kit sets the size on the label inside, from the control's own size. Smaller
+  words take `.xsmall()` (12 px), with `.h()` and `.px()` after it. A compact panel kept 14 px in every button that way. (2026-12-28)
 - **A sign under 12 px needs its parts apart.** A filled bell at 10 px is a blob: the clapper has to stand a pixel off the body to read. Look at it
   at 1x, scaled up without smoothing. (2026-12-28)

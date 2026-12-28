@@ -268,7 +268,7 @@ async fn whoever_hides_is_not_seen() {
     assert_eq!((&f.now, &f.last), (&None, &None));
 }
 
-/// A dot next to a name: it follows the sockets, the picked status goes over it, and hidden looks
+/// A dot next to a name: it follows the sockets, the picked status goes over it, and invisible looks
 /// like away in everything a friend is sent.
 #[tokio::test]
 async fn friends_see_a_status() {
@@ -291,12 +291,12 @@ async fn friends_see_a_status() {
     at_maya.quiet().await;
     at_sam.silent().await; // the phone is still in use
     phone.say(ClientMessage::Idle { on: true }).await;
-    assert_eq!(shown(at_sam.any().await), is(Status::Away, ""));
+    assert_eq!(shown(at_sam.any().await), is(Status::Idle, ""));
     phone.0.close(None).await.unwrap();
 
     let set = |v| maya.ask(Method::PATCH, "/v1/me", v);
-    set(json!({ "status": "quiet", "note": " exam  week " })).await;
-    assert_eq!(shown(at_sam.any().await), is(Status::Quiet, "exam week"));
+    set(json!({ "status": "dnd", "note": " exam  week " })).await;
+    assert_eq!(shown(at_sam.any().await), is(Status::Dnd, "exam week"));
     assert_eq!(set(json!({ "note": "x".repeat(81) })).await.0, StatusCode::BAD_REQUEST);
 
     at_maya.play(A).await;
@@ -311,7 +311,7 @@ async fn friends_see_a_status() {
     assert_eq!(sam.come().await.1[0], friend);
     // Their own app still knows, and so does the next start.
     assert_eq!(set(json!({ "status": "on" })).await.1["note"], "exam week");
-    assert_eq!(shown(at_sam.any().await), is(Status::Away, "exam week"));
+    assert_eq!(shown(at_sam.any().await), is(Status::Idle, "exam week"));
 
     // Gone, but not for a blink of the network.
     at_maya.0.close(None).await.unwrap();

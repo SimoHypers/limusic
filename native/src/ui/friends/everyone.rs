@@ -4,23 +4,35 @@
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, AnyElement, App, Div, FontWeight, Hsla, SharedString, Window};
+use gpui::{
+    div, prelude::*, px, AnyElement, App, ClickEvent, Div, FontWeight, Hsla, SharedString, Window,
+};
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{ActiveTheme as _, Icon};
+use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
 use limusic_core::friends::{Friend, Item, ItemKind, Phase, Song, Status, Track};
 
 use super::super::tracks::Hi;
 use super::super::widgets::{button, cover, ghost, icon, icon_button};
 use super::super::{bell, motion, nav, skeleton, stats, topbar};
-use super::card::{card, marks, played, Place};
+use super::card::{card, line_up, marks, played, Place};
 use super::status::{word, worn};
-use super::{add, face, model, profile, show, song_of, Face, Menu};
+use super::{add, body, face, fine, model, profile, show, song_of, Face, Menu};
 use crate::i18n::{t, tf};
 use crate::theme;
 
-pub(super) const WIDTH: f32 = 344.;
 /// From the edge of the panel to a row's wash, and from there to what is in it.
-const EDGE: f32 = 8.;
+const EDGE: f32 = 6.;
+
+/// How wide the panel is: before there is anybody in it, a few words are all it holds.
+pub(super) fn width(cx: &App) -> f32 {
+    let m = model(cx);
+    let v = &m.read(cx).view;
+    if v.phase == Phase::Off || v.friends.is_empty() {
+        232.
+    } else {
+        280.
+    }
+}
 
 pub(super) fn panel(window: &mut Window, cx: &mut App) -> AnyElement {
     let (phase, signed_out, friends, waiting, unfolded, list) = {
@@ -44,18 +56,17 @@ pub(super) fn panel(window: &mut Window, cx: &mut App) -> AnyElement {
         return empty(note(phase, cx), cx);
     }
     let head = div()
-        .h(px(56.))
-        .pl_4()
+        .h(px(40.))
+        .pl_3()
         .pr_3()
         .flex()
         .items_center()
-        .gap_3()
+        .gap_2()
         .child(
-            div()
+            body()
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .font_family(theme::heading())
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(t("friends.title")),
         )
@@ -63,12 +74,12 @@ pub(super) fn panel(window: &mut Window, cx: &mut App) -> AnyElement {
             d.child(
                 button("friends-add")
                     .outline()
-                    .icon(Icon::new(Hi("UserAdd01Icon")))
+                    .icon(Icon::new(Hi("UserAdd01Icon")).size(px(14.)))
                     .label(t("friends.add"))
                     .flex_none()
-                    .h(px(32.))
-                    .px_3()
-                    .text_xs()
+                    .h(px(26.))
+                    .px_2()
+                    .xsmall()
                     .on_click(|_, window, cx| {
                         show(Menu::Shut, window, cx);
                         add::open(window, cx)
@@ -105,10 +116,14 @@ pub(super) fn panel(window: &mut Window, cx: &mut App) -> AnyElement {
             if open && model(cx).update(cx, |m, _| std::mem::take(&mut m.reveal)) {
                 list.scroll_to_item(rows.len());
             }
-            rows.push(if open { open_card(&f, cx) } else { row(f, &dates, cx) });
+            rows.push(match open {
+                true => open_card(&f, cx),
+                false if here(&f) => row(f, cx),
+                false => away(f, &dates),
+            });
         }
     }
-    let tall = (f32::from(window.viewport_size().height) - 200.).min(520.);
+    let tall = (f32::from(window.viewport_size().height) - 200.).min(420.);
     div()
         .flex()
         .flex_col()
@@ -129,13 +144,12 @@ pub(super) fn panel(window: &mut Window, cx: &mut App) -> AnyElement {
 }
 
 fn title(key: &str, count: Option<usize>, cx: &App) -> Div {
-    div()
+    fine()
         .px(px(EDGE))
-        .pt_2()
-        .pb_1()
+        .pt(px(6.))
+        .pb(px(2.))
         .flex()
         .gap_1p5()
-        .text_xs()
         .font_weight(FontWeight::MEDIUM)
         .text_color(cx.theme().muted_foreground)
         .child(div().min_w_0().truncate().child(t(key)))
@@ -154,54 +168,52 @@ fn note(phase: Phase, cx: &App) -> Option<Div> {
     let theme = cx.theme();
     Some(
         div()
-            .px_3()
-            .py_2()
+            .px_2()
+            .py(px(6.))
             .flex()
             .items_center()
-            .gap_3()
+            .gap_2()
             .rounded(theme::radius_lg())
             .bg(theme.foreground.opacity(0.06))
-            .text_xs()
-            .child(icon(glyph).size(px(16.)).flex_none().text_color(theme.muted_foreground))
-            .child(div().flex_1().min_w_0().child(text))
+            .child(icon(glyph).size(px(14.)).flex_none().text_color(theme.muted_foreground))
+            .child(fine().flex_1().min_w_0().child(text))
             .when(again, |d| {
                 d.child(
                     button("friends-retry")
                         .outline()
                         .flex_none()
                         .label(t("common.retry"))
-                        .h(px(28.))
-                        .px_3()
-                        .text_xs()
+                        .h(px(24.))
+                        .px_2()
+                        .xsmall()
                         .on_click(|_, _, cx| nav::state(cx).friends.retry()),
                 )
             }),
     )
 }
 
-/// One line of the list, the same for everything in it: `lead` in a 36 px box (it gets the colour
+const FACE: f32 = 28.;
+
+/// One line of the list, the same for everything in it: `lead`, [`FACE`] across (it gets the colour
 /// it stands on and how far the pointer is in), two lines of words, and what stands at the end.
 fn entry(
     id: SharedString,
     lead: impl FnOnce(Hsla, f32, &App) -> AnyElement + 'static,
     (name, line): (String, String),
-    faded: bool,
     end: Vec<AnyElement>,
     go: Option<Rc<dyn Fn(&mut App)>>,
 ) -> AnyElement {
     motion::hovered(id.clone(), move |h, _, cx| {
         let theme = cx.theme();
         let base = theme.popover.blend(theme.accent.opacity(if go.is_some() { h.t } else { 0. }));
-        let muted = theme.muted_foreground;
-        let ink = if faded { muted } else { theme.foreground };
         let el = div()
             .id(id)
-            .h(px(52.))
+            .h(px(40.))
             .px(px(EDGE))
             .flex()
             .items_center()
-            .gap_3()
-            .rounded(theme::radius_lg())
+            .gap(px(10.))
+            .rounded(theme::radius_md())
             .bg(base)
             .when_some(go, |d, go| d.cursor_pointer().on_click(move |_, _, cx| go(cx)))
             .child(lead(base, h.t, cx))
@@ -209,15 +221,8 @@ fn entry(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(ink)
-                            .child(name),
-                    )
-                    .child(div().truncate().text_xs().text_color(muted).child(line)),
+                    .child(body().truncate().font_weight(FontWeight::MEDIUM).child(name))
+                    .child(fine().truncate().text_color(theme.muted_foreground).child(line)),
             )
             .children(end);
         h.track(el).into_any_element()
@@ -225,90 +230,108 @@ fn entry(
     .into_any_element()
 }
 
-/// Somebody in one line: their song, else their own line, else how they are.
-fn row(f: Friend, dates: &stats::Dates, cx: &App) -> AnyElement {
-    let id = SharedString::from(format!("friends-row-{}", f.id));
+fn row_id(f: &Friend) -> SharedString {
+    format!("friends-row-{}", f.id).into()
+}
+
+/// Somebody who is here: their song, else their own line, else how they are.
+fn row(f: Friend, cx: &App) -> AnyElement {
+    let line = match &f.now {
+        Some(s) => format!("{} · {}", s.track.title, s.track.artist),
+        None if !f.note.is_empty() => f.note.clone(),
+        None => word(f.status),
+    };
+    let art = f.now.as_ref().map(|s| {
+        let art = cover(&song_of(&s.track), FACE, theme::radius_sm(), 120, cx);
+        div().flex_none().child(art).into_any_element()
+    });
+    let (id, who, words) = (row_id(&f), f.id.clone(), (f.name.clone(), line));
+    let lead = move |base, _, cx: &App| worn(&f, FACE, base, cx).into_any_element();
+    let go = Rc::new(move |cx: &mut App| unfold(Some(who.clone()), cx));
+    entry(id, lead, words, art.into_iter().collect(), Some(go))
+}
+
+/// Somebody who is not, in half the room: the title over them says so already. At the end, their
+/// last song.
+fn away(f: Friend, dates: &stats::Dates) -> AnyElement {
     let last = f.last.as_ref().map(|s| match super::since(s.at, dates) {
         Some(ago) => format!("{} · {ago}", s.track.title),
         None => s.track.title.clone(),
     });
-    let line = match &f.now {
-        Some(s) => format!("{} · {}", s.track.title, s.track.artist),
-        None if !f.note.is_empty() => f.note.clone(),
-        None if f.status == Status::Off => last.unwrap_or_else(|| word(Status::Off)),
-        None => word(f.status),
-    };
-    let art = f.now.as_ref().map(|s| {
-        let art = cover(&song_of(&s.track), 36., theme::radius_md(), 120, cx);
-        div().flex_none().child(art).into_any_element()
-    });
-    let (who, words) = (f.id.clone(), (f.name.clone(), line));
-    let off = f.status == Status::Off;
-    let lead = move |base, _, cx: &App| worn(&f, 36., base, cx).into_any_element();
-    let go = Rc::new(move |cx: &mut App| unfold(Some(who.clone()), cx));
-    entry(id, lead, words, off, art.into_iter().collect(), Some(go))
+    let id = row_id(&f);
+    motion::hovered(id.clone(), move |h, _, cx| {
+        let theme = cx.theme();
+        let (base, muted) =
+            (theme.popover.blend(theme.accent.opacity(h.t)), theme.muted_foreground);
+        let who = f.id.clone();
+        // Under the middle of the faces above.
+        let face = div().w(px(FACE)).flex_none().flex().justify_center();
+        let el = div()
+            .id(id)
+            .h(px(28.))
+            .px(px(EDGE))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .rounded(theme::radius_md())
+            .bg(base)
+            .text_color(muted)
+            .cursor_pointer()
+            .on_click(move |_, _, cx| unfold(Some(who.clone()), cx))
+            .child(face.child(worn(&f, 20., base, cx)))
+            .child(body().flex_1().min_w_0().truncate().child(f.name.clone()))
+            .children(last.map(|l| fine().max_w(px(130.)).truncate().child(l)));
+        h.track(el).into_any_element()
+    })
+    .into_any_element()
 }
 
 /// Something a friend left, in one line: a song, which a click plays, or a question with its yes.
 fn left(item: &Item, from: Friend, dates: &stats::Dates, cx: &mut App) -> AnyElement {
     let muted = cx.theme().muted_foreground;
     let at = |what: &str| SharedString::from(format!("friends-left-{what}-{}", item.id));
-    let small = |b: Button| b.size(px(28.)).flex_none();
     let gone = item.id.clone();
-    let cross = small(icon_button(
-        at("away"),
-        "Cancel01Icon",
-        14.,
-        t("common.remove"),
-        muted,
-        cx,
-        move |_, _, cx| super::put_away(&gone, cx),
-    ));
+    let away = move |_: &ClickEvent, _: &mut Window, cx: &mut App| super::put_away(&gone, cx);
+    let cross = icon_button(at("away"), "Cancel01Icon", 12., t("common.remove"), muted, cx, away)
+        .size(px(24.))
+        .flex_none()
+        .mx(px(-6.))
+        .into_any_element();
     let Some(track) = item.track.clone().filter(|_| item.kind == ItemKind::Song) else {
         let line = t(match item.kind {
             ItemKind::Room => "friends.asks_along",
             _ => "friends.asks_with",
         });
         let yes = super::action_of(item).map(|(label, go)| {
-            let b =
-                button(at("yes")).primary().label(label).flex_none().h(px(28.)).px_3().text_xs();
-            b.on_click(move |_, _, cx| go(cx)).into_any_element()
+            button(at("yes"))
+                .primary()
+                .label(label)
+                .flex_none()
+                .h(px(24.))
+                .px(px(10.))
+                .xsmall()
+                .on_click(move |_, _, cx| go(cx))
+                .into_any_element()
         });
         let words = (from.name.clone(), line);
-        let lead = move |_, _, cx: &App| face(&from.face, &from.name, 36., cx);
-        let end = yes.into_iter().chain([cross.ml(px(-8.)).into_any_element()]).collect();
-        return entry(at("ask"), lead, words, false, end, None);
+        let lead = move |_, _, cx: &App| face(&from.face, &from.name, FACE, cx);
+        return entry(at("ask"), lead, words, yes.into_iter().chain([cross]).collect(), None);
     };
-    let (i, song) = (item.clone(), song_of(&track));
-    let queue = small(icon_button(
-        at("queue"),
-        "ArrowDownWideNarrowIcon",
-        16.,
-        t("player.add_to_queue"),
-        muted,
-        cx,
-        move |_, _, cx| {
-            super::done(&i, cx);
-            nav::enqueue(cx, vec![song.clone()], false, None, None)
-        },
-    ));
+    let i = item.clone();
+    let line_up = line_up(at("line-up"), &track, move |cx| super::done(&i, cx), cx);
     let ago = bell::ago(item.at, chrono::Utc::now().timestamp(), dates);
     let said = format!("{} · {ago}", tf("friends.sent_this", &[("name", &from.name)]));
-    let words = (track.title.clone(), said);
-    let art = track.clone();
-    let lead = move |_, lit, cx: &App| played(&art, 36., lit, cx);
+    let (words, art) = ((track.title.clone(), said), track.clone());
+    let lead = move |_, lit, cx: &App| played(&art, FACE, lit, cx);
     let go = super::action_of(item).map(|(_, go)| go);
-    let end = vec![queue.into_any_element(), cross.ml(px(-8.)).into_any_element()];
-    let line = entry(at("song"), lead, words, false, end, go);
+    let line = entry(at("song"), lead, words, vec![line_up.into_any_element(), cross], go);
     if !model(cx).read(cx).is_done(&item.id) {
         return line;
     }
     // Played or queued: what is left to say is how it was. Under the words, not the cover.
     let marks = marks(&from.id, &track, Place::Everyone, cx);
-    div()
-        .child(line)
-        .child(div().pl(px(EDGE + 48. - 7.)).pr(px(EDGE)).pb_2().child(marks))
-        .into_any_element()
+    let under = div().pl(px(EDGE + FACE + 10. - 5.)).pr(px(EDGE)).pb_1();
+    div().child(line).child(under.child(marks)).into_any_element()
 }
 
 fn unfold(who: Option<String>, cx: &mut App) {
@@ -323,8 +346,8 @@ fn open_card(f: &Friend, cx: &mut App) -> AnyElement {
     div()
         .relative()
         .my_1()
-        .p_3()
-        .rounded(theme::radius_xl())
+        .p(px(10.))
+        .rounded(theme::radius_lg())
         .bg(Place::Everyone.base(cx))
         .child(
             div()
@@ -333,7 +356,7 @@ fn open_card(f: &Friend, cx: &mut App) -> AnyElement {
                 .top_0()
                 .left_0()
                 .w_full()
-                .h(px(60.))
+                .h(px(48.))
                 .cursor_pointer()
                 .on_click(|_, _, cx| unfold(None, cx)),
         )
@@ -341,44 +364,41 @@ fn open_card(f: &Friend, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
-/// The words and buttons in the middle of the panel while there is nobody in it.
+/// The words in the middle of the panel while there is nobody in it.
 fn plain(name: &str, text: &str, cx: &App) -> Div {
+    let (name, text) = (t(name), t(text));
     div()
         .w_full()
-        .flex()
-        .flex_col()
-        .gap_1()
         .text_center()
+        .child(body().w_full().font_weight(FontWeight::SEMIBOLD).child(name))
         .child(
             div()
+                .mt_1()
                 .w_full()
-                .font_family(theme::heading())
-                .text_lg()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(t(name)),
+                .text_size(px(12.))
+                .line_height(px(17.))
+                .text_color(cx.theme().muted_foreground)
+                .child(text),
         )
-        .child(div().w_full().text_sm().text_color(cx.theme().muted_foreground).child(t(text)))
+}
+
+/// A button across the panel.
+fn wide(id: &'static str, label: &str) -> Button {
+    button(id).xsmall().label(t(label)).w_full().h(px(28.))
 }
 
 fn empty(note: Option<Div>, cx: &App) -> AnyElement {
     div()
-        .p_6()
+        .p_4()
         .flex()
         .flex_col()
-        .gap_4()
+        .gap_3()
         .children(note)
         .child(plain("friends.invite_title", "friends.empty_text", cx))
-        .child(
-            button("friends-add-first")
-                .primary()
-                .label(t("friends.add"))
-                .w_full()
-                .h(px(36.))
-                .on_click(|_, window, cx| {
-                    show(Menu::Shut, window, cx);
-                    add::open(window, cx)
-                }),
-        )
+        .child(wide("friends-add-first", "friends.add").primary().on_click(|_, window, cx| {
+            show(Menu::Shut, window, cx);
+            add::open(window, cx)
+        }))
         .into_any_element()
 }
 
@@ -397,7 +417,7 @@ fn intro(signed_out: bool, cx: &App) -> AnyElement {
         at: 0,
     };
     let who =
-        [("M", 1, Status::On, true), ("L", 4, Status::On, true), ("N", 6, Status::Away, false)];
+        [("M", 1, Status::On, true), ("L", 4, Status::On, true), ("N", 6, Status::Idle, false)];
     let base = cx.theme().popover;
     let faces = who.map(|(name, tint, status, on)| {
         let f = Friend {
@@ -407,55 +427,39 @@ fn intro(signed_out: bool, cx: &App) -> AnyElement {
             now: on.then(|| song.clone()),
             ..Friend::default()
         };
-        worn(&f, 44., base, cx)
+        worn(&f, 28., base, cx)
     });
     let muted = cx.theme().muted_foreground;
     let said = if signed_out { "friends.signed_out_note" } else { "friends.intro_text" };
     div()
-        .p_6()
+        .p_4()
         .flex()
         .flex_col()
         .items_center()
-        .gap_4()
-        .child(div().flex().gap_3().children(faces))
+        .gap_3()
+        .child(div().flex().gap(px(10.)).children(faces))
         .child(plain("friends.intro_title", said, cx))
         .child(
             div()
-                .mt_1()
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap_2()
+                .gap_1()
+                .child(wide("friends-start", "friends.start").primary().on_click(
+                    |_, window, cx| {
+                        show(Menu::Shut, window, cx);
+                        profile::open_setup(None, window, cx)
+                    },
+                ))
                 .child(
-                    button("friends-start")
-                        .primary()
-                        .label(t("friends.start"))
-                        .w_full()
-                        .h(px(36.))
-                        .on_click(|_, window, cx| {
-                            show(Menu::Shut, window, cx);
-                            profile::open_setup(None, window, cx)
-                        }),
-                )
-                .child(
-                    button("friends-have")
-                        .custom(ghost(muted, cx))
-                        .label(t("friends.have_profile"))
-                        .w_full()
-                        .h(px(36.))
-                        .on_click(|_, window, cx| {
+                    wide("friends-have", "friends.have_profile").custom(ghost(muted, cx)).on_click(
+                        |_, window, cx| {
                             show(Menu::Shut, window, cx);
                             profile::open_restore(window, cx)
-                        }),
+                        },
+                    ),
                 ),
         )
-        .child(
-            div()
-                .w_full()
-                .text_center()
-                .text_xs()
-                .text_color(muted)
-                .child(t("friends.intro_private")),
-        )
+        .child(fine().w_full().text_center().text_color(muted).child(t("friends.intro_private")))
         .into_any_element()
 }

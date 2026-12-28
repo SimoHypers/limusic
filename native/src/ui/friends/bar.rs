@@ -82,8 +82,8 @@ pub(in crate::ui) fn row(anchor: Anchor, window: &mut Window, cx: &mut App) -> A
                 own(&me, SIDE, base, cx).into_any_element()
             });
         popup(Menu::Mine, menu, anchor, trigger)
-            .w(px(296.))
-            .p_2()
+            .w(px(232.))
+            .p(px(6.))
             .content(|_, _, cx| status::menu(cx))
     });
     let faces: Vec<_> = faces.into_iter().map(|f| one(f, anchor, window, cx)).collect();
@@ -113,7 +113,7 @@ pub(in crate::ui) fn row(anchor: Anchor, window: &mut Window, cx: &mut App) -> A
                 .into_any_element()
         });
         popup(Menu::Everyone, menu, anchor, trigger)
-            .w(px(everyone::WIDTH))
+            .w(px(everyone::width(cx)))
             .p_0()
             .content(|_, window, cx| everyone::panel(window, cx))
     };
@@ -256,10 +256,10 @@ fn one(f: Friend, anchor: Anchor, window: &mut Window, cx: &mut App) -> AnyEleme
             div()
                 .opacity(come)
                 .mt(px(-6. * (1. - come)))
-                .w(px(304.))
+                .w(px(264.))
                 .popover_style(cx)
                 .rounded(theme::radius_xl())
-                .p_4()
+                .p_3()
                 .child(card::card(&f, card::Place::Bar, cx))
         })
         .into_any_element()

@@ -13,9 +13,9 @@ use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use gpui::{
-    canvas, div, hsla, img, prelude::*, px, AnyElement, App, DispatchPhase, Entity, FontWeight,
-    Global, HighlightStyle, Hsla, ImageSource, MouseDownEvent, MouseMoveEvent, ScrollHandle,
-    SharedString, StyledText, Window,
+    canvas, div, hsla, img, prelude::*, px, AnyElement, App, DispatchPhase, Div, Entity,
+    FontWeight, Global, HighlightStyle, Hsla, ImageSource, MouseDownEvent, MouseMoveEvent,
+    ScrollHandle, SharedString, StyledText, Window,
 };
 use gpui_component::input::InputState;
 use gpui_component::{ActiveTheme as _, WindowExt as _};
@@ -337,6 +337,16 @@ fn round(picture: Option<ImageSource>, f: &Face, name: &str, side: f32, cx: &App
         .into_any_element()
 }
 
+/// The two sizes of text under the title bar, the app's menus' own: a name or a line of a menu...
+fn body() -> Div {
+    div().text_size(px(13.)).line_height(px(18.))
+}
+
+/// ...and what stands under it.
+fn fine() -> Div {
+    div().text_size(px(11.)).line_height(px(15.))
+}
+
 fn strong(ink: Hsla) -> HighlightStyle {
     HighlightStyle {
         font_weight: Some(FontWeight::SEMIBOLD),
@@ -450,8 +460,8 @@ pub(super) fn told(item: &Item, side: f32, cx: &App) -> (AnyElement, String, Opt
 
 fn arrived(item: &Item, cx: &mut App) {
     let m = model(cx);
-    // Quiet: the bell on their face says it.
-    if m.read(cx).view.me.status == Status::Quiet {
+    // The bell on their face says it.
+    if m.read(cx).view.me.status == Status::Dnd {
         return;
     }
     let Some(f) = m.read(cx).view.friend(&item.from).cloned() else { return };
@@ -623,7 +633,7 @@ mod tests {
         let song =
             serde_json::json!({ "track": { "id": "v", "title": "t", "artist": "a" }, "at": 1 });
         let friends = serde_json::json!([
-            { "id": "ava", "name": "Ava", "status": "away" },
+            { "id": "ava", "name": "Ava", "status": "idle" },
             { "id": "leo", "name": "Leo", "status": "on", "now": song },
             { "id": "sam", "name": "Sam", "status": "off" },
             { "id": "tom", "name": "Tom", "status": "off" },

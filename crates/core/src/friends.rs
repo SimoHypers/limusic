@@ -47,7 +47,7 @@ const SEEN: &str = "friends_seen";
 const COUNTS: Duration = Duration::from_secs(20);
 /// And this long after it stopped they still do: a pause for the door is not the end of it.
 const LINGERS: Duration = Duration::from_secs(60);
-/// Nobody touched the app and nothing played for this long: away.
+/// Nobody touched the app and nothing played for this long: idle.
 const IDLE: Duration = Duration::from_secs(10 * 60);
 const PING: Duration = Duration::from_secs(45);
 /// Two missed pongs plus slack.
@@ -792,7 +792,7 @@ impl FriendsSession {
         self.show(|me| me.sharing = on, Profile { sharing: Some(on), ..Profile::default() }).await
     }
 
-    /// How friends see the user. `Off` is hidden: no song leaves this computer either.
+    /// How friends see the user. `Off` is invisible: no song leaves this computer either.
     pub async fn set_status(&self, s: Status) -> Res<()> {
         self.show(|me| me.status = s, Profile { status: Some(s), ..Profile::default() }).await
     }

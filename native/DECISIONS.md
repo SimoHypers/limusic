@@ -3875,21 +3875,26 @@ screen. What a friend sent is one line in one place (`told`), so the toast and t
 
 ### D205. Friends live in the title bar, and each has a status (2026-12-28, maintainer)
 **Decision:** there is no Friends page. One item of the title bar (`topbar::Item::Friends`) is all of it: your own face, the faces of who is here,
-and a button with everyone. A status is online, away, quiet or hidden, as a mark on the face, with one line of text of the person's own (80
+and a button with everyone. A status is online, idle, do not disturb or invisible, as a mark on the face, with one line of text of the person's own (80
 characters). A page of cards was built first and dropped: it took a whole window to say what five faces say, and nobody goes to a page to see
 who is around.
-- **The marks are a player's own signs**: level bars while they listen, in the colour of their status, else a dot (online), a pause (away) or a
-  stop (quiet). The shape tells them apart without the colour. Who is not here has a faded face and no mark; hidden shows on your own face only.
+- **The marks:** a dot, a moon, a dot with a bar, a ring, and level bars in the same colour while they listen. The words and shapes are the
+  usual ones of messengers, so nobody has to learn them (signs of our own, a pause and a stop, were tried and taken back). We draw them
+  ourselves, from theme colours. Who is not here has a faded face and no mark; the ring shows on your own face only.
   `status::worn` draws a friend, `status::own` you, both on the colour they stand on, which the mark is cut out of.
 - **A small bell on a face: they left something** (a song, a question), and it goes once it is dealt with. It is there for somebody offline too,
   and on the last button when their face has no room. An emoji or a new friend is told by a toast and Home's bell only.
 - **The same card everywhere** (`card::card`): under a face while the pointer is on it, and unfolded in the list by a click. What else can be done
   about a friend takes the place of the song in it: a menu over a hover card would close the card under it.
-- **The list has one height of row for everything** (`everyone::entry`): what waits, who is here, who is not.
-- **Away comes by itself** after ten minutes with nothing played and the app untouched; it is never told how long. A person who picked a status
+- **The list has one height of row** (`everyone::entry`) for what waits and who is here; who is not gets a shorter one, without a second line
+  saying so again.
+- **All of it is as small as the app's menus**: 28 px lines, 13 px words, 11 px under them (`friends::body`, `friends::fine`), 26 px buttons, and
+  panels of 232 to 280 px. The first version, 14 px in rows of 52, covered a third of a small window.
+- **Play next and Add to queue are two halves of one button** (`card::line_up`), play next first, wherever a friend's song stands.
+- **Idle comes by itself** after ten minutes with nothing played and the app untouched; it is never told how long. A person who picked a status
   keeps it.
-- **Hidden is offline to everyone else**: no song leaves the computer, and nothing says it was picked. **Quiet** keeps friends' toasts away; the
-  bells and the list still have what they sent. A private session hides the song and leaves the status.
+- **Invisible is offline to everyone else**: no song leaves the computer, and nothing says it was picked. **Do not disturb** keeps friends'
+  toasts away; the bells and the list still have what they sent. A private session hides the song and leaves the status.
 - **It stands at the left, after Refresh and a divider**, where faces that come and go push nothing along. None to six by the window's width. It can
   be moved or taken off like any item (D157), and like the account it is never dropped in a narrow window: there is no other way in.
 - **What is about you hangs on your own face**, and the account in Settings, Friends.
