@@ -323,7 +323,8 @@
 		"unsubscribe": "Se désabonner",
 		"about": "À propos",
 		"radio_of": "Radio {name}",
-		"radio_hint": "Leurs morceaux et des artistes similaires, en continu"
+		"radio_hint": "Leurs morceaux et des artistes similaires, en continu",
+		"shuffle_unheard": "Lecture aléatoire des morceaux non écoutés"
 	},
 	"library": {
 		"title": "Bibliothèque",
@@ -486,7 +487,8 @@
 			"colors": "Couleurs",
 			"interface": "Interface",
 			"backup": "Sauvegardes",
-			"ai_music": "Musique générée par IA"
+			"ai_music": "Musique générée par IA",
+			"translation": "Traduction des paroles"
 		},
 		"general": {
 			"language": "Langue de l'interface",
@@ -628,7 +630,13 @@
 			"sidebar_customize": "Personnaliser",
 			"app_icon_hint_native": "Votre propre image à la place de l'icône de Limusic : dans l'application, la zone de notification, la barre des tâches et partout où vous ouvrez Limusic.",
 			"app_icon_hint_mac": "Votre propre image à la place de l'icône de Limusic : dans l'application, la barre des menus et, lorsque Limusic est ouvert, le Dock.",
-			"match_hint_any": "Adopte l'apparence du dernier appareil associé qui l'a modifiée : thème, couleurs, arrondi et polices. Clair ou sombre reste propre à chaque appareil. Activez l'option là-bas également pour appliquer les modifications faites ici."
+			"match_hint_any": "Adopte l'apparence du dernier appareil associé qui l'a modifiée : thème, couleurs, arrondi et polices. Clair ou sombre reste propre à chaque appareil. Activez l'option là-bas également pour appliquer les modifications faites ici.",
+			"docked_bar": "Barre de lecture ancrée",
+			"docked_bar_hint": "Fixe la barre de lecture en bas de la fenêtre, sur toute sa largeur. Désactivé, elle flotte au-dessus de la page.",
+			"matugen_guide": "Comment la configurer",
+			"matugen_missing": "Aucune palette pour l'instant : rien à {path}.",
+			"matugen_empty": "Limusic ne peut lire aucune couleur dans {path}.",
+			"matugen_note": "La palette de votre fond d'écran colore l'application, accentuation comprise. Désactivez Palette du fond d'écran pour voir celle-ci."
 		},
 		"playback": {
 			"audio_quality": "Qualité audio",
@@ -699,7 +707,37 @@
 			"ai_licence_soundproof": "Liste d'artistes par SoundProof, ODbL 1.0, y compris Soul Over AI sous CC BY 4.0",
 			"ai_marked": "Marqué comme IA",
 			"ai_not_ai": "Pas une IA",
-			"ai_forget": "Retirer {name} de vos corrections"
+			"ai_forget": "Retirer {name} de vos corrections",
+			"crossfade_manual": "Fondu enchaîné lors du changement de morceau",
+			"crossfade_manual_hint": "Effectue également un fondu lorsque vous passez ou choisissez un autre morceau. Désactivé, seul un morceau qui va jusqu'à sa fin s'enchaîne avec le suivant.",
+			"translate": "Traduire les paroles",
+			"translate_hint": "Affichée sous chaque ligne, pour les morceaux dont la source ne propose pas de traduction dans votre langue. Les lignes des morceaux dont vous ouvrez les paroles sont envoyées à Google Traduction, ou à votre propre IA.",
+			"translate_to": "Traduire en",
+			"translate_to_app": "La langue de l'application",
+			"translate_with": "Traduit par",
+			"translate_with_hint": "Google Traduction est gratuit et ne nécessite aucun compte. Un modèle IA offre souvent un rendu plus naturel, avec votre propre clé ou sur votre propre ordinateur.",
+			"translate_free": "Gratuit, sans compte",
+			"translate_your_key": "Avec votre clé",
+			"translate_key_saved": "Clé enregistrée",
+			"translate_local": "Sur cet ordinateur",
+			"translate_your_address": "Votre propre adresse",
+			"translate_other": "Autre",
+			"translate_set_up": "Configurer {name}",
+			"translate_set_up_other": "Configurer votre propre service",
+			"translate_get_key": "Obtenir une clé",
+			"translate_get_app": "Obtenir {name}",
+			"translate_address": "Adresse",
+			"translate_model": "Modèle",
+			"translate_model_example": "Nom du modèle",
+			"translate_key": "Clé API",
+			"translate_check": "Vérifier",
+			"translate_checking": "Vérification...",
+			"translate_works": "{name} fonctionne",
+			"translate_key_hint": "La clé reste sur cet ordinateur et n'est incluse dans aucune sauvegarde.",
+			"translate_local_hint": "Aucune clé requise, et aucune parole ne quitte cet ordinateur. Démarrez {name} et choisissez un modèle disponible.",
+			"translate_other_hint": "Tout service compatible avec l'API de discussion OpenAI. La clé reste sur cet ordinateur et n'est incluse dans aucune sauvegarde.",
+			"translate_words": "Illuminer la traduction au rythme du chant",
+			"translate_words_hint": "Dans les morceaux minutés mot à mot. L'ordre des mots diffère selon les langues, cela suit donc le chanteur de près, et non mot à mot."
 		},
 		"data": {
 			"clear_cache_button": "Vider le cache",
@@ -921,7 +959,9 @@
 			"altgr_clash": "Sur certains claviers, Ctrl+Alt avec une lettre saisit un caractère. Ajoutez Maj, ou utilisez une autre touche, si la saisie cesse dans d'autres applications.",
 			"copy_all": "Tout copier pour hyprland.lua",
 			"cancel_hint": "Échap annule, Retour arrière retire la touche.",
-			"try_it": "Appuyez sur n'importe quel raccourci : sa ligne s'allume ici."
+			"try_it": "Appuyez sur n'importe quel raccourci : sa ligne s'allume ici.",
+			"in_app": "Touches dans Limusic",
+			"in_app_hint": "Les flèches, Espace et les autres touches actives dans la fenêtre de Limusic. Vous pouvez également les modifier."
 		},
 		"scrobbling": {
 			"account_disconnected": "Connectez votre compte Last.fm pour scrobbler ce que vous écoutez.",
@@ -1166,7 +1206,10 @@
 			"refresh_page": "Actualiser la page",
 			"quit_app": "Quitter Limusic",
 			"like_song": "Aimer ou ne plus aimer le morceau",
-			"toggle_sidebar": "Replier ou ouvrir la barre latérale"
+			"toggle_sidebar": "Replier ou ouvrir la barre latérale",
+			"change_hint": "Cliquez sur un raccourci pour le modifier.",
+			"press_key": "Appuyez sur les nouvelles touches…",
+			"is_global": "Ces touches correspondent à votre raccourci global pour « {action} ». Modifiez-le dans Paramètres › Raccourcis globaux, ou choisissez d'autres touches."
 		},
 		"tempo_pitch": {
 			"title": "Tempo, tonalité et réverbération",
@@ -1373,7 +1416,9 @@
 				"classical": "Classique",
 				"acoustic": "Acoustique",
 				"speech": "Voix parlée"
-			}
+			},
+			"export": "Exporter en fichier lisible par d'autres égaliseurs",
+			"export_done": "Égaliseur exporté"
 		}
 	},
 	"integrations": {
@@ -1483,7 +1528,7 @@
 		"search_reset": "Revenir à ce morceau",
 		"search_results": "Résultats pour {query}",
 		"translation": "Traduction",
-		"translation_hint": "Afficher la traduction sous chaque ligne si la source la propose",
+		"translation_hint": "Afficher la traduction sous chaque ligne",
 		"about": {
 			"lyricsplus": "Paroles Apple Music, mot à mot, avec la romanisation officielle Apple.",
 			"lrclib": "Bibliothèque libre et ouverte de paroles synchronisées. Offre la plus large couverture.",
@@ -1556,7 +1601,20 @@
 		"file_not_utf8": "Ce fichier n'est pas enregistré en texte UTF-8. Enregistrez-le en UTF-8 et réessayez.",
 		"file_untimed": "Ce fichier ne contient aucune parole minutée.",
 		"file_failed": "Impossible de lire ce fichier.",
-		"draft_ready": "Chaque ligne est minutée. Prêt à envoyer."
+		"draft_ready": "Chaque ligne est minutée. Prêt à envoyer.",
+		"delay": "Décalage pour tous les morceaux",
+		"delay_hint": "Pour les casques ou enceintes présentant une latence",
+		"translate": "Traduire ces paroles",
+		"translating": "Traduction en cours...",
+		"translate_into": "Traduire les paroles en {language}",
+		"translate_offer": "Les lignes des morceaux dont vous ouvrez les paroles sont envoyées à {service}, et la traduction s'affiche sous chaque ligne.",
+		"translate_on": "Activer",
+		"translate_settings": "Paramètres",
+		"translate_offline": "Impossible de joindre le service de traduction.",
+		"translate_limited": "Le service de traduction n'accepte plus de morceaux pour le moment. Réessayez plus tard.",
+		"translate_key": "Le service de traduction a refusé votre clé.",
+		"translate_setup": "Le service IA nécessite une adresse fonctionnelle et un nom de modèle.",
+		"translate_refused": "Le service de traduction n'a rien renvoyé d'exploitable."
 	},
 	"queue": {
 		"title": "File d'attente"
@@ -1663,7 +1721,9 @@
 		"marked_ai": "{name} marqué comme IA",
 		"not_ai": "{name} s'affiche à nouveau",
 		"removed_from_shortcuts": "Retiré des raccourcis",
-		"shortcuts_full": "Les raccourcis sont complets. Retirez-en un pour faire de la place."
+		"shortcuts_full": "Les raccourcis sont complets. Retirez-en un pour faire de la place.",
+		"finding_unheard": "Recherche de morceaux non écoutés…",
+		"all_heard": "Vous avez écouté tous les morceaux de {artist}"
 	},
 	"history": {
 		"title": "Historique",
@@ -1790,7 +1850,35 @@
 		"clear_desc": "Cela efface toutes les lectures comptabilisées sur cet appareil, donc vos statistiques repartent de zéro et En boucle se vide. Votre historique YouTube Music n'est pas modifié.",
 		"clear_confirm": "Effacer l'historique",
 		"cleared": "Historique d'écoute effacé",
-		"on_linked": "Comptabilisé à partir de ce que vous lisez dans Limusic, sur cet ordinateur et sur tout appareil associé avec lequel vous partagez l'historique. Cela reste sur vos appareils."
+		"on_linked": "Comptabilisé à partir de ce que vous lisez dans Limusic, sur cet ordinateur et sur tout appareil associé avec lequel vous partagez l'historique. Cela reste sur vos appareils.",
+		"on_imported": "Comptabilisé sur cet appareil à partir de ce que vous lisez dans Limusic et de l'historique que vous avez importé. Rien n'est envoyé ailleurs.",
+		"import": {
+			"button": "Importer l'historique",
+			"title": "Importer votre historique YouTube Music",
+			"step_pick": "Dans Google Takeout, sélectionnez uniquement YouTube et YouTube Music, puis dans ses données uniquement l'historique.",
+			"step_json": "Sous Formats multiples, passez l'historique de HTML à JSON.",
+			"step_zip": "Google vous envoie une archive zip. Choisissez-la ici, ou glissez-la sur cette fenêtre.",
+			"note": "Vos lectures passées rejoignent vos statistiques, votre Rétrospective et En boucle. Le fichier est lu sur cet ordinateur et rien n'est envoyé ailleurs.",
+			"open": "Ouvrir Google Takeout",
+			"before": "{count} lectures ici proviennent d'une importation.",
+			"remove": "Les retirer",
+			"removed": "Les lectures importées ont été supprimées",
+			"span": "De {from} à {to}",
+			"plays": "Nouvelles lectures",
+			"songs": "Morceaux différents",
+			"known": "Déjà comptabilisés",
+			"skipped": "Passés après quelques secondes",
+			"gone": "Introuvables sur YouTube",
+			"estimate": "Google n'indique pas la durée d'écoute, le temps est donc calculé à partir du démarrage du morceau suivant.",
+			"confirm": "Importer",
+			"nothing_new": "Rien de nouveau dans ce fichier.",
+			"done": "{count} lectures importées",
+			"failed": "Votre historique d'écoute n'a pas pu être modifié. Réessayez.",
+			"broken": "Ce fichier n'a pas pu être lu. Son téléchargement n'est peut-être pas terminé.",
+			"html": "Cet export contient l'historique sous forme de page web. Refaites-le dans Google Takeout en réglant l'historique sur JSON.",
+			"unknown": "Aucun historique de visionnage dans ce fichier. Choisissez l'archive zip issue de Google Takeout.",
+			"no_music": "Cet historique de visionnage ne contient aucune lecture YouTube Music."
+		}
 	},
 	"comments": {
 		"title": "Commentaires",
@@ -1984,7 +2072,8 @@
 			"ready": "Karaoké activé : voix supprimée",
 			"preparing": "Karaoké activé : préparation de ce titre en cours",
 			"failed": "Le karaoké n'a pas pu préparer ce titre",
-			"too_long": "Karaoké activé : ce titre est trop long"
+			"too_long": "Karaoké activé : ce titre est trop long",
+			"ready_level": "Karaoké activé : voix à {pct} %"
 		},
 		"panel": {
 			"title": "Karaoké",
@@ -2004,7 +2093,9 @@
 			"slot_waiting": "En attente",
 			"slot_failed": "Préparation impossible",
 			"quality": "Qualité",
-			"settings": "Paramètres du karaoké"
+			"settings": "Paramètres du karaoké",
+			"now_ready_level": "Voix à {pct} %",
+			"vocals": "Voix"
 		},
 		"setup": {
 			"title": "Configurer le karaoké",
@@ -2256,7 +2347,7 @@
 		"singer_all": "Tout le monde",
 		"singer_names": "Noms",
 		"singer_name_of": "Nom pour {singer}",
-		"singer_names_hint": "Affiché au-dessus de la partie de chaque chanteur dans les paroles.",
+		"singer_names_hint": "Affiché au-dessus de la partie de chaque chanteur dans les paroles. Pour une personne jouant un rôle, saisissez les deux : « Anna en tant que narratrice ».",
 		"bg": "Arrière-plan",
 		"bg_long": "Chœurs",
 		"bg_hint": "Cliquez sur les mots chantés en arrière-plan.",
@@ -2420,7 +2511,11 @@
 		"progress_label": "Minutée",
 		"timeline": "Chronologie",
 		"preview_stopped": "Lisez le morceau pour voir l'aperçu.",
-		"track_hint": "Faites glisser un mot pour le déplacer, ou ses bords pour modifier sa durée. Cliquez sur la piste pour lancer la lecture à partir d'ici."
+		"track_hint": "Faites glisser un mot pour le déplacer, ou ses bords pour modifier sa durée. Cliquez sur la piste pour lancer la lecture à partir d'ici.",
+		"next_line_hint": "Flèche vers le bas, ou molette de la souris sur la ligne",
+		"drag_hint_untimed": "Touchez d'abord les mots de cette ligne. Une fois qu'un mot a son minutage, vous pouvez le faire glisser ici.",
+		"beaten_title": "La version de quelqu'un d'autre a été mise en ligne avant que la vôtre ne soit relue",
+		"beaten": "Personne n'a refusé la vôtre, et elle est toujours là. Si elle est meilleure que celle en ligne, ouvrez-la et renvoyez-la par-dessus."
 	},
 	"limusic": {
 		"drafts": {
@@ -2521,7 +2616,8 @@
 		"my_lyrics_title": "Vos paroles",
 		"my_lyrics_hint": "Tout ce que vous avez envoyé, et le nombre de fois où les auditeurs l'ont vu. Un auditeur compte une fois par jour.",
 		"my_lyrics_empty": "Les paroles que vous envoyez apparaissent ici, avec le nombre de personnes qui les ont vues.",
-		"note_approved_live": "C'est désormais en ligne. Merci."
+		"note_approved_live": "C'est désormais en ligne. Merci.",
+		"status_stale": "Une autre version est passée en ligne"
 	},
 	"review": {
 		"title": "Relire les paroles",
@@ -2628,7 +2724,10 @@
 		"decided_rejected": "« {title} » refusé",
 		"decided_taken_down": "Retrait de « {title} » en cours",
 		"decided_kept": "Maintien de « {title} » en ligne",
-		"undo": "Annuler"
+		"undo": "Annuler",
+		"err_stale": "Une autre version de ce morceau est passée en ligne en premier, celle-ci a donc été fermée. Elle a quitté votre liste.",
+		"versions": "{count} versions en attente",
+		"versions_hint": "{count} versions de ce morceau sont en attente. En approuver une ferme les autres, comparez-les donc d'abord."
 	},
 	"team": {
 		"title": "Équipe des paroles",
@@ -2765,7 +2864,8 @@
 		"hide_named": "Masquer {name}",
 		"hide_card": "Masquer de la barre latérale",
 		"show_card": "Afficher dans la barre latérale",
-		"hidden_toast": "{name} est masqué. Personnaliser la barre latérale permet de le réafficher."
+		"hidden_toast": "{name} est masqué. Personnaliser la barre latérale permet de le réafficher.",
+		"sort_own": "Mon ordre"
 	},
 	"customize": {
 		"title": "Personnaliser la disposition",
@@ -2881,5 +2981,100 @@
 		"in_folder": "Dans {name}",
 		"added": "{count} ajouté(s) à {name}",
 		"all_here": "Tout ce qui se trouve dans votre bibliothèque est déjà dans ce dossier."
+	},
+	"engine": {
+		"skipped": "Ignoré (indisponible) : {title}",
+		"skipped_sign_in": "Ignoré (connexion requise) : {title}",
+		"skipped_silent": "Ignoré (le serveur n'a pas répondu) : {title}",
+		"file_gone": "{title} ne se trouve plus sur votre disque",
+		"file_missing": "ce fichier ne se trouve plus sur votre disque : {id}",
+		"no_stream": "aucun client n'a pu résoudre de flux lisible pour {id}",
+		"upload_failed": "cette importation n'a pas pu être lue. Essayez de vous reconnecter à YouTube Music ({id})",
+		"sign_in_for_song": "YouTube ne diffuse pas {id} sans compte. Connectez-vous depuis le menu du compte.",
+		"audio_device": "Votre périphérique audio est indisponible. Appuyez sur lecture une fois rétabli.",
+		"room_controls": "L'hôte contrôle la lecture. Cliquez sur un morceau pour l'ajouter à la file d'attente de la session.",
+		"room_tempo": "Le tempo ne peut pas être modifié pendant l'écoute partagée",
+		"room_wants_in": "{name} souhaite rejoindre",
+		"room_you_host": "Vous êtes désormais l'hôte.",
+		"room_song_added": "{name} a ajouté {title}",
+		"room_song_taken": "Ajouté à la file d'attente de la session.",
+		"room_no_server": "Impossible de joindre le serveur d'Écouter ensemble.",
+		"room_lost": "Connexion au salon perdue.",
+		"room_leave_first": "Quittez d'abord ce salon.",
+		"room_server_full": "Le serveur est plein, réessayez plus tard.",
+		"room_no_code": "Aucun salon avec ce code.",
+		"room_no_host": "L'hôte n'est pas dans ce salon pour le moment.",
+		"room_full": "Ce salon est complet.",
+		"room_host_approves": "Seul l'hôte peut approuver les demandes d'accès.",
+		"room_declined": "L'hôte a refusé votre demande.",
+		"room_song_too_long": "Les détails de ce morceau sont trop longs pour être partagés.",
+		"room_host_only": "Seul l'hôte contrôle la lecture.",
+		"room_songs_waiting": "Trop de morceaux sont en attente auprès de l'hôte.",
+		"room_song_declined": "L'hôte a refusé votre suggestion.",
+		"room_removed": "L'hôte vous a retiré du salon.",
+		"room_expired": "Votre session a expiré.",
+		"room_closed": "L'hôte a fermé la session.",
+		"room_queue_too_big": "La file d'attente est trop volumineuse pour être partagée.",
+		"link_invalid": "Ce lien n'est pas valide.",
+		"link_too_many": "Trop d'appareils sont associés.",
+		"link_offline": "Cet appareil n'est pas en ligne.",
+		"link_nothing_playing": "Aucun autre appareil ne lit de musique pour le moment.",
+		"link_code": "Ce code est incorrect ou a expiré.",
+		"sign_in_first": "Connectez-vous d'abord pour utiliser cette fonction.",
+		"on_repeat": "En boucle se construit à partir de ce que vous écoutez.",
+		"liked_music": "Titres likés suit vos mentions J'aime ; aimez plutôt le morceau.",
+		"device_playlist": "Cette playlist se trouve sur cet appareil, cette option n'est donc pas disponible pour elle.",
+		"device_playlist_gone": "Cette playlist ne se trouve plus sur cet appareil.",
+		"album_not_saved": "Cet album ne peut pas être enregistré.",
+		"not_saved": "Impossible d'enregistrer ceci dans la bibliothèque.",
+		"playlist_name": "Donnez un nom à la playlist.",
+		"playlist_has_song": "Cette piste est déjà dans la playlist.",
+		"playlist_owner": "Seul le propriétaire de la playlist peut y ajouter des morceaux.",
+		"playlist_edit_refused": "YouTube a refusé la modification de la playlist.",
+		"playlist_collaboration": "YouTube Music n'a pas pu activer la collaboration pour cette playlist.",
+		"playlist_invite": "Ce lien d'invitation ne fonctionne plus.",
+		"cover_kind": "Choisissez une image JPEG ou PNG : YouTube Music n'accepte aucun autre format.",
+		"cover_size": "Cette image dépasse 8 Mo. Choisissez-en une plus petite.",
+		"cover_kept": "Retiré ici, mais YouTube Music a conservé sa copie.",
+		"cover_refused": "Illustration enregistrée sur cet appareil. {error}",
+		"cover_failed": "Illustration enregistrée ici, mais la mise en ligne vers YouTube Music a échoué : {error}",
+		"cover_phone": "YouTube Music n'autorise les illustrations de playlist personnalisées que sur les comptes disposant d'un numéro de téléphone vérifié.",
+		"write_uncertain": "La requête a peut-être atteint YouTube.",
+		"write_refused": "YouTube n'a pas accepté cette action.",
+		"account_changed": "Le compte connecté a changé.",
+		"session_expired": "Votre session YouTube Music a expiré. Ouvrez le menu du compte et reconnectez-vous.",
+		"signin_skipped": "Le compte actif a changé, cette connexion a donc été ignorée.",
+		"signin_incomplete": "La connexion ne s'est pas terminée. Réessayez de vous connecter.",
+		"signin_refused": "Cette session n'a pas pu être authentifiée. Reconnectez-vous.",
+		"signin_failed": "Échec de la connexion : {error}",
+		"signin_no_identity": "Cette session n'a renvoyé aucune identité de compte",
+		"channel_sign_in": "Connectez-vous avant de changer de chaîne.",
+		"channel_gone": "Cette chaîne YouTube n'est plus disponible. Actualisez la liste et réessayez.",
+		"channel_unconfirmed": "YouTube n'a pas confirmé cette chaîne. Réessayez de vous connecter.",
+		"channel_failed": "Impossible de changer de chaîne YouTube : {error}",
+		"channel_expired": "La session YouTube a expiré avant que la chaîne ne puisse être enregistrée.",
+		"channel_not_saved": "Impossible d'enregistrer la chaîne YouTube sélectionnée : {error}",
+		"account_gone": "Ce compte n'est plus enregistré.",
+		"account_expired": "La session de ce compte a expiré. Reconnectez-vous avec celui-ci.",
+		"account_failed": "Impossible de changer de compte : {error}",
+		"account_not_active": "Impossible d'activer le compte : {error}",
+		"radio_none": "Cet élément n'a pas de radio associée.",
+		"radio_album": "Cet album n'a pas de radio.",
+		"radio_artist": "Cet artiste n'a pas de radio.",
+		"radio_youtube": "YouTube n'a pas de radio pour ceci.",
+		"lastfm_timeout": "L'autorisation Last.fm a expiré. Réessayez.",
+		"listenbrainz_token": "ListenBrainz a refusé ce jeton",
+		"listenbrainz_failed": "ListenBrainz : {error}",
+		"browser_failed": "Impossible d'ouvrir le navigateur : {error}"
+	},
+	"private": {
+		"title": "Session privée",
+		"hint": "Tant qu'elle est active, ce que vous écoutez reste hors de votre historique, de vos statistiques et d'En boucle, et n'est pas envoyé à Last.fm, ListenBrainz ni Discord. Les recherches récentes ne sont pas non plus enregistrées. Elle reste active jusqu'à ce que vous la désactiviez.",
+		"start": "Démarrer une session privée",
+		"end": "Terminer la session privée",
+		"started": "Session privée activée. Ce que vous écoutez n'est ni conservé ni partagé.",
+		"ended": "Session privée terminée. La comptabilisation reprend au prochain morceau.",
+		"mark": "Session privée active. Cliquez pour la terminer.",
+		"discord": "Masqué pendant votre session privée"
 	}
 }
