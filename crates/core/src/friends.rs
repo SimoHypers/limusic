@@ -18,7 +18,7 @@ pub use listen_protocol::google_image;
 
 pub use friends_protocol::{
     clean_code, clean_name, clean_note, Blocked, Device, Face, Friend, Item, ItemKind, Link,
-    LinkOwner, Me, Song, Status, Track, FRIENDS_MAX, KNOCK_SECS, MARKS, NAME_MAX, NOTE_MAX,
+    LinkOwner, Me, Song, Status, Track, FRIENDS_MAX, KNOCK_SECS, NAME_MAX, NOTE_MAX,
     PHOTO_MAX_BYTES, PHOTO_SIDE, SEND_MAX, TINTS,
 };
 use friends_protocol::{ClientMessage, Code, Profile, Send, Sent, ServerMessage, SignedIn};
@@ -89,8 +89,6 @@ pub struct View {
     pub friends: Vec<Friend>,
     /// What waits for the user, newest first.
     pub items: Vec<Item>,
-    /// The user's own marks, by friend and song: the mark and the item it made.
-    pub marks: HashMap<(String, String), (String, Option<String>)>,
     /// Friends asked "can I listen with you", until when (unix seconds).
     pub asked: HashMap<String, i64>,
     /// How many of `items` are new since the user last looked.
@@ -102,9 +100,6 @@ pub struct View {
 impl View {
     pub fn friend(&self, id: &str) -> Option<&Friend> {
         self.friends.iter().find(|f| f.id == id)
-    }
-    pub fn mark(&self, friend: &str, song: &str) -> Option<&str> {
-        self.marks.get(&(friend.to_owned(), song.to_owned())).map(|(m, _)| m.as_str())
     }
 }
 
@@ -949,44 +944,6 @@ impl FriendsSession {
 
     pub async fn unsend(&self, ids: Vec<String>) -> Res<()> {
         self.call(Method::POST, "/v1/unsend", Sent { ids }).await
-    }
-
-    /// Put `mark` on a song of a friend's, or take it off when it is the one there. Shown at once.
-    pub async fn react(&self, friend: &str, track: Track, mark: &str) -> Res<()> {
-        let at = (friend.to_owned(), track.id.clone());
-        let was = self.lock().view.marks.get(&at).cloned();
-        let off = was.as_ref().is_some_and(|(m, _)| m == mark);
-        self.change(false, |i| match off {
-            true => i.view.marks.remove(&at),
-            false => i.view.marks.insert(at.clone(), (mark.to_owned(), None)),
-        });
-        let done = if off {
-            let ids = was.iter().filter_map(|(_, id)| id.clone()).collect();
-            self.unsend(ids).await.map(|()| None)
-        } else {
-            let s = Send {
-                to: vec![friend.into()],
-                kind: ItemKind::React,
-                track: Some(track),
-                mark: Some(mark.into()),
-                invite: None,
-            };
-            self.send(s).await.map(|ids| ids.into_iter().next())
-        };
-        self.change(false, |i| match &done {
-            Ok(id) => {
-                if let Some(m) = i.view.marks.get_mut(&at).filter(|(m, _)| m == mark) {
-                    m.1 = id.clone();
-                }
-            }
-            Err(_) => {
-                match was {
-                    Some(m) => i.view.marks.insert(at, m),
-                    None => i.view.marks.remove(&at),
-                };
-            }
-        });
-        done.map(|_| ())
     }
 
     /// Done with it, here and on every other device.

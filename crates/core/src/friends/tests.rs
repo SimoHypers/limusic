@@ -311,16 +311,12 @@ fn two_desktops_and_a_server() {
         assert_eq!(sam.view().me.note, "exam week");
 
         let t = track("BBBBBBBBBBB").unwrap();
-        maya.react(&id, t.clone(), "fire").await.unwrap();
-        assert_eq!(maya.view().mark(&id, "BBBBBBBBBBB"), Some("fire"));
-        let ids = maya.send_song(vec![id.clone()], t.clone()).await.unwrap();
+        let ids = maya.send_song(vec![id], t).await.unwrap();
         let s = sam.clone();
-        until("both arrive", Box::new(move || s.view().items.len() == 3)).await;
+        until("a song arrives", Box::new(move || s.view().items.len() == 2)).await;
         maya.unsend(ids).await.unwrap();
-        maya.react(&id, t, "fire").await.unwrap();
-        assert_eq!(maya.view().mark(&id, "BBBBBBBBBBB"), None);
         let s = sam.clone();
-        until("both are taken back", Box::new(move || s.view().items.len() == 1)).await;
+        until("and is taken back", Box::new(move || s.view().items.len() == 1)).await;
         let left = sam.view().items[0].id.clone();
         sam.dismiss(&[left]);
         assert!(sam.view().items.is_empty());

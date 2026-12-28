@@ -1044,11 +1044,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   everything starts at the title's left edge, and a row whose wash needs room takes it outside (`mx(px(-8.))`). (2026-12-28)
 - **One value, one control.** A code with Show, Copy and Save to a file under it was three buttons for one job: now it is one box, a click
   uncovers it and its one button copies (`settings/friends.rs`). Ask what each button is for before adding the second. (2026-12-28)
-- **Emoji are pictures, never line icons.** A HugeIcons heart or laughing face beside text reads as a control. The five reactions are
-  Fluent Emoji PNGs in `assets/emoji`, 48 px for a drawn 18 to 24 (`friends::emoji`), the same on every system. (2026-12-28)
 - **Rows of one list share one height and one shape.** Songs that waited stood above the people as blocks of 130 px, and three of them pushed
   everybody out of sight. As rows like the rest (a small picture, two lines, icons at the end, a click for the first thing you would do) the same
-  list fits without scrolling (`everyone::entry`). (2026-12-28)
+  list fits without scrolling (`friends/panel.rs`, `Row`). (2026-12-28)
 - **A popover opens on the press, not the click.** Anything inside its trigger that stops a mouse down keeps it shut, with nothing in the log. The
   kit's popover stops the press itself, so a trigger in the title bar needs no guard against moving the window; a `HoverCard`'s does.
   (2026-12-28)
@@ -1058,3 +1056,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   words take `.xsmall()` (12 px), with `.h()` and `.px()` after it. A compact panel kept 14 px in every button that way. (2026-12-28)
 - **A sign under 12 px needs its parts apart.** A filled bell at 10 px is a blob: the clapper has to stand a pixel off the body to read. Look at it
   at 1x, scaled up without smoothing. (2026-12-28)
+- **An action stands at the end of the row it is about**, over the words and only while the pointer is there (`friends/panel.rs`, `Row::tools`: a
+  fade from clear to the row's own colour under them, so a long title is cut only then). Where a card has room for buttons, they run from edge to
+  edge with words on them. Four icon buttons of four widths in one row were the part of the Friends card nobody could read. (2026-12-29)
+- **A side panel is 95% of its colour**, so a row that paints its full background shows as a patch on it, plainly in a light theme. Paint the hover
+  wash alone, and keep the opaque colour for what is cut out of it (a status mark's edge). (2026-12-29)
+- **`hover::menu_spot` works in any row with a `context_menu`**, not only in the hover layer: the ⋯ and the right-click are then one menu, and it
+  stays open when the row's own hover is gone. A `dropdown_menu` on a button that fades out with the row goes with it. (2026-12-29)

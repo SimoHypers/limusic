@@ -5,8 +5,7 @@
 //!   cargo run -p friends-server --example bots -- K7QM2-XPT9A
 //!
 //! Maya changes songs every 40 seconds, Leo listens and pauses, Noor is on Do Not Disturb but sends a song
-//! and asks to listen along, Ava is idle, Sam is never on and left a song. They love every song they
-//! are sent. With `crowd <n>` instead of a code it opens that many sockets, 1,200 at most (the limit
+//! and asks to listen along, Ava is idle, Sam is never on and left a song. With `crowd <n>` instead of a code it opens that many sockets, 1,200 at most (the limit
 //! for one address), and holds them for 30 seconds to see what one costs: 11 KB of the server's
 //! memory on 2026-12-28.
 
@@ -113,11 +112,6 @@ async fn live(who: SignedIn, idle: bool, beats: Vec<(u64, Option<Track>)>) -> Re
                 let Some(Ok(m)) = m else { return Err("the server closed the socket".into()) };
                 let Ok(ServerMessage::Item { item }) = serde_json::from_str(m.to_text()?) else { continue };
                 println!("{} got {:?}", who.me.name, item.kind);
-                if item.kind == ItemKind::Song {
-                    tokio::time::sleep(Duration::from_secs(3)).await;
-                    let body = json!({ "to": [item.from], "kind": "react", "track": item.track, "mark": "fire" });
-                    ask("/v1/send", &who.key, body).await?;
-                }
             }
         }
     }

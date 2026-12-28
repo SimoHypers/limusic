@@ -450,9 +450,12 @@ impl PlayerBar {
     /// Change the panels from a button.
     fn panels(&self, f: fn(&mut Panels)) -> impl Fn(&ClickEvent, &mut Window, &mut gpui::App) {
         let panels = self.panels.clone();
-        move |_, _, cx| {
+        move |_, window, cx| {
+            let narrow = super::now::narrow(window);
             panels.update(cx, |p, cx| {
                 f(p);
+                // One at a time where each covers the page.
+                p.friends &= !(narrow && (p.show_queue() || p.show_lyrics()));
                 cx.notify();
             })
         }

@@ -15,7 +15,7 @@ use axum::{Json, Router};
 use base64::Engine as _;
 use friends_protocol::{
     clean_code, clean_name, clean_note, Code, Face, Item, ItemKind, LinkOwner, Profile, Send, Sent,
-    ServerMessage, SignedIn, MARKS, PHOTO_MAX_BYTES, SEND_MAX, TINTS,
+    ServerMessage, SignedIn, PHOTO_MAX_BYTES, SEND_MAX, TINTS,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -517,11 +517,6 @@ async fn send(State(app): State<Arc<App>>, who: Who, body: Bytes) -> Res<Respons
         ItemKind::Song => {
             item.track = Some(track.ok_or(BAD)?);
             ("send", 60)
-        }
-        ItemKind::React => {
-            item.track = Some(track.ok_or(BAD)?);
-            item.mark = Some(s.mark.filter(|m| MARKS.contains(&m.as_str())).ok_or(BAD)?);
-            ("react", 300)
         }
         ItemKind::Room => {
             item.track = track;

@@ -25,9 +25,6 @@ pub const SEND_MAX: usize = 10;
 pub const ROOM_SECS: i64 = 10 * 60;
 pub const KNOCK_SECS: i64 = 5 * 60;
 
-/// The marks a friend can put on a song. An app draws one it does not know as a heart.
-pub const MARKS: [&str; 5] = ["heart", "fire", "laugh", "cry", "headphones"];
-
 /// What stands for a person: their picture, or a cover they picked, or their first letter on a
 /// colour. The first one there wins.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,8 +108,6 @@ pub struct Friend {
 #[serde(rename_all = "snake_case")]
 pub enum ItemKind {
     Song,
-    /// `mark` on a `track` the reader played or sent.
-    React,
     /// An open Listen Together room, or the answer to a knock.
     Room,
     /// "Can I listen with you?"
@@ -133,8 +128,6 @@ pub struct Item {
     pub kind: ItemKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub track: Option<Track>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mark: Option<String>,
     /// A Listen Together invite, as the app's own link code writes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invite: Option<String>,
@@ -303,8 +296,6 @@ pub struct Send {
     pub kind: ItemKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub track: Option<Track>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mark: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invite: Option<String>,
 }

@@ -18,7 +18,7 @@ const FRIENDS: [string, string][] = [
   ['Who your friends are, and who you blocked', 'Until one of you removes the other, or you unblock them'],
   ['The devices you are signed in on, and the day each was last used', 'A year after the last use'],
   ['A scrambled copy of your recovery code, which cannot be turned back into it', 'Until you make a new one'],
-  ['Songs and reactions you send', 'Until your friend is done with them, two weeks at most'],
+  ['Songs you send', 'Until your friend is done with them, two weeks at most'],
   ['Your friend link', 'A week'],
   ['Reports about a person', '90 days'],
   ['The song you play and the last one you played', 'Never written down. Passed on to your friends, and gone from memory after a day'],

@@ -3029,7 +3029,7 @@ pub(super) const NOW_PILL_KEY: &str = "native_now_playing_pill";
 pub(super) fn page_width(window: &Window, cx: &App) -> f32 {
     let w = f32::from(window.viewport_size().width);
     let p = cx.global::<nav::Ui>().panels.read(cx);
-    let open = p.show_queue() as u8 + p.show_lyrics() as u8;
+    let open = p.show_queue() as u8 + p.show_lyrics() as u8 + p.friends as u8;
     let panels = if w < 1024. { 0. } else { super::PANEL_W * open as f32 };
     w - super::sidebar::width_in(w) - panels
 }

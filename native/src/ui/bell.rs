@@ -1053,7 +1053,7 @@ fn entry(
             let key = format!("f:{}", i.id);
             let (picture, said, under) = friends::told(&i, PIC, cx);
             let body = div().child(line(said)).children(under.map(detail));
-            // A song plays, a question gets its yes; an emoji is only told.
+            // A song plays, a question gets its yes; a new friend is only told.
             let go = friends::action_of(&i).map(|(_, go)| -> Click { Box::new(move |cx| go(cx)) });
             let lit = lit.contains(&key);
             row(ix, picture, body, Some(i.at), lit, go, Some(key), shown, dates, now, cx)

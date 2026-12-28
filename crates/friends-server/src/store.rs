@@ -69,10 +69,9 @@ CREATE TABLE items (
     id     TEXT PRIMARY KEY,
     person TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,  -- who it waits for
     sender TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
-    kind   TEXT NOT NULL,             -- song | react | friend
+    kind   TEXT NOT NULL,             -- song | friend
     video  TEXT,
     track  TEXT,
-    mark   TEXT,
     at     INTEGER NOT NULL
 ) WITHOUT ROWID;
 CREATE INDEX items_person ON items(person, at);
@@ -529,13 +528,11 @@ pub fn open_link(conn: &mut Connection, code: &str, who: &str, now: i64) -> Resu
 fn kind_str(k: ItemKind) -> &'static str {
     match k {
         ItemKind::Song => "song",
-        ItemKind::React => "react",
         _ => "friend",
     }
 }
 
-/// Keep `item` for `person` under a new id. A song sent twice, or a second mark on one song, takes
-/// the first one's place.
+/// Keep `item` for `person` under a new id. A song sent twice takes the first one's place.
 pub fn put_item(conn: &Connection, person: &str, mut item: Item) -> Result<Item> {
     item.id = new_id();
     let video = item.track.as_ref().map(|t| t.id.clone());
@@ -544,8 +541,8 @@ pub fn put_item(conn: &Connection, person: &str, mut item: Item) -> Result<Item>
         params![person, item.from, kind_str(item.kind), video],
     )?;
     conn.execute(
-        "INSERT INTO items (id, person, sender, kind, video, track, mark, at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO items (id, person, sender, kind, video, track, at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             item.id,
             person,
@@ -553,7 +550,6 @@ pub fn put_item(conn: &Connection, person: &str, mut item: Item) -> Result<Item>
             kind_str(item.kind),
             video,
             item.track.as_ref().map(|t| serde_json::to_string(t).unwrap_or_default()),
-            item.mark,
             item.at
         ],
     )?;
@@ -563,7 +559,7 @@ pub fn put_item(conn: &Connection, person: &str, mut item: Item) -> Result<Item>
 /// Newest first.
 pub fn items(conn: &Connection, person: &str, now: i64) -> Result<Vec<Item>> {
     conn.prepare_cached(
-        "SELECT id, sender, kind, track, mark, at FROM items
+        "SELECT id, sender, kind, track, at FROM items
          WHERE person = ?1 AND at > ?2 ORDER BY at DESC LIMIT 200",
     )?
     .query_map(params![person, now - ITEM_SECS], |r| {
@@ -571,18 +567,9 @@ pub fn items(conn: &Connection, person: &str, now: i64) -> Result<Vec<Item>> {
         let track = track.and_then(|t| serde_json::from_str::<Track>(&t).ok());
         let kind = match r.get::<_, String>(2)?.as_str() {
             "song" => ItemKind::Song,
-            "react" => ItemKind::React,
             _ => ItemKind::Friend,
         };
-        Ok(Item {
-            id: r.get(0)?,
-            from: r.get(1)?,
-            kind,
-            track,
-            mark: r.get(4)?,
-            invite: None,
-            at: r.get(5)?,
-        })
+        Ok(Item { id: r.get(0)?, from: r.get(1)?, kind, track, invite: None, at: r.get(4)? })
     })?
     .collect()
 }

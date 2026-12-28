@@ -58,9 +58,17 @@ pub(super) const COVER_KEY: &str = "native_cover_lyric";
 /// How long the volume level stays on the cover after the wheel stops.
 pub(super) const LEVEL_HOLD: Duration = Duration::from_secs(1);
 
-/// The stage shows from `md` up; narrower, the tabs take the whole view.
-fn has_stage(window: &Window) -> bool {
-    window.viewport_size().width >= px(768.)
+/// Under the web's `lg`: a side panel covers most of the page, over a scrim.
+pub(super) fn narrow(window: &Window) -> bool {
+    window.viewport_size().width < px(1024.)
+}
+
+/// The stage shows from `md` up; narrower, or with friends beside it and too little left, the tabs
+/// take the whole view.
+fn has_stage(p: &Panels, window: &Window) -> bool {
+    let w = f32::from(window.viewport_size().width);
+    let side = inset(p, window);
+    w >= 768. && (side == 0. || w - super::sidebar::width_in(w) - side - column_w(window) >= 300.)
 }
 
 /// The tabs column: `md:w-[22rem] xl:w-[26rem]`.
@@ -95,13 +103,14 @@ fn classic_spacing(window: &Window) -> (f32, f32, f32) {
     (x, y, if w >= 1280. { 40. } else { 24. })
 }
 
-/// Untabbed, the open side panels take their width off the view from `lg` up (`lg:right-80`);
-/// narrower they float over it behind a scrim.
+/// The side panels open over the view take their width off it from `lg` up (`lg:right-80`): friends
+/// always, the others untabbed. Narrower they float over it behind a scrim.
 pub(super) fn inset(p: &Panels, window: &Window) -> f32 {
-    if !p.untabbed || window.viewport_size().width < px(1024.) {
+    if narrow(window) {
         return 0.;
     }
-    PANEL_W * (p.show_queue() as u8 + p.show_lyrics() as u8) as f32
+    let others = if p.untabbed { p.show_queue() as u8 + p.show_lyrics() as u8 } else { 0 };
+    PANEL_W * (others + p.friends as u8) as f32
 }
 
 /// The column at the window's right that the bar's card keeps clear of while it has room
@@ -112,17 +121,18 @@ pub(super) fn inset(p: &Panels, window: &Window) -> f32 {
 pub(super) fn beside(p: &Panels, window: &Window) -> f32 {
     let tabs = p.player && !p.classic && parts(p, window) == (true, true);
     let column = if tabs { column_w(window) } else { 0. };
-    if window.viewport_size().width < px(1024.) {
+    if narrow(window) {
         return column;
     }
-    column + PANEL_W * (p.show_queue() as u8 + (p.show_lyrics() && !p.big) as u8) as f32
+    let open = [p.show_queue(), p.show_lyrics() && !p.big, p.friends];
+    column + PANEL_W * open.into_iter().filter(|o| *o).count() as f32
 }
 
 /// What the view shows: the picture (the stage or the classic one), and the tabs. Enlarged
 /// lyrics, or a window under `md`, leave the tabs alone.
 pub(super) fn parts(p: &Panels, window: &Window) -> (bool, bool) {
     let tabbed = !p.untabbed;
-    (!tabbed || (!p.big && has_stage(window)), tabbed)
+    (!tabbed || (!p.big && has_stage(p, window)), tabbed)
 }
 
 /// The cover's side. New layout: whichever is smaller of the stage's width and the height the

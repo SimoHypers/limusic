@@ -1,5 +1,5 @@
-//! Friends in the title bar, which is all the place they have: your own face with your menu under
-//! it, the faces of who is here, each with a card, and the list of everyone at the end.
+//! Friends in the title bar: your own face with your menu under it, the faces of who is here, each
+//! with a card, and at the end the button of the side panel with everyone.
 
 use std::time::Duration;
 
@@ -17,7 +17,7 @@ use limusic_core::friends::{Friend, Phase, NOTE_MAX};
 use super::super::widgets::{button, icon};
 use super::super::{motion, nav};
 use super::status::{own, worn};
-use super::{card, everyone, model, show, status, Menu};
+use super::{card, model, open_panel, panel_open, show_mine, status, toggle_panel};
 use crate::i18n::t;
 use crate::theme;
 
@@ -35,14 +35,14 @@ pub(in crate::ui) fn attach(window: &mut Window, cx: &mut App) {
     });
     let enter = window.subscribe(&note, cx, |_, ev: &InputEvent, window, cx| {
         if matches!(ev, InputEvent::PressEnter { .. }) {
-            show(Menu::Shut, window, cx)
+            show_mine(false, window, cx)
         }
     });
     enter.detach();
-    model(cx).update(cx, |f, _| (f.note, f.menu) = (Some(note), Menu::Shut));
+    model(cx).update(cx, |f, _| (f.note, f.mine) = (Some(note), false));
 }
 
-/// How many friends' faces a window has room for. In the narrowest the list's button counts them.
+/// How many friends' faces a window has room for. In the narrowest the panel's button counts them.
 fn slots(window: f32) -> usize {
     match window {
         w if w < 760. => 0,
@@ -69,19 +69,23 @@ pub(in crate::ui) fn width(window: &Window, cx: &App) -> f32 {
 }
 
 pub(in crate::ui) fn row(anchor: Anchor, window: &mut Window, cx: &mut App) -> AnyElement {
-    let (there, me, menu, mut faces) = {
+    let (there, me, mine, mut faces) = {
         let m = model(cx);
         let f = m.read(cx);
-        (f.view.phase != Phase::Off, f.view.me.clone(), f.menu, f.faces())
+        (f.view.phase != Phase::Off, f.view.me.clone(), f.mine, f.faces())
     };
     let rest = faces.split_off(faces.len().min(room(window)));
     let mine = there.then(|| {
         let id = "title-friends-mine";
-        let trigger =
-            trigger(id, t("friends.your_status"), menu == Menu::Mine, cx, move |base, cx| {
-                own(&me, SIDE, base, cx).into_any_element()
-            });
-        popup(Menu::Mine, menu, anchor, trigger)
+        let trigger = press(id, t("friends.your_status"), mine, cx, move |base, cx| {
+            own(&me, SIDE, base, cx).into_any_element()
+        });
+        Popover::new("friends-mine")
+            .anchor(anchor)
+            .open(mine)
+            .on_open_change(|open, window, cx| show_mine(*open, window, cx))
+            .trigger(trigger)
+            .rounded(theme::radius_xl())
             .w(px(232.))
             .p(px(6.))
             .content(|_, _, cx| status::menu(cx))
@@ -89,10 +93,9 @@ pub(in crate::ui) fn row(anchor: Anchor, window: &mut Window, cx: &mut App) -> A
     let faces: Vec<_> = faces.into_iter().map(|f| one(f, anchor, window, cx)).collect();
     let everyone = {
         let id = "title-friends-everyone";
-        let label = t(if there { "friends.everyone" } else { "friends.title" });
         let asks = rest.iter().any(|f| model(cx).read(cx).wants(&f.id));
         let more = rest.len();
-        let trigger = trigger(id, label, menu == Menu::Everyone, cx, move |base, cx| {
+        press(id, t("friends.title"), panel_open(cx), cx, move |base, cx| {
             let muted = cx.theme().muted_foreground;
             let el = match more {
                 0 => div().child(icon("UserMultiple02Icon").size(px(16.)).text_color(muted)),
@@ -111,11 +114,8 @@ pub(in crate::ui) fn row(anchor: Anchor, window: &mut Window, cx: &mut App) -> A
                 .child(el)
                 .when(asks, |d| d.child(bell(1., base, cx)))
                 .into_any_element()
-        });
-        popup(Menu::Everyone, menu, anchor, trigger)
-            .w(px(everyone::width(cx)))
-            .p_0()
-            .content(|_, window, cx| everyone::panel(window, cx))
+        })
+        .on_click(|_, window, cx| toggle_panel(window, cx))
     };
     div()
         .h_full()
@@ -153,8 +153,8 @@ fn slot(
     })
 }
 
-/// [`slot`] as the button a popover needs, without the kit's own wash.
-fn trigger(
+/// [`slot`] as a button, without the kit's own wash.
+fn press(
     id: &'static str,
     label: String,
     open: bool,
@@ -168,24 +168,6 @@ fn trigger(
         open,
         draw,
     ))
-}
-
-fn popup(which: Menu, now: Menu, anchor: Anchor, trigger: Button) -> Popover {
-    let id = if which == Menu::Mine { "friends-mine" } else { "friends-everyone" };
-    Popover::new(id)
-        .anchor(anchor)
-        .open(now == which)
-        .on_open_change(move |open, window, cx| {
-            let now = model(cx).read(cx).menu;
-            match open {
-                true => show(which, window, cx),
-                // The other one may have opened by the same press.
-                false if now == which => show(Menu::Shut, window, cx),
-                false => {}
-            }
-        })
-        .trigger(trigger)
-        .rounded(theme::radius_xl())
 }
 
 /// Something of theirs waits: a small bell over the upper right corner, on `base`.
@@ -208,7 +190,7 @@ fn one(f: Friend, anchor: Anchor, window: &mut Window, cx: &mut App) -> AnyEleme
     let m = model(cx);
     let (open, moving, asks) = {
         let m = m.read(cx);
-        let open = m.card.as_ref() == Some(&f.id) && m.menu == Menu::Shut;
+        let open = m.card.as_ref() == Some(&f.id) && !m.mine;
         (open, m.card.is_some(), m.wants(&f.id))
     };
     let (fast, normal, enter) = (motion::fast(cx), motion::normal(cx), motion::enter(cx));
@@ -231,19 +213,21 @@ fn one(f: Friend, anchor: Anchor, window: &mut Window, cx: &mut App) -> AnyEleme
             }
             model(cx).update(cx, |m, cx| {
                 if *open {
-                    (m.card, m.more) = (Some(whose.clone()), None);
+                    m.card = Some(whose.clone());
                 } else if m.card.as_ref() == Some(&whose) {
                     m.card = None;
-                    m.done.clear();
                 }
                 cx.notify();
             })
         })
         .trigger(slot(id, open, move |base, cx| {
             div()
+                .id("face")
                 .relative()
+                .cursor_pointer()
                 // The kit's bar starts a window move on a press anywhere in it.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(|_, window, cx| open_panel(window, cx))
                 .child(worn(&f, SIDE, base, cx))
                 .when(rings > 0., |d| d.child(bell(rings, base, cx)))
                 .into_any_element()
@@ -256,11 +240,11 @@ fn one(f: Friend, anchor: Anchor, window: &mut Window, cx: &mut App) -> AnyEleme
             div()
                 .opacity(come)
                 .mt(px(-6. * (1. - come)))
-                .w(px(264.))
+                .w(px(card::WIDTH))
                 .popover_style(cx)
                 .rounded(theme::radius_xl())
                 .p_3()
-                .child(card::card(&f, card::Place::Bar, cx))
+                .child(card::card(&f, cx))
         })
         .into_any_element()
 }

@@ -741,6 +741,8 @@ pub struct Panels {
     pub big: bool,
     pub queue: bool,
     pub lyrics: bool,
+    /// The side panel with friends, which no tab stands for: it stays over the open view.
+    pub friends: bool,
     /// The classic player layout (`appearance.classicPlayer`).
     pub classic: bool,
     /// Queue and lyrics stay side panels while the view is open (`appearance.tabbedPlayer` off).
@@ -784,6 +786,7 @@ impl Default for Panels {
             big: false,
             queue: false,
             lyrics: false,
+            friends: false,
             classic: false,
             untabbed: false,
             theater: false,
@@ -863,7 +866,8 @@ impl Panels {
         if self.tabs() {
             self.set_tab(Tab::Queue)
         } else {
-            self.queue = !self.queue
+            self.queue = !self.queue;
+            self.lyrics &= !(self.queue && self.friends);
         }
     }
     pub fn toggle_lyrics(&mut self) {
@@ -872,6 +876,17 @@ impl Panels {
         } else {
             self.lyrics = !self.lyrics;
             self.big &= self.lyrics;
+            self.queue &= !(self.lyrics && self.friends);
+        }
+    }
+    /// Never three side panels: with the two others open the lyrics go, and in a `narrow` window,
+    /// where one covers the page, both do.
+    pub fn toggle_friends(&mut self, narrow: bool) {
+        self.friends = !self.friends;
+        if self.friends {
+            self.lyrics &= !(narrow || self.queue);
+            self.queue &= !narrow;
+            self.big &= self.lyrics || self.player;
         }
     }
     pub fn set_tab(&mut self, tab: Tab) {
@@ -891,6 +906,7 @@ impl Panels {
     pub fn open_lyrics(&mut self) {
         if self.untabbed {
             self.lyrics = true;
+            self.queue &= !self.friends;
             return;
         }
         self.set_tab(Tab::Lyrics);
@@ -945,6 +961,7 @@ pub struct Shell {
     playhead: Entity<editor::Playhead>,
     edit_spot: std::rc::Rc<std::cell::Cell<Option<editor::Spot>>>,
     queue_list: Entity<QueueList>,
+    friends: Entity<friends::panel::Panel>,
     lyrics_view: Entity<LyricsView>,
     now: Entity<NowPlaying>,
     /// The now-playing view's tabs and its lit room, siblings of `now` (now.rs says why).
@@ -1017,6 +1034,7 @@ impl Shell {
             cx.new(|cx| LibraryPage::new(state.clone(), models.library.clone(), window, cx));
         let history = cx.new(|cx| HistoryPage::new(state.clone(), window, cx));
         friends::bar::attach(window, cx);
+        let friends_panel = cx.new(|cx| friends::panel::Panel::new(panels.clone(), cx));
         let stats = cx.new(|cx| StatsPage::new(state.clone(), cx));
         let edit_spot = std::rc::Rc::new(std::cell::Cell::new(None));
         let playhead = {
@@ -1220,6 +1238,7 @@ impl Shell {
             playhead,
             edit_spot,
             queue_list,
+            friends: friends_panel,
             lyrics_view,
             now,
             np_column,
@@ -1629,8 +1648,8 @@ impl Render for Shell {
         let fill = || StyleRefinement::default().flex_1().min_w_0().min_h_0().flex().flex_col();
         let playing = self.showing.is_some();
         let p = self.panels.read(cx);
-        let (player, show_queue, show_lyrics, big) =
-            (p.player && playing, p.show_queue(), p.show_lyrics(), p.big);
+        let (player, show_queue, show_lyrics, show_friends, big) =
+            (p.player && playing, p.show_queue(), p.show_lyrics(), p.friends, p.big);
         // Theater covers everything, the titlebar and the bar included: fullscreen means
         // fullscreen. With nothing playing there is nothing to show, and it closes.
         let theater = p.theater;
@@ -1779,19 +1798,29 @@ impl Render for Shell {
         let q = motion::follow("queue-panel", show_queue, normal, enter.clone(), false, window, cx);
         let l =
             motion::follow("lyrics-panel", show_lyrics, normal, enter.clone(), false, window, cx);
+        let f =
+            motion::follow("friends-panel", show_friends, normal, enter.clone(), false, window, cx);
         // Below the web's `lg`, a panel covers most of the page: a scrim closes it.
-        let narrow = window.viewport_size().width < px(1024.);
-        let scrim = if narrow { q.max(l) } else { 0. };
+        let scrim = if now::narrow(window) { q.max(l).max(f) } else { 0. };
         let slide = |t: f32| if still { 0. } else { 32. * (1. - t) };
 
         // Each panel runs to the window's foot, under the bar's card; where the card is over it,
         // its content stops above the card (D72).
         let w = f32::from(window.viewport_size().width);
         let queue_w = if show_queue { PANEL_W } else { 0. };
-        let lyrics_x0 = if big { sidebar::width(window) } else { w - queue_w - PANEL_W };
-        let lyrics_foot =
-            if playing { bar::under_card(lyrics_x0, w - queue_w, window, cx) } else { 0. };
-        let queue_foot = if playing { bar::under_card(w - PANEL_W, w, window, cx) } else { 0. };
+        // Friends stand to the left of the others, which stay where they are; to the right of
+        // enlarged lyrics, which take the rest.
+        let big_lyrics = big && show_lyrics;
+        let friends_x1 = w - queue_w - if show_lyrics && !big { PANEL_W } else { 0. };
+        let lyrics_x1 = if big_lyrics && show_friends { friends_x1 - PANEL_W } else { w - queue_w };
+        let lyrics_x0 = if big { sidebar::width(window) } else { lyrics_x1 - PANEL_W };
+        let foot = |x0: f32, x1: f32, cx: &App| match playing {
+            true => bar::under_card(x0, x1, window, cx),
+            false => 0.,
+        };
+        let lyrics_foot = foot(lyrics_x0, lyrics_x1, cx);
+        let queue_foot = foot(w - PANEL_W, w, cx);
+        let friends_foot = foot(friends_x1 - PANEL_W, friends_x1, cx);
 
         let lyrics_panel = (l > 0.).then(|| {
             let panels = self.panels.clone();
@@ -1836,6 +1865,19 @@ impl Render for Shell {
                 .opacity(q)
                 .pb(px(queue_foot))
         });
+        let friends_panel = (f > 0.).then(|| {
+            let add = friends::panel::add_button(cx);
+            Self::side_panel(t("friends.title"), AnyView::from(self.friends.clone()), add, cx)
+                .w(px(PANEL_W))
+                .flex_none()
+                .relative()
+                .left(px(slide(f)))
+                .opacity(f)
+                .pb(px(friends_foot))
+        });
+        let any_panel = lyrics_panel.is_some() || queue_panel.is_some() || friends_panel.is_some();
+        let (friends_left, friends_right) =
+            if big_lyrics { (None, friends_panel) } else { (friends_panel, None) };
 
         // The bar rises 64px into place the first time something plays (`in:fly y: 64`); it
         // leaves at once, as the web's does. Its card floats over the page, clear of a column at
@@ -1939,15 +1981,16 @@ impl Render for Shell {
                             panels.update(cx, |p, cx| {
                                 p.queue = false;
                                 p.lyrics = false;
+                                p.friends = false;
                                 p.big = false;
                                 cx.notify();
                             })
                         }),
                 )
             })
-            // The panels float over the page rather than squeezing it: lyrics on the left, queue
-            // on the right.
-            .when(lyrics_panel.is_some() || queue_panel.is_some(), |d| {
+            // The panels float over the page rather than squeezing it: friends, then the lyrics, then
+            // the queue at the window's edge.
+            .when(any_panel, |d| {
                 d.child(
                     div()
                         .absolute()
@@ -1956,7 +1999,9 @@ impl Render for Shell {
                         .right_0()
                         .when(big && l > 0., |d| d.left_0())
                         .flex()
+                        .children(friends_left)
                         .children(lyrics_panel)
+                        .children(friends_right)
                         .children(queue_panel),
                 )
             })
@@ -2085,6 +2130,26 @@ mod tests {
         assert!(p.wants_lyrics(), "the line under the cover");
         p.classic = true;
         assert!(!p.wants_lyrics(), "the classic layout has no line under its cover");
+    }
+
+    #[test]
+    fn friends_open_beside_one_other_panel_at_most() {
+        let mut p = Panels { queue: true, lyrics: true, big: true, ..Default::default() };
+        let open = |p: &Panels| (p.show_queue(), p.show_lyrics(), p.friends);
+        p.toggle_friends(false);
+        assert_eq!((open(&p), p.big), ((true, false, true), false));
+        p.toggle_lyrics();
+        assert_eq!(open(&p), (false, true, true));
+        p.toggle_queue();
+        assert_eq!(open(&p), (true, false, true));
+        // No tab stands for them: they stay over the view.
+        p.set_player(true);
+        assert_eq!(open(&p), (false, false, true));
+        p.set_player(false);
+        // Where one covers the page, alone.
+        p.toggle_friends(true);
+        p.toggle_friends(true);
+        assert_eq!(open(&p), (false, false, true));
     }
 
     #[test]

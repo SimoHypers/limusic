@@ -201,6 +201,14 @@ pub(in crate::ui) fn private(cx: &App) -> bool {
     cx.global::<Status>().private
 }
 
+/// `f` whenever one of the marks and switches up here changes.
+pub(in crate::ui) fn on_status<T: 'static>(
+    cx: &mut Context<T>,
+    f: fn(&mut Context<T>),
+) -> gpui::Subscription {
+    cx.observe_global::<Status>(move |_, cx| f(cx))
+}
+
 /// Private session on or off, from Settings, the account menu or its mark up here.
 pub(in crate::ui) fn switch_private(on: bool, cx: &mut App) {
     let st = nav::state(cx);

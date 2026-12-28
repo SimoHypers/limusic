@@ -10,13 +10,13 @@ use limusic_core::friends::{Friend, Me, Status};
 use super::super::settings::Tab;
 use super::super::widgets::icon;
 use super::super::{motion, open_settings_at, topbar};
-use super::{act, body, face, fine, model, profile, show, Face, Menu};
+use super::{act, body, face, fine, model, profile, show_mine, Face};
 use crate::i18n::t;
 use crate::theme;
 
 const ALL: [Status; 4] = [Status::On, Status::Idle, Status::Dnd, Status::Off];
 
-fn colour(s: Status, cx: &App) -> Hsla {
+pub(super) fn colour(s: Status, cx: &App) -> Hsla {
     let theme = cx.theme();
     match s {
         Status::On => theme.green,
@@ -36,17 +36,11 @@ pub(super) fn word(s: Status) -> String {
     })
 }
 
-/// The mark of a status, `side` across, on `base`: level bars while `playing`, else a dot. Each has
-/// a shape of its own, for eyes that do not tell the colours apart: full, a moon, a bar, a ring.
-fn mark(s: Status, playing: bool, side: f32, base: Hsla, cx: &App) -> Div {
-    let c = colour(s, cx);
+/// The mark of a status, `side` across, on `base`. Each has a shape of its own, for eyes that do
+/// not tell the colours apart: full, a moon, a bar, a ring.
+fn mark(s: Status, side: f32, base: Hsla, cx: &App) -> Div {
     let at = div().relative().size(px(side)).flex_none().flex().justify_center();
-    if playing {
-        let w = ((side - 2.) / 3.).floor();
-        let bar = |h: f32| div().w(px(w)).h(px((side * h).round())).rounded(px(1.)).bg(c);
-        return at.items_end().gap(px(1.)).children([0.5, 1., 0.75].map(bar));
-    }
-    let dot = at.items_center().rounded_full().bg(c);
+    let dot = at.items_center().rounded_full().bg(colour(s, cx));
     let hole = |w: f32, h: f32| div().w(px(w)).h(px(h)).rounded_full().bg(base);
     let part = |of: f32| (side * of).round();
     match s {
@@ -68,7 +62,7 @@ fn marked(f: &Face, name: &str, mark: Div, side: f32, base: Hsla, cx: &App) -> D
             .right(px(-edge - 1.))
             .bottom(px(-edge - 1.))
             .p(px(edge))
-            .rounded(px(edge + 3.))
+            .rounded_full()
             .bg(base)
             .child(mark),
     )
@@ -78,23 +72,29 @@ fn mark_side(face: f32) -> f32 {
     (face * 0.28).round().clamp(8., 14.)
 }
 
-/// A friend's face with how they are on it, standing on `base` (opaque). Who is not here steps back
-/// and wears nothing.
+/// A friend's face with how they are on it, standing on `base` (opaque): the mark of their status,
+/// or a note in its colour while they listen. Who is not here steps back and wears nothing.
 pub(super) fn worn(f: &Friend, side: f32, base: Hsla, cx: &App) -> Div {
     if f.status == Status::Off {
         return div().flex_none().opacity(0.5).child(face(&f.face, &f.name, side, cx));
     }
-    let m = mark(f.status, f.now.is_some(), mark_side(side), base, cx);
+    let m = match f.now {
+        // A note is thin where a dot is full: a bit larger, it weighs the same.
+        Some(_) => div().child(
+            icon("Music02IconFill").size(px(mark_side(side) + 3.)).text_color(colour(f.status, cx)),
+        ),
+        None => mark(f.status, mark_side(side), base, cx),
+    };
     marked(&f.face, &f.name, m, side, base, cx)
 }
 
 pub(super) fn own(me: &Me, side: f32, base: Hsla, cx: &App) -> Div {
-    marked(&me.face, &me.name, mark(me.status, false, mark_side(side), base, cx), side, base, cx)
+    marked(&me.face, &me.name, mark(me.status, mark_side(side), base, cx), side, base, cx)
 }
 
 /// One line of a menu, as high as the app's other menus: what stands at its left (it gets the
 /// colour it stands on), its words, and its right end.
-pub(super) fn line(
+fn line(
     id: impl Into<ElementId>,
     lead: impl FnOnce(Hsla, &App) -> AnyElement + 'static,
     label: String,
@@ -137,16 +137,12 @@ pub(super) fn line(
 }
 
 /// An icon as the start of a [`line`].
-pub(super) fn glyph(name: &'static str, ink: Hsla) -> impl FnOnce(Hsla, &App) -> AnyElement {
+fn glyph(name: &'static str, ink: Hsla) -> impl FnOnce(Hsla, &App) -> AnyElement {
     move |_, _| icon(name).size(px(16.)).text_color(ink).into_any_element()
 }
 
 /// A switch at the end of a [`line`], which is a click of its own for the words beside it.
-pub(super) fn flick(
-    id: impl Into<ElementId>,
-    on: bool,
-    go: impl Fn(bool, &mut App) + 'static,
-) -> AnyElement {
+fn flick(id: impl Into<ElementId>, on: bool, go: impl Fn(bool, &mut App) + 'static) -> AnyElement {
     let id = id.into();
     div()
         .id(motion::key(id.clone(), "box"))
@@ -155,7 +151,7 @@ pub(super) fn flick(
         .into_any_element()
 }
 
-pub(super) fn rule(cx: &App) -> Div {
+fn rule(cx: &App) -> Div {
     div().h_px().mx_2().my_1().bg(cx.theme().border.opacity(0.6))
 }
 
@@ -169,7 +165,7 @@ pub(super) fn menu(cx: &mut App) -> AnyElement {
     let (muted, primary, border) = (theme.muted_foreground, theme.primary, theme.border);
     let shut = |go: fn(&mut Window, &mut App)| {
         move |window: &mut Window, cx: &mut App| {
-            show(Menu::Shut, window, cx);
+            show_mine(false, window, cx);
             go(window, cx)
         }
     };
@@ -182,7 +178,7 @@ pub(super) fn menu(cx: &mut App) -> AnyElement {
         };
         let tick = (me.status == s)
             .then(|| icon("Tick02Icon").size(px(14.)).text_color(primary).into_any_element());
-        let lead = move |base, cx: &App| mark(s, false, 10., base, cx).into_any_element();
+        let lead = move |base, cx: &App| mark(s, 10., base, cx).into_any_element();
         line(id, lead, label, None, tick, move |_, cx| {
             act(cx, move |f| async move { f.set_status(s).await }, |(), _| {})
         })

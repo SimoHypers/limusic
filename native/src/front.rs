@@ -321,6 +321,7 @@ icons!(
     MoreHorizontalIcon,
     MoreVerticalIcon,
     Motion01Icon,
+    Music02IconFill,
     MusicNote01Icon,
     MusicNote03Icon,
     MusicNoteSquare02Icon,

@@ -355,10 +355,8 @@ async fn sent_songs_wait_and_can_be_taken_back() {
     sam.send(&maya, json!({ "kind": "song", "track": track(A) })).await;
     at_maya.next().await;
     assert_eq!(maya.come().await.2.len(), 1);
-    let (_, v) =
-        sam.send(&maya, json!({ "kind": "react", "track": track(A), "mark": "fire" })).await;
-    let ServerMessage::Item { item } = at_maya.next().await else { panic!() };
-    assert_eq!(item.mark.as_deref(), Some("fire"));
+    let (_, v) = sam.send(&maya, json!({ "kind": "song", "track": track(B) })).await;
+    at_maya.next().await;
     // Only who sent it can take it back.
     maya.ask(Method::POST, "/v1/unsend", v.clone()).await;
     assert_eq!(maya.come().await.2.len(), 2);
@@ -369,7 +367,6 @@ async fn sent_songs_wait_and_can_be_taken_back() {
     let bad = [
         json!({ "kind": "song" }),
         json!({ "kind": "song", "track": track("not an id") }),
-        json!({ "kind": "react", "track": track(A), "mark": "<b>" }),
         json!({ "kind": "friend" }),
         json!({ "kind": "poem" }),
     ];
