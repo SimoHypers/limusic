@@ -1,0 +1,43 @@
+# /etc/systemd/system/limusic-friends-backup.service   (run by limusic-friends-backup.timer)
+#
+# A copy of who is friends with whom, keeping the newest 7. Sent songs and pictures are left out,
+# so someone who deletes their profile is in no file a week later.
+[Unit]
+Description=Back up the Limusic Friends database
+
+[Service]
+Type=oneshot
+# The same dynamic user as limusic-friends.service, so it can read the database.
+User=limusic-friends
+DynamicUser=yes
+StateDirectory=limusic-friends limusic-friends/backups
+UMask=0077
+Environment=DB_PATH=/var/lib/limusic-friends/friends.db
+ExecStart=/bin/sh -c 'd=/var/lib/limusic-friends/backups; \
+  /usr/local/bin/limusic-friends admin backup "$$d/friends-$$(date -u +%%Y%%m%%d-%%H%%M%%S).db" && \
+  ls -1 "$$d"/friends-*.db | sort | head -n -7 | xargs -r rm -f --'
+
+PrivateNetwork=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM

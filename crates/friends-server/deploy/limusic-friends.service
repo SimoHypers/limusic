@@ -1,0 +1,56 @@
+# /etc/systemd/system/limusic-friends.service   (systemctl enable --now limusic-friends)
+[Unit]
+Description=Limusic Friends
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/limusic-friends
+Environment=BIND=127.0.0.1
+Environment=PORT=8082
+Environment=DB_PATH=/var/lib/limusic-friends/friends.db
+Environment=WEB_ORIGINS=https://limusic.app
+# The off switch: 0 tells every app to come back later, and nothing else in the app notices.
+Environment=MAX_ONLINE=5000
+Restart=always
+RestartSec=5
+
+DynamicUser=yes
+StateDirectory=limusic-friends
+UMask=0077
+
+# It shares its machine with Listen Together and the lyrics service: whatever goes wrong here has
+# to end here. One file per socket, and the usual limit is 1,024.
+LimitNOFILE=65536
+MemoryMax=512M
+CPUQuota=50%
+
+# Hardening. It listens on loopback and dials nothing.
+IPAddressDeny=any
+IPAddressAllow=localhost
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

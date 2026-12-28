@@ -1,0 +1,13 @@
+[package]
+name = "friends-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared wire types for Limusic Friends"
+
+[dependencies]
+serde = { workspace = true }
+listen-protocol = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
