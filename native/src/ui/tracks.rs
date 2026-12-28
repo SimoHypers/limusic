@@ -109,9 +109,11 @@ pub fn track_menu(
         From::Picked(many, _) | From::Queue(_, Some(many)) => many(cx),
         _ => vec![song.clone()],
     };
+    let keep_open = keep_menu_open(&nav::state(cx));
     let mut menu = menu.min_w(px(240.));
+
     if !local {
-        menu = menu.item(strip(song, songs.clone())).separator();
+        menu = menu.item(strip(song, songs.clone(), keep_open)).separator();
     }
     menu = playlist_rows(menu, songs.clone(), window, cx).separator();
     // Not red: it only changes what plays next, and red is for what leaves your playlist (D125).
@@ -125,18 +127,19 @@ pub fn track_menu(
         )
     };
     if !matches!(from, From::Bar) {
-        let (s, s2) = (songs.clone(), songs);
-        menu = menu
-            .item(item(
-                &t("player.play_next"),
-                "ArrowUpNarrowWideIcon",
-                Rc::new(move |cx| nav::enqueue(cx, s.clone(), true, None, None)),
-            ))
-            .item(item(
-                &t("player.add_to_queue"),
-                "ArrowDownWideNarrowIcon",
-                Rc::new(move |cx| nav::enqueue(cx, s2.clone(), false, None, None)),
-            ));
+        let next_songs = songs.clone();
+        let play_next = item(
+            &t("player.play_next"),
+            "ArrowUpNarrowWideIcon",
+            Rc::new(move |cx| nav::enqueue(cx, next_songs.clone(), true, None, None)),
+        );
+        let add_to_queue = item(
+            &t("player.add_to_queue"),
+            "ArrowDownWideNarrowIcon",
+            Rc::new(move |cx| nav::enqueue(cx, songs.clone(), false, None, None)),
+        );
+
+        menu = menu.item(play_next.keep_open(keep_open)).item(add_to_queue.keep_open(keep_open));
         if let From::Queue(ix, None) = &from {
             menu = menu.item(unqueue(*ix));
         }
@@ -396,7 +399,7 @@ pub(super) fn square(url: &str) -> String {
 
 /// The menu's quick actions: like and dislike (lit when given), save to playlist (the picker, for
 /// every playlist at once) and share. Like and dislike rate the song the menu is for.
-fn strip(song: &SongItem, songs: Vec<SongItem>) -> PopupMenuItem {
+fn strip(song: &SongItem, songs: Vec<SongItem>, keep_open: bool) -> PopupMenuItem {
     let share = super::share::ShareItem::from(song);
     let song_to_like = song.clone();
     let song_to_dislike = song.clone();
@@ -416,7 +419,8 @@ fn strip(song: &SongItem, songs: Vec<SongItem>) -> PopupMenuItem {
                 (Icon::new(Hi(icon_name)), t(label_key).into(), liked)
             },
             move |_, _, cx| super::rating::toggle_like(&song_to_like, cx),
-        ),
+        )
+        .keep_open(keep_open),
         StripButton::dynamic(
             move |cx| {
                 let disliked = super::rating::rating_of(&dislike_state, cx) == Rating::Dislike;
