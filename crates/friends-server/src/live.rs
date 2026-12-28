@@ -7,14 +7,16 @@ use std::time::Duration;
 
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket};
 use friends_protocol::{
-    ClientMessage, Friend, Item, ItemKind, Me, ServerMessage, Song, Track, KNOCK_SECS, ROOM_SECS,
+    ClientMessage, Friend, Item, ItemKind, Me, ServerMessage, Song, Status, Track, KNOCK_SECS,
+    ROOM_SECS,
 };
 use tokio::sync::mpsc;
 
 use crate::{now_secs, store, App};
 
-/// A dropped socket keeps its song this long, so a blink of the network shows nothing.
-const KEEP_SONG_SECS: i64 = 90;
+/// A dropped socket keeps its song and its person's status this long, so a blink of the network
+/// shows nothing.
+const KEEP_SECS: i64 = 90;
 const KEEP_LAST_SECS: i64 = store::DAY;
 /// Messages an app may be behind before its socket closes and it starts over from a fresh `state`.
 const QUEUE: usize = 64;
@@ -40,11 +42,28 @@ struct Person {
     last: Option<Song>,
     /// When the socket behind `now` went away.
     lost_at: Option<i64>,
+    /// The status they picked and their line of text.
+    mood: (Status, String),
+    /// When their last socket went away.
+    left_at: Option<i64>,
+    /// The status their friends were told last.
+    told: Status,
+}
+
+impl Person {
+    /// While the last socket is only just gone, what it was before.
+    fn idle(&self) -> bool {
+        match self.socks.is_empty() {
+            true => self.told == Status::Idle,
+            false => self.socks.iter().all(|s| s.idle),
+        }
+    }
 }
 
 struct Sock {
     id: u64,
     session: String,
+    idle: bool,
     tx: mpsc::Sender<Utf8Bytes>,
 }
 
@@ -96,8 +115,30 @@ impl Live {
             .unwrap_or_default()
     }
 
-    /// `friend` with their songs, if the reader may see them.
-    pub fn with_songs(&self, (mut f, visible): (Friend, bool)) -> Friend {
+    /// What friends see of `person`: nothing tells someone invisible from someone who is away.
+    fn status(&self, person: &str) -> (Status, String) {
+        let here = |p: &&Person| !p.socks.is_empty() || p.left_at.is_some();
+        let Some(p) = self.people.get(person).filter(here) else { return Default::default() };
+        match p.mood.0 {
+            Status::Off => Default::default(),
+            Status::On if p.idle() => (Status::Idle, p.mood.1.clone()),
+            s => (s, p.mood.1.clone()),
+        }
+    }
+
+    /// The caller tells their friends.
+    pub fn set_mood(&mut self, person: &str, mood: (Status, String)) {
+        let Some(p) = self.people.get_mut(person) else { return };
+        p.mood = mood;
+        let status = self.status(person).0;
+        if let Some(p) = self.people.get_mut(person) {
+            p.told = status;
+        }
+    }
+
+    /// `friend` with their status, and with their songs if the reader may see them.
+    pub fn as_seen(&self, (mut f, visible): (Friend, bool)) -> Friend {
+        (f.status, f.note) = self.status(&f.id);
         if visible {
             (f.now, f.last) = self.songs(&f.id);
         }
@@ -156,15 +197,30 @@ pub fn announce(app: &App, person: &str) {
     }
 }
 
-/// Every 15 seconds: songs whose app went away, invites that ran out, last songs of yesterday.
+/// Tell friends when `person` appears another way than they were told last.
+fn appear(app: &App, person: &str) {
+    let friends = store::friend_ids(&app.db(), person).unwrap_or_default();
+    let mut live = app.live();
+    let (status, note) = live.status(person);
+    let Some(p) = live.people.get_mut(person) else { return };
+    if std::mem::replace(&mut p.told, status) == status {
+        return;
+    }
+    let m = ServerMessage::Presence { id: person.into(), status, note };
+    for f in &friends {
+        live.tell(f, &m);
+    }
+}
+
+/// Every 15 seconds: people and songs whose app went away, invites that ran out, last songs of yesterday.
 pub fn tick(app: &App, now: i64) {
-    let mut ended = Vec::new();
+    let (mut ended, mut left) = (Vec::new(), Vec::new());
     {
         let mut live = app.live();
         let lost: Vec<String> = live
             .people
             .iter()
-            .filter(|(_, p)| p.lost_at.is_some_and(|t| t + KEEP_SONG_SECS <= now))
+            .filter(|(_, p)| p.lost_at.is_some_and(|t| t + KEEP_SECS <= now))
             .map(|(id, _)| id.clone())
             .collect();
         for id in lost {
@@ -173,6 +229,10 @@ pub fn tick(app: &App, now: i64) {
             }
         }
         for (id, p) in &mut live.people {
+            if p.left_at.is_some_and(|t| t + KEEP_SECS <= now) {
+                p.left_at = None;
+                left.push(id.clone());
+            }
             if p.last.as_ref().is_some_and(|l| l.at + KEEP_LAST_SECS <= now) {
                 p.last = None;
                 if p.now.is_none() {
@@ -180,7 +240,10 @@ pub fn tick(app: &App, now: i64) {
                 }
             }
         }
-        live.people.retain(|_, p| !p.socks.is_empty() || p.now.is_some() || p.last.is_some());
+        live.people.retain(|_, p| {
+            let seen = p.told != Status::Off || p.now.is_some() || p.last.is_some();
+            seen || !p.socks.is_empty()
+        });
         let over: Vec<String> = live
             .signals
             .iter()
@@ -194,6 +257,9 @@ pub fn tick(app: &App, now: i64) {
     }
     for id in ended {
         announce(app, &id);
+    }
+    for id in left {
+        appear(app, &id);
     }
 }
 
@@ -218,7 +284,7 @@ fn state(app: &App, me: Me) -> rusqlite::Result<ServerMessage> {
     let live = app.live();
     items.extend(live.signals_for(&me.id).cloned());
     items.sort_by_key(|i| std::cmp::Reverse(i.at));
-    let friends = friends.into_iter().map(|f| live.with_songs(f)).collect();
+    let friends = friends.into_iter().map(|f| live.as_seen(f)).collect();
     Ok(ServerMessage::State { me, friends, items })
 }
 
@@ -231,8 +297,10 @@ fn bye(reason: &str, retry_after_s: u64) -> ServerMessage {
 pub async fn socket(app: Arc<App>, mut ws: WebSocket) {
     let hello = tokio::time::timeout(HELLO, ws.recv()).await;
     let Ok(Some(Ok(Message::Text(t)))) = hello else { return };
-    let Ok(ClientMessage::Hello { key, .. }) = serde_json::from_str(&t) else { return };
-    let Some((person, session, mut rx, sock)) = join(&app, &mut ws, &key).await else { return };
+    let Ok(ClientMessage::Hello { key, idle, .. }) = serde_json::from_str(&t) else { return };
+    let joined = join(&app, &mut ws, &key, idle).await;
+    let Some((person, session, mut rx, sock)) = joined else { return };
+    appear(&app, &person);
 
     let mut heard = tokio::time::Instant::now();
     loop {
@@ -261,23 +329,29 @@ pub async fn socket(app: Arc<App>, mut ws: WebSocket) {
     let mut live = app.live();
     if let Some(p) = live.people.get_mut(&person) {
         p.socks.retain(|s| s.id != sock);
+        if p.socks.is_empty() {
+            p.left_at = Some(now_secs());
+        }
         if p.now.as_ref().is_some_and(|(_, s)| *s == sock) {
             p.lost_at = Some(now_secs());
         }
     }
+    drop(live);
+    // The device that is left may be the idle one.
+    appear(&app, &person);
 }
 
 type Joined = (String, String, mpsc::Receiver<Utf8Bytes>, u64);
 
-async fn join(app: &App, ws: &mut WebSocket, key: &str) -> Option<Joined> {
+async fn join(app: &App, ws: &mut WebSocket, key: &str, idle: bool) -> Option<Joined> {
     let who = {
         let db = app.db();
         store::session(&db, key).ok()?.and_then(|(person, session)| {
             let _ = store::seen(&db, &person, &session, now_secs());
-            Some((store::me(&db, &person).ok()?, session))
+            Some((store::me(&db, &person).ok()?, store::mood(&db, &person).ok()?, session))
         })
     };
-    let Some((me, session)) = who else {
+    let Some((me, mood, session)) = who else {
         let _ = ws.send(Message::Text(text(&bye("signed_out", 0)))).await;
         return None;
     };
@@ -291,7 +365,9 @@ async fn join(app: &App, ws: &mut WebSocket, key: &str) -> Option<Joined> {
             live.next += 1;
             let id = live.next;
             let p = live.people.entry(person.clone()).or_default();
-            p.socks.push(Sock { id, session: session.clone(), tx: tx.clone() });
+            p.socks.push(Sock { id, session: session.clone(), idle, tx: tx.clone() });
+            p.left_at = None;
+            p.mood = mood;
             Some(id)
         }
     };
@@ -340,6 +416,15 @@ fn heard_message(app: &App, person: &str, sock: u64, m: ClientMessage) {
             if changed {
                 announce(app, person);
             }
+        }
+        ClientMessage::Idle { on } => {
+            let mut live = app.live();
+            let socks = live.people.get_mut(person).into_iter().flat_map(|p| &mut p.socks);
+            for s in socks.filter(|s| s.id == sock) {
+                s.idle = on;
+            }
+            drop(live);
+            appear(app, person);
         }
         ClientMessage::Dismiss { id } => {
             if app.live().drop_signal(&id, Some(person), None).is_some() {

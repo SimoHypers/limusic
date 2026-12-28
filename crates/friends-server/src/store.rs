@@ -1,7 +1,7 @@
 //! The database: people, who is friends with whom, and what waits for them. Days rather than times
 //! wherever a day will do.
 
-use friends_protocol::{Blocked, Device, Face, Friend, Item, ItemKind, Link, Me, Track};
+use friends_protocol::{Blocked, Device, Face, Friend, Item, ItemKind, Link, Me, Status, Track};
 use rand::Rng;
 use rusqlite::{params, Connection, OptionalExtension, Result, Row};
 use sha2::{Digest, Sha256};
@@ -17,7 +17,8 @@ const UNSEEN_DAYS: i64 = 365;
 const REPORTS_HIDE: i64 = 3;
 
 /// Each entry moves the schema one version up (`PRAGMA user_version`). Append, never edit.
-const MIGRATIONS: &[&str] = &[r#"
+const MIGRATIONS: &[&str] = &[
+    r#"
 CREATE TABLE people (
     id       TEXT PRIMARY KEY,
     name     TEXT NOT NULL,
@@ -92,7 +93,12 @@ CREATE TABLE reports (
     PRIMARY KEY (person, reporter)
 ) WITHOUT ROWID;
 CREATE INDEX reports_reporter ON reports(reporter);
-"#];
+"#,
+    r#"
+ALTER TABLE people ADD COLUMN status TEXT NOT NULL DEFAULT 'on';  -- on | idle | dnd | off
+ALTER TABLE people ADD COLUMN note TEXT NOT NULL DEFAULT '';
+"#,
+];
 
 pub fn open(path: &str) -> Result<Connection> {
     init(Connection::open(path)?)
@@ -200,11 +206,46 @@ pub fn seen(conn: &Connection, person: &str, session: &str, now: i64) -> Result<
 }
 
 pub fn me(conn: &Connection, id: &str) -> Result<Me> {
-    conn.prepare_cached("SELECT name, tint, cover, photo, sharing FROM people WHERE id = ?1")?
-        .query_row([id], |r| {
-            let face = Face { tint: r.get(1)?, cover: r.get(2)?, photo: r.get(3)? };
-            Ok(Me { id: id.into(), name: r.get(0)?, face, sharing: r.get(4)? })
-        })
+    conn.prepare_cached(
+        "SELECT name, tint, cover, photo, sharing, status, note FROM people WHERE id = ?1",
+    )?
+    .query_row([id], |r| {
+        let face = Face { tint: r.get(1)?, cover: r.get(2)?, photo: r.get(3)? };
+        let status = status_of(&r.get::<_, String>(5)?);
+        let (name, sharing, note) = (r.get(0)?, r.get(4)?, r.get(6)?);
+        Ok(Me { id: id.into(), name, face, sharing, status, note })
+    })
+}
+
+fn status_of(word: &str) -> Status {
+    match word {
+        "off" => Status::Off,
+        "idle" => Status::Idle,
+        "dnd" => Status::Dnd,
+        _ => Status::On,
+    }
+}
+
+/// The status a person picked, and their line as friends may see it: not while they are reported.
+pub fn mood(conn: &Connection, id: &str) -> Result<(Status, String)> {
+    conn.prepare_cached("SELECT status, iif(hidden, '', note) FROM people WHERE id = ?1")?
+        .query_row([id], |r| Ok((status_of(&r.get::<_, String>(0)?), r.get(1)?)))
+}
+
+pub fn set_status(conn: &Connection, id: &str, status: Status) -> Result<()> {
+    let word = match status {
+        Status::Off => "off",
+        Status::Idle => "idle",
+        Status::Dnd => "dnd",
+        Status::On => "on",
+    };
+    conn.execute("UPDATE people SET status = ?2 WHERE id = ?1", (id, word))?;
+    Ok(())
+}
+
+pub fn set_note(conn: &Connection, id: &str, note: &str) -> Result<()> {
+    conn.execute("UPDATE people SET note = ?2 WHERE id = ?1", (id, note))?;
+    Ok(())
 }
 
 /// A new name or face ends what was reported about the old one.
@@ -283,15 +324,15 @@ pub fn end_session(conn: &Connection, person: &str, id: &str) -> Result<bool> {
 
 // --- Friends ----------------------------------------------------------------------------------
 
-/// A friend without their songs, and whether the reader may see those.
+/// A friend without their status and songs, and whether the reader may see the songs.
 fn friend_row(r: &Row) -> Result<(Friend, bool)> {
     let (name, face) = seen_as(r, 1)?;
-    let f = Friend { id: r.get(0)?, name, face, shows: r.get(6)?, now: None, last: None };
+    let f = Friend { id: r.get(0)?, name, face, shows: r.get(6)?, ..Friend::default() };
     Ok((f, r.get(7)?))
 }
 
 const FRIEND: &str = "SELECT p.id, p.name, p.tint, p.cover, p.photo, p.hidden, mine.shows,
-        theirs.shows AND p.sharing
+        theirs.shows AND p.sharing AND p.status <> 'off'
     FROM friends mine
     JOIN people p ON p.id = mine.friend
     JOIN friends theirs ON theirs.person = mine.friend AND theirs.friend = mine.person
@@ -315,11 +356,11 @@ pub fn friend_ids(conn: &Connection, person: &str) -> Result<Vec<String>> {
         .collect()
 }
 
-/// Who may see what `person` plays: nobody while they do not share.
+/// Who may see what `person` plays: nobody while they do not share or are invisible.
 pub fn watchers(conn: &Connection, person: &str) -> Result<Vec<String>> {
     conn.prepare_cached(
         "SELECT f.friend FROM friends f JOIN people p ON p.id = f.person
-         WHERE f.person = ?1 AND f.shows AND p.sharing",
+         WHERE f.person = ?1 AND f.shows AND p.sharing AND p.status <> 'off'",
     )?
     .query_map([person], |r| r.get(0))?
     .collect()
@@ -381,7 +422,10 @@ pub fn report(conn: &Connection, person: &str, reporter: &str, now: i64) -> Resu
             r.get(0)
         })?;
     Ok(n >= REPORTS_HIDE
-        && conn.execute("UPDATE people SET hidden = 1 WHERE id = ?1 AND NOT hidden", [person])? > 0)
+        && conn.execute(
+            "UPDATE people SET hidden = 1, note = '' WHERE id = ?1 AND NOT hidden",
+            [person],
+        )? > 0)
 }
 
 // --- Links ------------------------------------------------------------------------------------

@@ -5,15 +5,15 @@ songs they send each other. The app works without it.
 
 ```bash
 cargo run -p friends-server --bin limusic-friends            # http://127.0.0.1:8082, ./friends.db
-cargo run -p friends-server --example bots -- <your code>    # four friends to try it with
+cargo run -p friends-server --example bots -- <your code>    # five friends to try it with
 cargo test -p friends-protocol -p friends-server
 ```
 
 Point the app at it with `LIMUSIC_FRIENDS_SERVER=http://127.0.0.1:8082`.
 
-**What is on disk:** a random id, the name and face someone chose (a 256 px JPEG at most), who is
+**What is on disk:** a random id, the name, face (a 256 px JPEG at most), status and line someone chose, who is
 friends with whom, and sent songs until they are dismissed or two weeks old. Keys and recovery codes
-are hashes. **What is only in memory:** what people play, room invites, scrambled addresses for the
+are hashes. **What is only in memory:** what people play, who is here, room invites, scrambled addresses for the
 limits. **What is nowhere:** YouTube accounts, email addresses, a listening history, a log of requests.
 
 - `src/api.rs`: every action, over HTTP with `Authorization: Bearer <key>`.

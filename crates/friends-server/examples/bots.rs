@@ -4,8 +4,9 @@
 //!   LIMUSIC_FRIENDS_SERVER=http://127.0.0.1:8082 <the app>, make a profile, Add friend, copy the code
 //!   cargo run -p friends-server --example bots -- K7QM2-XPT9A
 //!
-//! Maya changes songs every 40 seconds, Leo listens and pauses, Noor sends a song and asks to
-//! listen along, Sam is never on. They love every song they are sent. With `crowd <n>` instead of a
+//! Maya changes songs every 40 seconds, Leo listens and pauses, Noor does not want to be disturbed
+//! but sends a song and asks to listen along, Ava is away, Sam is never on. They love every song
+//! they are sent. With `crowd <n>` instead of a
 //! code it opens that many sockets, 1,200 at most (the limit for one address), and holds them for 30
 //! seconds to see what one costs: 11 KB of the server's memory on 2026-12-28.
 
@@ -47,10 +48,14 @@ fn server() -> String {
 }
 
 async fn ask(path: &str, key: &str, body: Value) -> Result<Value, Err> {
+    call(reqwest::Method::POST, path, key, body).await
+}
+
+async fn call(way: reqwest::Method, path: &str, key: &str, body: Value) -> Result<Value, Err> {
     // An address of its own each: the server allows five new profiles an hour from one.
     let ip = rand::random::<[u8; 4]>().map(|b| b.to_string()).join(".");
     let r = reqwest::Client::new()
-        .post(format!("{}{path}", server()))
+        .request(way, format!("{}{path}", server()))
         .header("cf-connecting-ip", ip)
         .bearer_auth(key)
         .body(body.to_string())
@@ -70,14 +75,24 @@ async fn person(name: &str, face: Value) -> Result<SignedIn, Err> {
     Ok(serde_json::from_value(v)?)
 }
 
+/// Their status and their line.
+async fn mood(who: &SignedIn, body: Value) -> Result<(), Err> {
+    call(reqwest::Method::PATCH, "/v1/me", &who.key, body).await.map(|_| ())
+}
+
 /// Come online, and hand each message to `heard` while `beats` says what to play and when.
-async fn live(who: SignedIn, beats: Vec<(u64, Option<Track>)>) -> Result<(), Err> {
+async fn live(who: SignedIn, idle: bool, beats: Vec<(u64, Option<Track>)>) -> Result<(), Err> {
     let url = server().replacen("http", "ws", 1) + "/ws";
     let (ws, _) = tokio_tungstenite::connect_async(url).await?;
     let (mut say, mut hear) = ws.split();
     let line = |m: ClientMessage| Message::Text(serde_json::to_string(&m).unwrap());
-    say.send(line(ClientMessage::Hello { v: VERSION, key: who.key.clone(), app: "bot".into() }))
-        .await?;
+    say.send(line(ClientMessage::Hello {
+        v: VERSION,
+        key: who.key.clone(),
+        app: "bot".into(),
+        idle,
+    }))
+    .await?;
     let mut n = 0;
     let next = tokio::time::sleep(Duration::from_secs(2));
     tokio::pin!(next);
@@ -111,7 +126,7 @@ async fn live(who: SignedIn, beats: Vec<(u64, Option<Track>)>) -> Result<(), Err
 async fn crowd(n: usize) -> Result<(), Err> {
     let mut all = Vec::new();
     for i in 0..n {
-        all.push(tokio::spawn(live(person(&format!("P{i}"), json!({})).await?, Vec::new())));
+        all.push(tokio::spawn(live(person(&format!("P{i}"), json!({})).await?, false, Vec::new())));
         if i % 500 == 499 {
             println!("{}", i + 1);
         }
@@ -140,12 +155,15 @@ async fn main() -> Result<(), Err> {
     let leo = person("Leo", json!({ "tint": 4 })).await?;
     let noor = person("Noor", json!({ "tint": 6, "cover": cover })).await?;
     let sam = person("Sam", json!({ "tint": 2 })).await?;
+    let ava = person("Ava", json!({ "tint": 0 })).await?;
+    mood(&maya, json!({ "note": "this one is on repeat all week" })).await?;
+    mood(&noor, json!({ "status": "dnd", "note": "studying, back at 8" })).await?;
     let mut you = String::new();
-    for p in [&maya, &leo, &noor, &sam] {
+    for p in [&maya, &leo, &noor, &ava, &sam] {
         let v = ask(&format!("/v1/links/{code}/open"), &p.key, Value::Null).await?;
         you = v["id"].as_str().unwrap_or_default().to_string();
     }
-    println!("Maya, Leo, Noor and Sam are your friends. Ctrl+C sends them home.");
+    println!("Maya, Leo, Noor, Ava and Sam are your friends. Ctrl+C sends them home.");
 
     let key = noor.key.clone();
     tokio::spawn(async move {
@@ -156,9 +174,10 @@ async fn main() -> Result<(), Err> {
         let _ = ask("/v1/send", &key, json!({ "to": [you], "kind": "knock" })).await;
     });
     tokio::try_join!(
-        live(maya, (0..8).map(|n| (40, Some(song(n)))).collect()),
-        live(leo, vec![(60, Some(song(1))), (45, None), (60, Some(song(4)))]),
-        live(noor, vec![(600, Some(song(5)))]),
+        live(maya, false, (0..8).map(|n| (40, Some(song(n)))).collect()),
+        live(leo, false, vec![(60, Some(song(1))), (45, None), (60, Some(song(4)))]),
+        live(noor, false, vec![(600, Some(song(5)))]),
+        live(ava, true, Vec::new()),
     )?;
     Ok(())
 }

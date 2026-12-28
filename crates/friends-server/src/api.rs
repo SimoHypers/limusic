@@ -14,7 +14,7 @@ use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use base64::Engine as _;
 use friends_protocol::{
-    clean_code, clean_name, Code, Face, Item, ItemKind, LinkOwner, Profile, Send, Sent,
+    clean_code, clean_name, clean_note, Code, Face, Item, ItemKind, LinkOwner, Profile, Send, Sent,
     ServerMessage, SignedIn, MARKS, PHOTO_MAX_BYTES, SEND_MAX, TINTS,
 };
 use serde::de::DeserializeOwned;
@@ -161,7 +161,7 @@ async fn create(State(app): State<Arc<App>>, from: From_, body: Bytes) -> Res<Re
 
 /// `me` changed: tell their other devices, and their friends who they are now.
 fn tell_changed(app: &App, id: &str) -> Res<friends_protocol::Me> {
-    let (me, theirs) = {
+    let (me, mood, theirs) = {
         let db = app.db();
         let mut theirs = Vec::new();
         for f in store::friend_ids(&db, id)? {
@@ -169,12 +169,13 @@ fn tell_changed(app: &App, id: &str) -> Res<friends_protocol::Me> {
                 theirs.push((f, row));
             }
         }
-        (store::me(&db, id)?, theirs)
+        (store::me(&db, id)?, store::mood(&db, id)?, theirs)
     };
     let mut live = app.live();
+    live.set_mood(id, mood);
     live.tell(id, &ServerMessage::Me { me: me.clone() });
     for (to, row) in theirs {
-        let friend = live.with_songs(row);
+        let friend = live.as_seen(row);
         live.tell(&to, &ServerMessage::Friend { friend });
     }
     Ok(me)
@@ -186,8 +187,18 @@ async fn update(State(app): State<Arc<App>>, who: Who, body: Bytes) -> Res<Respo
     if (name.is_some() || p.face.is_some()) && !app.allow("rename", &who.id, 30, store::DAY) {
         return Err(SLOW_DOWN);
     }
+    let note = p.note.as_deref().map(|n| clean_note(n).ok_or(BAD_NAME)).transpose()?;
+    if (note.is_some() || p.status.is_some()) && !app.allow("status", &who.id, 60, 3600) {
+        return Err(SLOW_DOWN);
+    }
     {
         let db = app.db();
+        if let Some(n) = &note {
+            store::set_note(&db, &who.id, n)?;
+        }
+        if let Some(s) = p.status {
+            store::set_status(&db, &who.id, s)?;
+        }
         if let Some(n) = &name {
             store::set_name(&db, &who.id, n)?;
         }
@@ -392,8 +403,8 @@ async fn open_link(
         }
     };
     let mut live = app.live();
-    let friend = live.with_songs(mine);
-    let them = live.with_songs(theirs);
+    let friend = live.as_seen(mine);
+    let them = live.as_seen(theirs);
     live.tell(&who.id, &ServerMessage::Friend { friend: friend.clone() });
     live.tell(&owner, &ServerMessage::Friend { friend: them });
     live.tell(&owner, &ServerMessage::Item { item });
@@ -422,11 +433,11 @@ async fn shows(
     };
     let mut live = app.live();
     if let Some(row) = ours {
-        let friend = live.with_songs(row);
+        let friend = live.as_seen(row);
         live.tell(&who.id, &ServerMessage::Friend { friend });
     }
     if let Some(row) = theirs {
-        let f = live.with_songs(row);
+        let f = live.as_seen(row);
         live.tell(&id, &ServerMessage::Playing { id: who.id, now: f.now, last: f.last });
     }
     Ok(StatusCode::NO_CONTENT)

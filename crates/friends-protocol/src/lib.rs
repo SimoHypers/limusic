@@ -11,6 +11,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 pub const VERSION: u32 = 1;
 
 pub const NAME_MAX: usize = 24;
+/// The line of text next to a status.
+pub const NOTE_MAX: usize = 80;
 /// How many colours a face can have; `Face::tint` counts below it.
 pub const TINTS: u8 = 8;
 /// A profile picture as uploaded: a square JPEG the app made itself.
@@ -43,6 +45,24 @@ fn read_cover<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Erro
     Ok(Option::<String>::deserialize(d)?.filter(|u| u.len() <= 512 && google_image(u)))
 }
 
+/// How a person appears. For a friend, what the server makes of it: `Off` is offline and invisible
+/// alike, and the reader is never told which. For `Me`, what the person picked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    #[default]
+    Off,
+    Idle,
+    /// Do not disturb: their app stays quiet about friends.
+    Dnd,
+    #[serde(other)]
+    On,
+}
+
+fn on() -> Status {
+    Status::On
+}
+
 /// A song a friend plays, or played last. `at` is unix seconds: when it started, or when it ended.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Song {
@@ -59,6 +79,10 @@ pub struct Me {
     /// Friends see what this person plays.
     #[serde(default)]
     pub sharing: bool,
+    #[serde(default = "on")]
+    pub status: Status,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -70,6 +94,11 @@ pub struct Friend {
     /// Whether this friend sees what the reader plays.
     #[serde(default)]
     pub shows: bool,
+    #[serde(default)]
+    pub status: Status,
+    /// Empty while they are off.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub now: Option<Song>,
     /// The last song, for a day after it ended. Someone who hides sends neither, and so does
@@ -121,6 +150,9 @@ pub enum ClientMessage {
         key: String,
         #[serde(default)]
         app: String,
+        /// As in [`ClientMessage::Idle`].
+        #[serde(default)]
+        idle: bool,
     },
     /// This device plays `track` now. The newest one of a person's devices counts.
     Song {
@@ -130,6 +162,11 @@ pub enum ClientMessage {
     Stopped {
         #[serde(default)]
         forget: bool,
+    },
+    /// Nobody used this device for a while, or somebody does again. A person is idle once all of
+    /// their devices are.
+    Idle {
+        on: bool,
     },
     Dismiss {
         id: String,
@@ -157,6 +194,13 @@ pub enum ServerMessage {
     },
     FriendGone {
         id: String,
+    },
+    /// A friend came, left, or went idle.
+    Presence {
+        id: String,
+        status: Status,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        note: String,
     },
     Playing {
         id: String,
@@ -205,6 +249,11 @@ pub struct Profile {
     pub face: Option<Face>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sharing: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<Status>,
+    /// Empty takes it away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// What to call this device in the list of devices.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
@@ -273,20 +322,33 @@ pub struct Blocked {
     pub name: String,
 }
 
-/// A name as it is kept: trimmed, inner runs of spaces made one, or `None` when it is empty, too
-/// long, or holds a character that draws nothing or turns the text around.
-pub fn clean_name(raw: &str) -> Option<String> {
-    let name = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+/// Trimmed, with inner runs of spaces made one, or `None` when it is too long or holds a character
+/// that draws nothing or turns the text around.
+fn clean(raw: &str, max: usize) -> Option<String> {
+    let text = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     let bad = |c: char| {
         c.is_control()
             || matches!(c, '\u{ad}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}'
                 | '\u{200b}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
                 | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
     };
-    // The two joiners stay, Persian names and family emoji need them, but not on their own.
-    let empty = name.chars().all(|c| matches!(c, '\u{200c}' | '\u{200d}'));
-    let ok = !empty && name.chars().count() <= NAME_MAX && name.len() <= 96;
-    (ok && !name.chars().any(bad)).then_some(name)
+    let ok = text.chars().count() <= max && text.len() <= 4 * max;
+    (ok && !text.chars().any(bad)).then_some(text)
+}
+
+/// The two joiners pass [`clean`], Persian names and family emoji need them, but not on their own.
+fn empty(text: &str) -> bool {
+    text.chars().all(|c| matches!(c, '\u{200c}' | '\u{200d}'))
+}
+
+/// A name as it is kept, or `None` when it cannot be one.
+pub fn clean_name(raw: &str) -> Option<String> {
+    clean(raw, NAME_MAX).filter(|n| !empty(n))
+}
+
+/// The line next to a status as it is kept. Empty is fine: there is none then.
+pub fn clean_note(raw: &str) -> Option<String> {
+    clean(raw, NOTE_MAX).map(|n| if empty(&n) { String::new() } else { n })
 }
 
 /// A code as typed or pasted, down to its letters: no spaces, dashes or case, and the letters that
@@ -340,6 +402,22 @@ mod tests {
         assert!(clean_name("علی\u{200c}رضا").is_some());
         assert_eq!(clean_name(&"x".repeat(25)), None);
         assert_eq!(clean_name(&"名".repeat(24)).map(|n| n.chars().count()), Some(24));
+    }
+
+    #[test]
+    fn notes() {
+        assert_eq!(clean_note("  exam week 😭 "), Some("exam week 😭".into()));
+        assert_eq!(clean_note(" "), Some(String::new()));
+        assert_eq!(clean_note(&"x".repeat(81)), None);
+        assert_eq!(clean_note("a\u{202e}b"), None);
+    }
+
+    #[test]
+    fn a_status_from_a_newer_app_reads_as_online() {
+        assert_eq!(serde_json::from_str::<Status>("\"away\"").unwrap(), Status::On);
+        assert_eq!(serde_json::to_string(&Status::On).unwrap(), "\"on\"");
+        let me: Me = serde_json::from_str(r#"{"id":"a","name":"b"}"#).unwrap();
+        assert_eq!(me.status, Status::On);
     }
 
     #[test]

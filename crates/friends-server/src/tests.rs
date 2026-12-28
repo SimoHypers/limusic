@@ -46,7 +46,16 @@ impl Sock {
     async fn say(&mut self, m: ClientMessage) {
         self.0.send(Message::Text(serde_json::to_string(&m).unwrap())).await.unwrap();
     }
+    /// The next message, friends coming and going aside.
     async fn next(&mut self) -> ServerMessage {
+        loop {
+            match self.any().await {
+                ServerMessage::Presence { .. } => {}
+                m => return m,
+            }
+        }
+    }
+    async fn any(&mut self) -> ServerMessage {
         let m = tokio::time::timeout(Duration::from_secs(3), self.0.next()).await;
         serde_json::from_str(m.expect("nothing came").unwrap().unwrap().to_text().unwrap()).unwrap()
     }
@@ -54,6 +63,11 @@ impl Sock {
     async fn quiet(&mut self) {
         self.say(ClientMessage::Ping).await;
         assert_eq!(self.next().await, ServerMessage::Pong);
+    }
+    /// Not even a friend coming or going.
+    async fn silent(&mut self) {
+        self.say(ClientMessage::Ping).await;
+        assert_eq!(self.any().await, ServerMessage::Pong);
     }
     async fn play(&mut self, id: &str) {
         self.say(ClientMessage::Song { track: track(id) }).await;
@@ -100,7 +114,13 @@ impl Server {
         let (ws, _) =
             tokio_tungstenite::connect_async(format!("ws://{}/ws", self.addr)).await.unwrap();
         let mut s = Sock(ws);
-        s.say(ClientMessage::Hello { v: VERSION, key: key.into(), app: "test/1".into() }).await;
+        s.say(ClientMessage::Hello {
+            v: VERSION,
+            key: key.into(),
+            app: "test/1".into(),
+            idle: false,
+        })
+        .await;
         s
     }
 }
@@ -246,6 +266,65 @@ async fn whoever_hides_is_not_seen() {
     assert!(hidden(at_sam.next().await));
     let f = &sam.come().await.1[0];
     assert_eq!((&f.now, &f.last), (&None, &None));
+}
+
+/// A dot next to a name: it follows the sockets, the picked status goes over it, and invisible looks
+/// like away in everything a friend is sent.
+#[tokio::test]
+async fn friends_see_a_status() {
+    let s = server().await;
+    let (sam, maya) = (s.person("Sam").await, s.person("Maya").await);
+    maya.befriend(&sam).await;
+    let (mut at_sam, friends, _) = sam.come().await;
+    assert_eq!(friends[0].status, Status::Off);
+    let shown = |m: ServerMessage| match m {
+        ServerMessage::Presence { status, note, .. } => (status, note),
+        ServerMessage::Friend { friend: f } => (f.status, f.note),
+        m => panic!("{m:?}"),
+    };
+    let is = |s: Status, note: &str| (s, note.to_string());
+
+    let (mut at_maya, ..) = maya.come().await;
+    assert_eq!(shown(at_sam.any().await), is(Status::On, ""));
+    let (mut phone, ..) = maya.come().await;
+    at_maya.say(ClientMessage::Idle { on: true }).await;
+    at_maya.quiet().await;
+    at_sam.silent().await; // the phone is still in use
+    phone.say(ClientMessage::Idle { on: true }).await;
+    assert_eq!(shown(at_sam.any().await), is(Status::Idle, ""));
+    phone.0.close(None).await.unwrap();
+
+    let set = |v| maya.ask(Method::PATCH, "/v1/me", v);
+    set(json!({ "status": "dnd", "note": " exam  week " })).await;
+    assert_eq!(shown(at_sam.any().await), is(Status::Dnd, "exam week"));
+    assert_eq!(set(json!({ "note": "x".repeat(81) })).await.0, StatusCode::BAD_REQUEST);
+
+    at_maya.play(A).await;
+    at_sam.next().await;
+    set(json!({ "status": "off" })).await;
+    let ServerMessage::Friend { friend } = at_sam.any().await else { panic!() };
+    let nothing = Friend { id: maya.me.id.clone(), name: "Maya".into(), ..Friend::default() };
+    assert_eq!(friend, Friend { shows: true, ..nothing });
+    at_maya.play(B).await;
+    at_maya.quiet_after_me().await;
+    at_sam.silent().await;
+    assert_eq!(sam.come().await.1[0], friend);
+    // Their own app still knows, and so does the next start.
+    assert_eq!(set(json!({ "status": "on" })).await.1["note"], "exam week");
+    assert_eq!(shown(at_sam.any().await), is(Status::Idle, "exam week"));
+
+    // Gone, but not for a blink of the network.
+    at_maya.0.close(None).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    live::tick(&s.app, now_secs() + 60);
+    at_sam.silent().await;
+    live::tick(&s.app, now_secs() + 100);
+    loop {
+        if let ServerMessage::Presence { status, .. } = at_sam.any().await {
+            assert_eq!(status, Status::Off);
+            break;
+        }
+    }
 }
 
 impl Sock {
