@@ -351,6 +351,7 @@ impl Out {
         let mut drawn: Option<(u32, u32)> = None;
         // mpv has drawn a frame since the picture last came on screen.
         let mut have = false;
+        let mut last_epoch = [0u64; 2];
         loop {
             let (size, glow) = {
                 let mut c = s.ctl.lock().unwrap();
@@ -381,10 +382,16 @@ impl Out {
             let fresh = flags & sys::mpv_render_update_flag_MPV_RENDER_UPDATE_FRAME as u64 != 0;
             let resized = size != drawn;
             drawn = size;
-            // A redraw of the outgoing track is not the new track's first frame.
+            // A redraw of the outgoing track is not the new track's first frame, but a failed
+            // readback on the current track must leave `have` set so a redraw can retry it.
             let pending = &s.decks.first_frame_pending[deck];
             let first = pending.load(Ordering::Acquire);
-            have &= size.is_some() && !first;
+            let epoch = s.decks.video_epoch[deck].load(Ordering::Acquire);
+            if epoch != last_epoch[deck] {
+                last_epoch[deck] = epoch;
+                have = false;
+            }
+            have &= size.is_some();
             // A resize redraws mpv's current frame; with none yet (the track is still being
             // added) that would be a black picture standing in for the cover.
             let Some(size) = size.filter(|_| fresh || (resized && have)) else {
@@ -408,7 +415,7 @@ impl Out {
             // Drawn even if the readback failed: a redraw then brings the picture.
             have = true;
             if let Some(frame) = frame {
-                if first {
+                if first && s.decks.video_epoch[deck].load(Ordering::Acquire) == epoch {
                     pending.store(false, Ordering::Release);
                     tracing::debug!(target: "player::video", deck, "video: first frame rendered");
                 }

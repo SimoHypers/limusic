@@ -119,12 +119,12 @@ impl Registry {
         entry
     }
 
-    fn video_cache(&mut self, id: &str) -> Arc<Cache> {
-        if let Some((_, cache)) = self.active_video.as_ref().filter(|(key, _)| key == id) {
+    fn video_cache(&mut self, url: &str) -> Arc<Cache> {
+        if let Some((_, cache)) = self.active_video.as_ref().filter(|(key, _)| key == url) {
             return cache.clone();
         }
         let cache = Arc::new(Cache::default());
-        self.active_video = Some((id.to_owned(), cache.clone()));
+        self.active_video = Some((url.to_owned(), cache.clone()));
         cache
     }
 }
@@ -394,7 +394,8 @@ async fn handle(req: Request<Incoming>) -> Result<Response<ProxyBody>, StatusCod
         if req.method() == Method::HEAD {
             (reg, None)
         } else if reg.video {
-            (reg, Some(r.video_cache(id)))
+            let cache = r.video_cache(&reg.url);
+            (reg, Some(cache))
         } else {
             let (reg, cache) = r.audio_cache(reg);
             (reg, Some(cache))

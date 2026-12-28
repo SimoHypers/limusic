@@ -361,6 +361,7 @@ fn add_video(decks: &Arc<Decks>, deck: usize, audio: String, url: String) {
             return;
         }
         let track = visible().then(|| newest_video_track(&mpv)).flatten();
+        decks.video_epoch[deck].fetch_add(1, Ordering::AcqRel);
         decks.first_frame_pending[deck].store(true, Ordering::Release);
         let result = match track {
             Some(id) => mpv.set_property("vid", id),
