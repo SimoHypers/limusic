@@ -113,7 +113,9 @@
 		"offline_title": "无连接",
 		"offline_body": "Limusic 无法连接 YouTube Music。请检查你的互联网连接，然后重试。",
 		"generic_title": "出了点问题",
-		"streams_unreachable": "YouTube 的音频服务器没有响应。请检查你的网络连接、VPN 或防火墙，然后按播放。"
+		"streams_unreachable": "YouTube 的音频服务器没有响应。请检查你的网络连接、VPN 或防火墙，然后按播放。",
+		"not_offered": "你当前所在位置似乎无法使用 YouTube Music，很可能是因为所在国家/地区或 VPN。",
+		"not_offered_skip": "此处似乎无法使用 YouTube Music，很可能是因为所在国家/地区或 VPN。已跳过 {title}。"
 	},
 	"nav": {
 		"home": "首页",
@@ -373,7 +375,8 @@
 		"unsubscribe": "取消订阅",
 		"about": "简介",
 		"radio_of": "{name} 电台",
-		"radio_hint": "不间断播放他们的歌曲和风格相似的艺人"
+		"radio_hint": "不间断播放他们的歌曲和风格相似的艺人",
+		"shuffle_unheard": "随机播放你还没听过的歌曲"
 	},
 	"library": {
 		"title": "音乐库",
@@ -536,7 +539,8 @@
 			"colors": "颜色",
 			"interface": "界面",
 			"backup": "备份",
-			"ai_music": "AI 生成音乐"
+			"ai_music": "AI 生成音乐",
+			"translation": "歌词翻译"
 		},
 		"general": {
 			"language": "界面语言",
@@ -678,7 +682,13 @@
 			"sidebar_customize": "自定义",
 			"app_icon_hint_native": "用你自己的图片替换 Limusic 的图标：显示在应用内、系统托盘、任务栏以及你打开 Limusic 的所有位置。",
 			"app_icon_hint_mac": "用你自己的图片替换 Limusic 的图标：显示在应用内、菜单栏，以及 Limusic 打开期间的程序坞（Dock）中。",
-			"match_hint_any": "采用最近更改外观的已关联设备的外观：主题、颜色、圆角和字体。浅色或深色仍由各设备自行决定。请也在该设备上开启此选项，它才会同步你在此处所做的更改。"
+			"match_hint_any": "采用最近更改外观的已关联设备的外观：主题、颜色、圆角和字体。浅色或深色仍由各设备自行决定。请也在该设备上开启此选项，它才会同步你在此处所做的更改。",
+			"docked_bar": "固定的播放器栏",
+			"docked_bar_hint": "将播放器栏固定在窗口底部并横跨整个宽度。关闭时，它将悬浮在页面上方。",
+			"matugen_guide": "如何设置",
+			"matugen_missing": "尚无调色板：{path} 中没有任何内容。",
+			"matugen_empty": "Limusic 无法从 {path} 中读取任何颜色。",
+			"matugen_note": "壁纸调色板会为应用（包括强调色）着色。关闭“壁纸调色板”即可看到此项。"
 		},
 		"playback": {
 			"audio_quality": "音质",
@@ -749,7 +759,37 @@
 			"ai_licence_soundproof": "艺人名单由 SoundProof 提供，ODbL 1.0，其中包含采用 CC BY 4.0 许可的 Soul Over AI",
 			"ai_marked": "已标记为 AI",
 			"ai_not_ai": "不是 AI",
-			"ai_forget": "从你的更正记录中移除 {name}"
+			"ai_forget": "从你的更正记录中移除 {name}",
+			"crossfade_manual": "切换歌曲时也进行交叉淡入淡出",
+			"crossfade_manual_hint": "在跳过或选择其他歌曲时也进行淡入淡出。关闭时，只有播放到结尾的歌曲才会淡入下一首。",
+			"translate": "翻译歌词",
+			"translate_hint": "显示在每行歌词下方，适用于歌词来源没有你的语言译文的歌曲。你打开歌词的歌曲，其歌词行将发送至 Google 翻译或你自己的 AI。",
+			"translate_to": "翻译为",
+			"translate_to_app": "应用的语言",
+			"translate_with": "翻译服务",
+			"translate_with_hint": "Google 翻译免费且无需账户。AI 模型通常翻译得更自然，可使用你自己的密钥或在本机运行。",
+			"translate_free": "免费，无需账户",
+			"translate_your_key": "使用你的密钥",
+			"translate_key_saved": "密钥已保存",
+			"translate_local": "在此电脑上",
+			"translate_your_address": "自定义地址",
+			"translate_other": "其他",
+			"translate_set_up": "设置 {name}",
+			"translate_set_up_other": "设置你自己的服务",
+			"translate_get_key": "获取密钥",
+			"translate_get_app": "获取 {name}",
+			"translate_address": "地址",
+			"translate_model": "模型",
+			"translate_model_example": "模型名称",
+			"translate_key": "API 密钥",
+			"translate_check": "检查",
+			"translate_checking": "正在检查...",
+			"translate_works": "{name} 可正常使用",
+			"translate_key_hint": "密钥仅保存在此电脑上，不会包含在备份中。",
+			"translate_local_hint": "无需密钥，歌词也不会离开此电脑。请启动 {name} 并选择其已有的模型。",
+			"translate_other_hint": "任何兼容 OpenAI 聊天 API 的服务。密钥仅保存在此电脑上，不会包含在备份中。",
+			"translate_words": "随演唱高亮译文",
+			"translate_words_hint": "适用于逐字计时的歌曲。由于不同语言的词序不同，译文会紧跟演唱进度，而非逐词对应。"
 		},
 		"hotkeys": {
 			"title": "全局快捷键",
@@ -830,7 +870,9 @@
 			"altgr_clash": "在某些键盘上，Ctrl+Alt 加字母会输入一个字符。如果在其他应用中无法输入，请同时按住 Shift 或改用其他按键。",
 			"copy_all": "复制全部（用于 hyprland.lua）",
 			"cancel_hint": "按 Esc 取消，按退格键移除按键。",
-			"try_it": "按任意全局快捷键：对应行会在这里亮起。"
+			"try_it": "按任意全局快捷键：对应行会在这里亮起。",
+			"in_app": "Limusic 内的快捷键",
+			"in_app_hint": "在 Limusic 窗口中起作用的按键，如方向键、空格键等。你也可以更改这些快捷键。"
 		},
 		"data": {
 			"clear_cache_button": "清除缓存",
@@ -1216,7 +1258,10 @@
 			"show_this_list": "显示此列表",
 			"like_song": "喜欢或取消喜欢歌曲",
 			"quit_app": "退出 Limusic",
-			"toggle_sidebar": "折叠或展开侧边栏"
+			"toggle_sidebar": "折叠或展开侧边栏",
+			"change_hint": "点击快捷键即可更改。",
+			"press_key": "请按下新的按键…",
+			"is_global": "这些按键是“{action}”的全局快捷键。请在“设置 › 全局快捷键”中更改该快捷键，或选择其他按键。"
 		},
 		"tempo_pitch": {
 			"title": "速度、音高与混响",
@@ -1423,7 +1468,9 @@
 				"classical": "古典",
 				"acoustic": "原声",
 				"speech": "语音"
-			}
+			},
+			"export": "导出为其他均衡器可读取的文件",
+			"export_done": "均衡器已导出"
 		}
 	},
 	"integrations": {
@@ -1606,7 +1653,20 @@
 		"file_not_utf8": "该文件不是以 UTF-8 文本保存的。请将其另存为 UTF-8 后重试。",
 		"file_untimed": "该文件中没有带时间信息的歌词。",
 		"file_failed": "无法读取该文件。",
-		"draft_ready": "每一行都已标记时间。可以发送了。"
+		"draft_ready": "每一行都已标记时间。可以发送了。",
+		"delay": "所有歌曲的歌词偏移",
+		"delay_hint": "适用于有延迟的耳机或音箱",
+		"translate": "翻译此歌词",
+		"translating": "正在翻译...",
+		"translate_into": "将歌词翻译为{language}",
+		"translate_offer": "你打开歌词的歌曲，其歌词行会发送至 {service}，译文将显示在每行下方。",
+		"translate_on": "开启",
+		"translate_settings": "设置",
+		"translate_offline": "无法连接翻译服务。",
+		"translate_limited": "翻译服务当前无法接收更多歌曲，请稍后再试。",
+		"translate_key": "翻译服务拒绝了你的密钥。",
+		"translate_setup": "AI 服务需要有效的地址和模型名称。",
+		"translate_refused": "翻译服务未返回可用内容。"
 	},
 	"queue": {
 		"title": "队列"
@@ -1713,7 +1773,9 @@
 		"marked_ai": "已将 {name} 标记为 AI",
 		"not_ai": "{name} 会再次显示",
 		"removed_from_shortcuts": "已从快捷方式中移除",
-		"shortcuts_full": "快捷方式已满。请移除一个以腾出空间。"
+		"shortcuts_full": "快捷方式已满。请移除一个以腾出空间。",
+		"finding_unheard": "正在查找你还没听过的歌曲…",
+		"all_heard": "你已经听过 {artist} 的所有歌曲"
 	},
 	"add_playlist": {
 		"confirm": "添加到播放列表",
@@ -1860,7 +1922,8 @@
 			"ready": "卡拉OK已开启：已消除人声",
 			"preparing": "卡拉OK已开启：正在准备这首歌",
 			"failed": "卡拉OK无法准备这首歌",
-			"too_long": "卡拉OK已开启：这首歌太长"
+			"too_long": "卡拉OK已开启：这首歌太长",
+			"ready_level": "卡拉 OK 已开启：人声 {pct}%"
 		},
 		"panel": {
 			"title": "卡拉OK",
@@ -1880,7 +1943,9 @@
 			"slot_waiting": "等待中",
 			"slot_failed": "无法准备",
 			"quality": "质量",
-			"settings": "卡拉OK设置"
+			"settings": "卡拉OK设置",
+			"now_ready_level": "人声 {pct}%",
+			"vocals": "人声"
 		},
 		"setup": {
 			"title": "设置卡拉OK",
@@ -2016,7 +2081,35 @@
 		"clear_title": "清除收听历史？",
 		"clear_desc": "这会清除此设备上统计的所有播放记录，因此你的统计会重新开始，“常听”也会清空。你的 YouTube Music 历史记录不会受到影响。",
 		"clear_confirm": "清除历史记录",
-		"cleared": "收听历史已清除"
+		"cleared": "收听历史已清除",
+		"on_imported": "此设备根据你在 Limusic 中的播放记录以及你导入的历史记录进行统计。不会向任何地方发送数据。",
+		"import": {
+			"button": "导入历史记录",
+			"title": "导入你的 YouTube Music 历史记录",
+			"step_pick": "在 Google Takeout 中，只选择 YouTube 和 YouTube Music，并在其数据中只选择历史记录。",
+			"step_json": "在“多种格式”下，将历史记录的格式从 HTML 改为 JSON。",
+			"step_zip": "Google 会发送一个 zip 压缩包。在此处选择它，或将其拖放到此窗口。",
+			"note": "你过去的播放记录会并入你的统计数据、年度回顾和“反复收听”。该文件仅在本机读取，不会向任何地方发送数据。",
+			"open": "打开 Google Takeout",
+			"before": "此处的 {count} 次播放来自导入。",
+			"remove": "移除它们",
+			"removed": "已移除导入的播放记录",
+			"span": "从 {from} 到 {to}",
+			"plays": "新增播放次数",
+			"songs": "不同歌曲数",
+			"known": "已计入",
+			"skipped": "几秒后即跳过",
+			"gone": "已不在 YouTube 上",
+			"estimate": "Google 不提供收听时长，因此时长是根据下一首歌曲的开始时间推算的。",
+			"confirm": "导入",
+			"nothing_new": "此文件中没有新内容。",
+			"done": "已导入 {count} 次播放",
+			"failed": "无法更改你的收听历史记录，请重试。",
+			"broken": "无法读取此文件，它可能尚未下载完成。",
+			"html": "此导出文件中的历史记录是网页格式。请在 Google Takeout 中重新导出，并将历史记录格式设为 JSON。",
+			"unknown": "此文件中没有观看历史记录。请选择来自 Google Takeout 的 zip 文件。",
+			"no_music": "此观看历史记录中没有 YouTube Music 的播放记录。"
+		}
 	},
 	"recap": {
 		"banner_title": "你的 {year} 年度回顾已上线",
@@ -2357,7 +2450,11 @@
 		"progress_label": "已标记时间",
 		"timeline": "时间轴",
 		"preview_stopped": "播放歌曲即可查看预览。",
-		"track_hint": "拖动单词可移动它，拖动其边缘可调整持续时间。点击轨道可从该处播放。"
+		"track_hint": "拖动单词可移动它，拖动其边缘可调整持续时间。点击轨道可从该处播放。",
+		"next_line_hint": "按向下方向键，或在歌词行上滚动鼠标滚轮",
+		"drag_hint_untimed": "请先逐词点击这一行。单词有了时间后，即可在此处拖动它。",
+		"beaten_title": "在你的版本被审核之前，其他人的版本已经上线",
+		"beaten": "没有人拒绝你的版本，它仍然保留在这里。如果它比已上线的版本更好，请打开它并基于线上版本重新提交。"
 	},
 	"limusic": {
 		"drafts": {
@@ -2458,7 +2555,8 @@
 		"my_lyrics_title": "你的歌词",
 		"my_lyrics_hint": "你发送的所有歌词，以及听众查看的次数。每位听众每天只计一次。",
 		"my_lyrics_empty": "你发送的歌词会显示在这里，以及有多少人查看过。",
-		"note_approved_live": "现已上线。谢谢！"
+		"note_approved_live": "现已上线。谢谢！",
+		"status_stale": "其他版本已上线"
 	},
 	"review": {
 		"title": "审核歌词",
@@ -2565,7 +2663,10 @@
 		"decided_rejected": "已拒绝“{title}”",
 		"decided_taken_down": "正在下架“{title}”",
 		"decided_kept": "保留“{title}”上线",
-		"undo": "撤销"
+		"undo": "撤销",
+		"err_stale": "这首歌的另一个版本已先上线，因此此版本已关闭并从你的列表中移除。",
+		"versions": "{count} 个版本等待审核",
+		"versions_hint": "这首歌有 {count} 个版本等待审核。批准其中一个会关闭其他版本，请先进行比较。"
 	},
 	"team": {
 		"title": "歌词团队",
@@ -2763,7 +2864,8 @@
 		"hide_named": "隐藏 {name}",
 		"hide_card": "从侧边栏隐藏",
 		"show_card": "在侧边栏中显示",
-		"hidden_toast": "{name} 已隐藏。可在“自定义侧边栏”中恢复显示。"
+		"hidden_toast": "{name} 已隐藏。可在“自定义侧边栏”中恢复显示。",
+		"sort_own": "我的顺序"
 	},
 	"customize": {
 		"title": "自定义布局",
@@ -2879,5 +2981,100 @@
 		"in_folder": "在 {name} 中",
 		"added": "已将 {count} 项添加到 {name}",
 		"all_here": "你音乐库中的所有内容都已在此文件夹中。"
+	},
+	"engine": {
+		"skipped": "已跳过（不可用）：{title}",
+		"skipped_sign_in": "已跳过（需要登录）：{title}",
+		"skipped_silent": "已跳过（服务器无响应）：{title}",
+		"file_gone": "{title} 已不在你的磁盘上",
+		"file_missing": "此文件已不在你的磁盘上：{id}",
+		"no_stream": "没有客户端能解析出 {id} 的可播放串流",
+		"upload_failed": "无法播放此上传内容。请尝试重新登录 YouTube Music（{id}）",
+		"sign_in_for_song": "YouTube 不会在未登录的情况下提供 {id}。请从账户菜单登录。",
+		"audio_device": "你的音频设备不可用。设备恢复后请按播放。",
+		"room_controls": "主持人控制播放。点击歌曲可将其添加到房间队列。",
+		"room_tempo": "一起听时无法更改速度",
+		"room_wants_in": "{name} 想要加入",
+		"room_you_host": "你现在是主持人了。",
+		"room_song_added": "{name} 添加了 {title}",
+		"room_song_taken": "已添加到房间队列。",
+		"room_no_server": "无法连接到“一起听”服务器。",
+		"room_lost": "与房间的连接已断开。",
+		"room_leave_first": "请先离开当前房间。",
+		"room_server_full": "服务器已满，请稍后再试。",
+		"room_no_code": "没有使用该代码的房间。",
+		"room_no_host": "主持人当前不在该房间中。",
+		"room_full": "该房间已满。",
+		"room_host_approves": "只有主持人可以批准加入请求。",
+		"room_declined": "主持人拒绝了你的请求。",
+		"room_song_too_long": "该歌曲的信息过长，无法分享。",
+		"room_host_only": "只有主持人可以控制播放。",
+		"room_songs_waiting": "等待主持人处理的歌曲过多。",
+		"room_song_declined": "主持人拒绝了你推荐的歌曲。",
+		"room_removed": "主持人已将你移出房间。",
+		"room_expired": "你的会话已过期。",
+		"room_closed": "主持人已关闭房间。",
+		"room_queue_too_big": "队列过大，无法分享。",
+		"link_invalid": "该链接无效。",
+		"link_too_many": "已关联的设备过多。",
+		"link_offline": "该设备不在线。",
+		"link_nothing_playing": "当前没有其他设备正在播放。",
+		"link_code": "该代码有误或已过期。",
+		"sign_in_first": "请先登录后再使用此功能。",
+		"on_repeat": "“反复收听”会根据你的播放内容自动生成。",
+		"liked_music": "“喜欢的音乐”会跟随你喜欢的歌曲而变化；请直接喜欢这首歌。",
+		"device_playlist": "此播放列表仅保存在此设备上，因此不支持该操作。",
+		"device_playlist_gone": "此播放列表已不在该设备上。",
+		"album_not_saved": "无法保存此专辑。",
+		"not_saved": "无法将其保存到音乐库。",
+		"playlist_name": "请为播放列表命名。",
+		"playlist_has_song": "此歌曲已在播放列表中。",
+		"playlist_owner": "只有播放列表的所有者才能向其中添加歌曲。",
+		"playlist_edit_refused": "YouTube 拒绝了此次播放列表修改。",
+		"playlist_collaboration": "YouTube Music 无法为此播放列表开启协作功能。",
+		"playlist_invite": "此邀请链接已失效。",
+		"cover_kind": "请选择 JPEG 或 PNG 图片：YouTube Music 不接受其他格式。",
+		"cover_size": "该图片超过 8 MB，请选择更小的图片。",
+		"cover_kept": "已在此处移除，但 YouTube Music 仍保留其副本。",
+		"cover_refused": "封面已保存在此设备上。{error}",
+		"cover_failed": "封面已保存在此处，但上传到 YouTube Music 失败：{error}",
+		"cover_phone": "YouTube Music 仅允许已验证手机号码的账户使用自定义播放列表封面。",
+		"write_uncertain": "请求可能已发送至 YouTube。",
+		"write_refused": "YouTube 未接受此操作。",
+		"account_changed": "已登录的账户已变更。",
+		"session_expired": "你的 YouTube Music 登录会话已过期。请打开账户菜单重新登录。",
+		"signin_skipped": "当前账户已变更，因此已跳过此次登录。",
+		"signin_incomplete": "登录未完成，请重试登录。",
+		"signin_refused": "该会话未通过验证，请重新登录。",
+		"signin_failed": "登录失败：{error}",
+		"signin_no_identity": "该会话未返回账户身份信息",
+		"channel_sign_in": "请先登录再切换频道。",
+		"channel_gone": "该 YouTube 频道已不可用。请刷新列表后重试。",
+		"channel_unconfirmed": "YouTube 未确认该频道。请尝试重新登录。",
+		"channel_failed": "无法切换 YouTube 频道：{error}",
+		"channel_expired": "保存频道之前 YouTube 会话已过期。",
+		"channel_not_saved": "无法保存所选的 YouTube 频道：{error}",
+		"account_gone": "该账户已不再保存。",
+		"account_expired": "该账户的会话已过期，请重新登录该账户。",
+		"account_failed": "无法切换账户：{error}",
+		"account_not_active": "无法激活账户：{error}",
+		"radio_none": "此内容没有对应的电台。",
+		"radio_album": "此专辑没有对应的电台。",
+		"radio_artist": "此艺人没有对应的电台。",
+		"radio_youtube": "YouTube 上没有此内容的电台。",
+		"lastfm_timeout": "Last.fm 授权超时，请重试。",
+		"listenbrainz_token": "ListenBrainz 拒绝了这个令牌",
+		"listenbrainz_failed": "ListenBrainz：{error}",
+		"browser_failed": "无法打开浏览器：{error}"
+	},
+	"private": {
+		"title": "私密会话",
+		"hint": "开启期间，你播放的内容不会进入历史记录、统计数据和“反复收听”，也不会发送到 Last.fm、ListenBrainz 或 Discord。最近搜索也不会保存。它会一直保持开启，直到你手动关闭。",
+		"start": "开始私密会话",
+		"end": "结束私密会话",
+		"started": "私密会话已开启。你播放的内容不会被记录或分享。",
+		"ended": "私密会话已结束。从下一首歌起将重新计入记录。",
+		"mark": "私密会话已开启。点击结束。",
+		"discord": "私密会话期间隐藏"
 	}
 }
