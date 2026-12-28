@@ -1,8 +1,8 @@
 name: Tell people it's out
 
-# When a release or a beta is published, tells everyone whose report or idea is in it. The list comes
-# from the commits since the release before: `Closes #12`, `Fixes #12`, `Discussion #34`,
-# `Ideas #34, #56`. A plain `#12` is only a mention.
+# When a release or a beta is published, tells everyone whose report or idea is in it: every `#12` in
+# the release notes, and what the commits since the release before say they finish: `Closes #12`,
+# `Fixes #12`, `Discussion #34`, `Ideas #34, #56`. In a commit, a plain `#12` is only a mention.
 
 on:
   release:
@@ -41,7 +41,7 @@ jobs:
 
             const commits = await github.paginate(github.rest.repos.compareCommitsWithBasehead,
               { ...context.repo, basehead: `${before.tag_name}...${tag}`, per_page: 100 }, r => r.data.commits);
-            const numbers = new Set();
+            const numbers = new Set([...(release.body || '').matchAll(/(?<![\w/])#(\d+)/g)].map(m => Number(m[1])));
             for (const { commit } of commits) {
               for (const [refs] of commit.message.matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|discussions?|ideas?):?\s+#\d+(?:(?:,\s*|\s+and\s+)#\d+)*/gi)) {
                 for (const [, n] of refs.matchAll(/#(\d+)/g)) numbers.add(Number(n));
