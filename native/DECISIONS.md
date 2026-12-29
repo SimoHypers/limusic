@@ -3886,3 +3886,14 @@ row buttons and the Library's own buttons all sat under the lyrics.
 - **A shadow is ordered by its box, not its blur,** in the pinned GPUI. With no page fill under the panels any more, the page painted over the
   shadow beside them, so an empty layer as wide as the blur comes first.
 **Binds:** a page never adds or subtracts a panel's width. It fills what it is given and takes its steps from those two.
+
+### D207. What everyone sings is in the middle, and a group is told by its type (2026-12-29, a listener's idea)
+**Decision:** in a lyric that says who sings, singers take turns on the two sides as before, and a line everyone sings (`v1000`,
+"Everyone" in the lyric editor) is centred, with its name, background vocals, reading and translation. One singer and a chorus
+is enough for it; a song everyone sings from start to end stays on the near side.
+- **Unison, Boidu, LyricsPlus and lyric files say who sings too**, so their duets are laid out like Limusic's own. Their group is
+  as often `v3` as `v1000`: `lyrics::Agents` goes by the type the source declares and gives the lines our ids.
+- **No kinds of singer beyond that** (character, organization, other): they say nothing a listener would see.
+**Layouts:** all that `LyricsView` draws (D186): the side panel, the now playing view, theater, the mini player, the editor's preview,
+the review page. The line under the cover shows one line at a time and stays beside its cover.
+**Binds:** a new lyrics source that names singers fills `LyricLine::agent` through `Agents`. Where a line sits is `voices::Side`.
