@@ -1095,9 +1095,8 @@ impl ReviewPage {
         cx.notify();
     }
 
-    fn wide(window: &Window) -> bool {
-        let w = f32::from(super::page_size(window).width) - super::sidebar::width(window);
-        w >= SPLIT_FROM
+    fn wide(window: &Window, cx: &App) -> bool {
+        super::detail::page_width(window, cx) >= SPLIT_FROM
     }
 
     fn undo_label(&self) -> Option<String> {

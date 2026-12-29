@@ -283,7 +283,7 @@ the pinned crate.
     `Started` with `window.prevent_default()`, as gpui-base's slider does. A wheel handler that
     is not a scroll (the volume) returns early on `ScrollSource::Touch`, which a touchpad's flick
     running on carries too (D196). Every drag must work by pen or finger too (D107): a new drag is not done until it does.
-21. **The window has a zoom; lay out in its own pixels** (D103). `viewport_size()`, positions and
+21. **The window has a zoom; lay out in its own pixels** (D103). `page_size(window)`, positions and
     `resize` are already zoomed: never size a layout from `window.bounds().size`, which is the
     window on screen. A new window grows its `WindowOptions` size by `zoom::drawn` and calls
     `set_zoom` when it opens (the mini player does). Check a new screen at a zoom above and below
@@ -1035,3 +1035,6 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   colours and draw once (`sweep::blend`, D186, 2026-12-27).
 - **A `Scroll` measures in the interface font.** A line set in the heading font starts scrolling too late, or not at all, unless it
   is made with `Scroll::heading()` (the mini player's title, 2026-12-27).
+- **GPUI orders a shadow by its box, not by its blur.** Where the blur falls on something painted earlier that the box does not touch,
+  a fill there can come out over the shadow, in patches. An empty `window.paint_layer(bounds, |_| ())` over the blur's reach, just
+  before the shadow, puts it on top (the side panels, D206, 2026-12-29).

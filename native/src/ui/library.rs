@@ -1167,6 +1167,8 @@ impl LibraryPage {
                 div()
                     .mb_6()
                     .flex()
+                    .flex_wrap()
+                    .gap_3()
                     .items_center()
                     .justify_between()
                     .child(

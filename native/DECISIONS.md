@@ -3870,3 +3870,17 @@ so the whole time, outside what Customize layout can remove, and turns it off.
 - **Not in a backup** (`private_session` is in neither list): a restore could turn it on unseen.
 - **Listen Together is not part of it:** a room is joined to be heard.
 **Binds:** anything new that writes down or sends what plays asks `Db::private_session` first.
+
+### D206. What a page holds stops where the side panels start (2026-12-29, #1071)
+Refines the panels floating over the page, which stays: they still cover the page's background, and nothing under them moves when one opens
+except what would end up out of reach.
+**Decision:** the shell keeps the page's content, and what floats at its edges (the way up, the select bar, the now playing pill, the search
+suggestions), clear of the open panels. Before, a page had to leave that room itself, and most forgot: search filters, a playlist's sort and
+row buttons and the Library's own buttons all sat under the lyrics.
+- **`detail::page_width` is the room a page has**, `detail::window_width` that plus the sidebar, for a layout step that is named after a
+  window's width. Never under 440 px: with less left (both panels open in a window under about 1320 px) they cover the rest of the page. Under
+  1024 px they float over it as before, and a click beside them closes them.
+- **Home's light and a cover's wash** are backgrounds, and the first goes on under the panels.
+- **A shadow is ordered by its box, not its blur,** in the pinned GPUI. With no page fill under the panels any more, the page painted over the
+  shadow beside them, so an empty layer as wide as the blur comes first.
+**Binds:** a page never adds or subtracts a panel's width. It fills what it is given and takes its steps from those two.

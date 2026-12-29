@@ -905,9 +905,12 @@ impl HomePage {
         div()
             .w_full()
             .flex()
+            // Too narrow for both: the controls go under the greeting rather than over it.
+            .flex_wrap()
             .items_center()
             .justify_between()
-            .gap_6()
+            .gap_x_6()
+            .gap_y_4()
             .px_6()
             .pt_10()
             .pb_4()

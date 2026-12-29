@@ -324,7 +324,7 @@ impl StatsPage {
     }
 
     fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let vw = f32::from(super::page_size(window).width);
+        let vw = super::detail::window_width(window, cx);
         let Some(s) = &self.stats else {
             return self.head(None, vw, cx);
         };

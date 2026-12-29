@@ -1754,6 +1754,11 @@ impl Render for Shell {
 
             _ => AnyView::from(self.home.clone()),
         };
+        // How much of the page's right side the side panels are over: its background goes on under
+        // them, what it holds does not (#1071).
+        let under = f32::from(page_size(window).width)
+            - sidebar::width(window)
+            - detail::page_width(window, cx);
         // The page's list for its scrollbar; the editor, the review and the team page have their own
         // panes.
         let page_list = match &page {
@@ -1894,6 +1899,7 @@ impl Render for Shell {
                         .flex()
                         .flex_col()
                         .relative()
+                        .pr(px(under))
                         .opacity(arrive)
                         // Home's header light, under the page so the page stays cached while it
                         // moves (D58).
@@ -1913,15 +1919,23 @@ impl Render for Shell {
             // Hovers over the page, under everything that covers it (D24).
             .when(np < 1., |d| d.child(hover::layer(&cx.global::<Ui>().hover)))
             .children(scrollbar)
-            .when(np < 1. && page == Page::Home, |d| {
-                d.child(AnyView::from(self.home.read(cx).up.clone()))
-            })
             .when(np < 1. && self.editor.is_some() && matches!(page, Page::Editor(_)), |d| {
                 d.child(div().absolute().size_0().child(AnyView::from(self.playhead.clone())))
             })
-            .when_some(select_bar.filter(|_| np < 1.), |d, bar| d.child(bar))
-            .when_some(now_pill.filter(|_| np < 1.), |d, pill| d.child(AnyView::from(pill)))
-            .when_some(dock.filter(|_| np < 1.), |d, dock| d.child(AnyView::from(dock)))
+            // What floats at the page's own edges.
+            .when(np < 1., |d| {
+                let up = (page == Page::Home).then(|| AnyView::from(self.home.read(cx).up.clone()));
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .right(px(under))
+                        .children(up)
+                        .children(select_bar)
+                        .children(now_pill.map(AnyView::from))
+                        .children(dock.map(AnyView::from)),
+                )
+            })
             .when(np > 0., |d| {
                 d.child(
                     div()
@@ -1967,6 +1981,20 @@ impl Render for Shell {
                         .right_0()
                         .when(big && l > 0., |d| d.left_0())
                         .flex()
+                        // GPUI orders a shadow by its box, not by its blur, so the page's own
+                        // fills would paint over the part that falls beside the panel. An empty
+                        // layer as wide as the blur puts the panels above them.
+                        .child(
+                            gpui::canvas(
+                                |_, _, _| (),
+                                |bounds, _, window, _| window.paint_layer(bounds, |_| ()),
+                            )
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(px(-150.))
+                            .w(px(200.)),
+                        )
                         .children(lyrics_panel)
                         .children(queue_panel),
                 )

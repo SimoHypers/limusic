@@ -207,17 +207,12 @@ impl Editor {
         }
     }
 
-    /// The page's width: the window less the sidebar.
-    fn page_w(window: &Window) -> f32 {
-        f32::from(crate::ui::page_size(window).width) - crate::ui::sidebar::width(window)
-    }
-
     // --- The start screen ---------------------------------------------------------------------
 
     fn start_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let muted = theme.muted_foreground;
-        let wide = Self::page_w(window) >= 820.;
+        let wide = crate::ui::detail::page_width(window, cx) >= 820.;
 
         // The song, and what the page is for.
         let head = div()
@@ -677,7 +672,7 @@ impl Editor {
 
     fn studio(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let preview = self.mode == Mode::Preview;
-        let sheet = !preview && Self::page_w(window) >= SHEET_FROM;
+        let sheet = !preview && crate::ui::detail::page_width(window, cx) >= SHEET_FROM;
         let header = self.header(window, cx);
         let notices = self.notices(cx);
         let main = if preview {
@@ -743,9 +738,9 @@ impl Editor {
         let (muted, fg, primary) = (theme.muted_foreground, theme.foreground, theme.primary);
         let (done, total) = model::progress(&self.lines);
         let ready = model::missing(&self.lines).ready();
-        let roomy = Self::page_w(window) >= 900.;
+        let roomy = crate::ui::detail::page_width(window, cx) >= 900.;
         // Under this the two buttons keep only their icons, so the title still has room.
-        let tight = Self::page_w(window) < 720.;
+        let tight = crate::ui::detail::page_width(window, cx) < 720.;
         let share = if total == 0 { 0. } else { done as f32 / total as f32 };
         let me = cx.entity().downgrade();
         let fixing = self.fixing.is_some();
