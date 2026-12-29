@@ -2171,6 +2171,9 @@ impl AppState {
     /// so theirs comes off the artist page (`radio_playlist_id`). Once started it continues
     /// through the same autoplay path as any other queue ([`Self::extend_queue_radio`]), which is
     /// why this only has to install a first page and a seed.
+    ///
+    /// `start` is where a song's radio begins, and asks for that very version of it: a time in a
+    /// music video, or lyrics synced to one, fit nothing else.
     pub async fn start_radio(
         self: &std::sync::Arc<Self>,
         kind: &str,
@@ -2224,7 +2227,8 @@ impl AppState {
         // The seed song comes back inside the first page (usually first, but the panel decides):
         // start there so a radio on song X actually opens on X. Only what follows it is reordered,
         // and a radio with no seed song (artist, album, playlist) is reordered whole.
-        let seed_at = video_id.as_ref().and_then(|v| items.iter().position(|i| &i.video_id == v));
+        let start = start.filter(|s| kind == "song" && s.is_finite() && *s >= 0.0);
+        let seed_at = video_id.as_ref().and_then(|v| seed_row(&mut items, v, start.is_some()));
         self.freshen_radio(&mut items[seed_at.map_or(0, |i| i + 1)..]);
         let title = name.map(|n| format!("{n} Radio"));
 
@@ -2234,8 +2238,6 @@ impl AppState {
             let q = self.queue.lock().await;
             video_id.is_some() && q.items.get(q.current).map(|i| &i.video_id) == video_id.as_ref()
         };
-        // A shared link's `t=`: only a song radio has a seed track to start partway into.
-        let start = start.filter(|s| kind == "song" && s.is_finite() && *s > 0.0);
         if playing_seed && !self.player.is_idle() {
             self.splice_radio(items, seed, title).await;
             if let Some(pos) = start {
@@ -8338,6 +8340,19 @@ pub(crate) fn swap_version(item: &mut SongItem) -> bool {
     true
 }
 
+/// Where the song a radio was started on is in its first page. Started on a music video, YouTube
+/// answers with the song it is of, the video only its other version: `exact` turns that row back.
+fn seed_row(items: &mut [SongItem], id: &str, exact: bool) -> Option<usize> {
+    if let Some(at) = items.iter().position(|i| i.video_id == id) {
+        return Some(at);
+    }
+    let at = items.iter().position(|i| i.counterpart.as_deref() == Some(id))?;
+    if exact && swap_version(&mut items[at]) {
+        items[at].duration = None; // the other cut's; `backfill_metadata` reads this one's
+    }
+    Some(at)
+}
+
 /// A list's own row holding a music video with no other version known. Not one the listener added.
 fn lists_a_video(row: &SongItem) -> bool {
     let added = row.queued || row.queued_end || row.autoplay;
@@ -8760,10 +8775,11 @@ mod tests {
         loading_current, loudness_gain, merge_radio, next_index, parse_duration_ms,
         persist_fingerprint, playlist_context, prefer_version, prev_track_title, put_url,
         queue_fingerprint, radio_seed_for, remote_list, remote_queue_json, retain_upcoming,
-        shuffle_new_queue, shuffle_upcoming, splice_radio_into, suggestion_anchor, swap_version,
-        take_song, track_to_song, trim_played, twin_position, unshuffled, upcoming_queued,
-        LoadInFlight, QueueState, RepeatMode, Shuffle, TransportDecision, TransportIntent,
-        VideoUrls, KEEP_PLAYED, LOCAL_PLAYLIST_PREFIX, MAX_BOOST_DB, MAX_STARVE_RELOADS,
+        seed_row, shuffle_new_queue, shuffle_upcoming, splice_radio_into, suggestion_anchor,
+        swap_version, take_song, track_to_song, trim_played, twin_position, unshuffled,
+        upcoming_queued, LoadInFlight, QueueState, RepeatMode, Shuffle, TransportDecision,
+        TransportIntent, VideoUrls, KEEP_PLAYED, LOCAL_PLAYLIST_PREFIX, MAX_BOOST_DB,
+        MAX_STARVE_RELOADS,
     };
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -8877,6 +8893,33 @@ mod tests {
         let mut lone = innertube::SongItem { video_id: "a".into(), ..Default::default() };
         assert!(!swap_version(&mut lone));
         assert_eq!(lone.video_id, "a");
+    }
+
+    #[test]
+    fn a_radio_on_a_music_video_finds_its_row_and_plays_it_when_asked() {
+        let song = |id: &str, twin: Option<&str>| innertube::SongItem {
+            video_id: id.into(),
+            counterpart: twin.map(Into::into),
+            duration: Some("3:49".into()),
+            ..Default::default()
+        };
+        let page = || vec![song("other", None), song("song", Some("video"))];
+
+        // An ordinary radio stays on the song YouTube answered with.
+        let mut items = page();
+        assert_eq!(seed_row(&mut items, "video", false), Some(1));
+        assert_eq!(items[1].video_id, "song");
+
+        // Asked for as itself, the video plays, and the song is its other version.
+        assert_eq!(seed_row(&mut items, "video", true), Some(1));
+        assert_eq!((items[1].video_id.as_str(), items[1].is_video), ("video", true));
+        assert_eq!((items[1].counterpart.as_deref(), &items[1].duration), (Some("song"), &None));
+
+        // The row itself is there: nothing to turn.
+        let mut items = page();
+        assert_eq!(seed_row(&mut items, "song", true), Some(1));
+        assert_eq!(items[1].video_id, "song");
+        assert_eq!(seed_row(&mut items, "gone", true), None);
     }
 
     fn seg(start_ms: i64, twin_start_ms: i64, duration_ms: i64) -> innertube::Segment {
