@@ -19,6 +19,7 @@ use super::super::widgets::{button, cover, explicit_mark};
 use super::super::{artists, cards, motion, nav, queue};
 use super::SearchPage;
 use crate::i18n::t;
+use crate::model::rest;
 use crate::theme;
 
 /// The margin inside the card, and the cover on its corner.
@@ -320,7 +321,7 @@ async fn songs_of(st: &std::sync::Arc<AppState>, id: String, name: String) -> Re
             .await
             .ok()
             .filter(|p| !p.items.is_empty())
-            .map(|p| (p.items, Some(pid), p.continuation)),
+            .map(|p| (p.items, Some(pid), rest(p.continuation, p.subtitle.as_deref()))),
         None => None,
     };
     let (items, source, more) = songs.unwrap_or((page.top_songs, None, None));
