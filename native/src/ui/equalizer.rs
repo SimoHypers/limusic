@@ -1064,7 +1064,7 @@ impl Board {
     fn graph(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // As tall as leaves every preset in view (588 px is all the rest of the dialog at its full
         // width), and in the smallest window the first row of them, so they are known to be there.
-        let tall = (f32::from(window.viewport_size().height) - 588.).clamp(150., 280.);
+        let tall = (f32::from(super::page_size(window).height) - 588.).clamp(150., 280.);
         let (curve, moving) = self.curve(cx);
         if moving {
             window.request_animation_frame();
@@ -1773,7 +1773,7 @@ impl Render for Board {
         self.sync(window, cx);
         // The dialog's width less its padding, as the kit caps it: 16 px clear of the window, and
         // 16 px inside.
-        let w = f32::from(window.viewport_size().width - px(32.)).min(WIDTH) - 32.;
+        let w = f32::from(super::page_size(window).width - px(32.)).min(WIDTH) - 32.;
         let cols = (((w + 8.) / (TILE_MIN + 8.)) as u16).clamp(3, 6);
         let muted = cx.theme().muted_foreground;
         let graph = self.graph(window, cx);

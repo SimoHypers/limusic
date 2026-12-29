@@ -182,6 +182,12 @@ pub fn auto_split(text: &str) -> Vec<String> {
     ))
 }
 
+/// The reading the line was loaded with, while its text is still the one it reads.
+pub fn own_reading(l: &Line) -> Option<String> {
+    let o = l.orig.as_ref().filter(|o| collapse(&o.text) == collapse(&line_text(l)))?;
+    o.romanized.clone()
+}
+
 /// The line as sung.
 pub fn line_text(line: &Line) -> String {
     line.words.iter().map(|w| w.text.as_str()).collect::<String>().trim().to_owned()
@@ -1104,7 +1110,7 @@ pub fn build_lines(lines: &[Line]) -> Vec<LyricLine> {
             text,
             words: Some(words),
             agent: l.agent.clone().filter(|a| valid_agent(a)),
-            romanized: l.orig.as_ref().filter(|_| same_text).and_then(|o| o.romanized.clone()),
+            romanized: own_reading(l),
             romanized_words: l
                 .orig
                 .as_ref()

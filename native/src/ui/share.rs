@@ -139,12 +139,16 @@ fn distinct(names: impl IntoIterator<Item = String>) -> Vec<String> {
 
 /// A menu entry that copies `text`.
 pub fn copy_text_item(label: String, text: String) -> PopupMenuItem {
-    PopupMenuItem::new(label).on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-        match landed(&text, cx) {
-            true => super::toast::success(cx, t("toasts.copied")),
-            false => super::toast::error(cx, t("toasts.could_not_copy")),
-        }
-    })
+    PopupMenuItem::new(label)
+        .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| copy_text(&text, cx))
+}
+
+/// Copy `text` and say so.
+pub fn copy_text(text: &str, cx: &mut App) {
+    match landed(text, cx) {
+        true => super::toast::success(cx, t("toasts.copied")),
+        false => super::toast::error(cx, t("toasts.could_not_copy")),
+    }
 }
 
 /// Put `url` on the clipboard, or say it could not be.

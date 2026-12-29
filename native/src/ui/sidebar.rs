@@ -74,7 +74,7 @@ pub(super) fn width_in(w: f32) -> f32 {
 
 /// What the sidebar takes of `window`'s width: what a page leaves out.
 pub(super) fn width(window: &Window) -> f32 {
-    width_in(f32::from(window.viewport_size().width))
+    width_in(f32::from(super::page_size(window).width))
 }
 
 /// Native's own keys (D5): the Tauri app keeps its pins and its fold in the webview's storage.
@@ -676,7 +676,7 @@ impl Sidebar {
 
     /// Fold to the rail or open again (Ctrl+B). Under the web's `lg` it is always the rail.
     pub(super) fn toggle_rail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if f32::from(window.viewport_size().width) < NARROW {
+        if f32::from(super::page_size(window).width) < NARROW {
             return;
         }
         let folded = !FOLDED.get();
@@ -689,7 +689,7 @@ impl Sidebar {
 
     /// The field that finds a name (Ctrl+Shift+F), opening the sidebar if it is folded.
     pub(super) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if f32::from(window.viewport_size().width) < NARROW {
+        if f32::from(super::page_size(window).width) < NARROW {
             return;
         }
         if FOLDED.get() {
@@ -1199,7 +1199,7 @@ impl Sidebar {
         let muted = cx.theme().muted_foreground;
         let fold_keys = Some("secondary-b");
         if self.rail {
-            let narrow = f32::from(window.viewport_size().width) < NARROW;
+            let narrow = f32::from(super::page_size(window).width) < NARROW;
             let top = if narrow {
                 icon("LogoMark").size(px(24.)).text_color(cx.theme().primary).into_any_element()
             } else {
@@ -1954,7 +1954,7 @@ pub(super) fn playing_from(q: &Queue) -> Option<(Option<String>, Option<String>)
 
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let rail = railed(f32::from(window.viewport_size().width));
+        let rail = railed(f32::from(super::page_size(window).width));
         if rail != self.rail {
             self.rail = rail;
             self.layout(cx);

@@ -13,12 +13,14 @@ BIN="$HERE/usr/bin/limusic-native"
 # one passed the check, lost the classic app and never started this one again (#1063).
 own=
 IFS=:
+set -f # a folder named with [ ] or * is that folder
 for dir in $LD_LIBRARY_PATH; do
   case "$dir" in
     '' | */.mount_* | */appimage_extracted_*) ;;
     *) own="$own${own:+:}$dir" ;;
   esac
 done
+set +f
 unset IFS
 if [ -n "$own" ]; then export LD_LIBRARY_PATH="$own"; else unset LD_LIBRARY_PATH; fi
 
@@ -75,6 +77,8 @@ manager() {
   case "$ids" in
     *" debian "* | *" ubuntu "*) echo apt ;;
     *" fedora "* | *" rhel "*) echo dnf ;;
+    # Arch underneath, but its system is read-only and an update drops what pacman put there.
+    *" steamos "*) echo brew ;;
     *" arch "*) echo pacman ;;
     *suse*) echo zypper ;;
     *) [ ! -x /home/linuxbrew/.linuxbrew/bin/brew ] || echo brew ;;
@@ -88,7 +92,10 @@ install_line() {
     dnf) if [ -e /run/ostree-booted ]; then echo "rpm-ostree install --apply-live $2"; else echo "sudo dnf install $2"; fi ;;
     pacman) echo "sudo pacman -S $2" ;;
     zypper) echo "sudo zypper install $2" ;;
-    brew) echo "brew install $2" ;;
+    brew)
+      [ -x /home/linuxbrew/.linuxbrew/bin/brew ] || echo "Homebrew, from https://brew.sh, then:"
+      echo "brew install $2"
+      ;;
   esac
 }
 

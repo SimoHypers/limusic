@@ -919,7 +919,7 @@ impl Render for Setup {
                 .into_any_element()
         };
 
-        let max_h = window.viewport_size().height * 0.85;
+        let max_h = super::page_size(window).height * 0.85;
         div()
             .max_h(max_h)
             .flex()
@@ -1672,7 +1672,7 @@ impl Render for Panel {
         });
 
         // A short window scrolls the middle; the switch and the way to Settings stay in reach.
-        let max_h = (window.viewport_size().height - px(120.)).max(px(240.));
+        let max_h = (super::page_size(window).height - px(120.)).max(px(240.));
         div()
             .w_full()
             .max_h(max_h)

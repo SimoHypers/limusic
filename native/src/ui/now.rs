@@ -60,12 +60,12 @@ pub(super) const LEVEL_HOLD: Duration = Duration::from_secs(1);
 
 /// The stage shows from `md` up; narrower, the tabs take the whole view.
 fn has_stage(window: &Window) -> bool {
-    window.viewport_size().width >= px(768.)
+    super::page_size(window).width >= px(768.)
 }
 
 /// The tabs column: `md:w-[22rem] xl:w-[26rem]`.
 fn column_w(window: &Window) -> f32 {
-    if window.viewport_size().width >= px(1280.) {
+    if super::page_size(window).width >= px(1280.) {
         416.
     } else {
         352.
@@ -74,7 +74,7 @@ fn column_w(window: &Window) -> f32 {
 
 /// The stage's side padding: `px-6 lg:px-10`.
 fn stage_pad(window: &Window) -> f32 {
-    if window.viewport_size().width >= px(1024.) {
+    if super::page_size(window).width >= px(1024.) {
         40.
     } else {
         24.
@@ -84,7 +84,7 @@ fn stage_pad(window: &Window) -> f32 {
 /// The classic layout's padding (`px-4 py-4 sm:px-6 sm:py-6 lg:px-10`) and the gap between its
 /// picture and its tabs (`gap-6 xl:gap-10`).
 fn classic_spacing(window: &Window) -> (f32, f32, f32) {
-    let w = f32::from(window.viewport_size().width);
+    let w = f32::from(super::page_size(window).width);
     let (x, y) = if w >= 1024. {
         (40., 24.)
     } else if w >= 640. {
@@ -98,7 +98,7 @@ fn classic_spacing(window: &Window) -> (f32, f32, f32) {
 /// Untabbed, the open side panels take their width off the view from `lg` up (`lg:right-80`);
 /// narrower they float over it behind a scrim.
 pub(super) fn inset(p: &Panels, window: &Window) -> f32 {
-    if !p.untabbed || window.viewport_size().width < px(1024.) {
+    if !p.untabbed || super::page_size(window).width < px(1024.) {
         return 0.;
     }
     PANEL_W * (p.show_queue() as u8 + p.show_lyrics() as u8) as f32
@@ -112,7 +112,7 @@ pub(super) fn inset(p: &Panels, window: &Window) -> f32 {
 pub(super) fn beside(p: &Panels, window: &Window) -> f32 {
     let tabs = p.player && !p.classic && parts(p, window) == (true, true);
     let column = if tabs { column_w(window) } else { 0. };
-    if window.viewport_size().width < px(1024.) {
+    if super::page_size(window).width < px(1024.) {
         return column;
     }
     column + PANEL_W * (p.show_queue() as u8 + (p.show_lyrics() && !p.big) as u8) as f32
@@ -130,7 +130,7 @@ pub(super) fn parts(p: &Panels, window: &Window) -> (bool, bool) {
 /// 4K window. Classic (`--art`): the smaller of its column and the window's height less 11rem, at
 /// 75%.
 pub(super) fn art_side(window: &Window, p: &Panels) -> f32 {
-    let vp = window.viewport_size();
+    let vp = super::page_size(window);
     let (w, h) = (f32::from(vp.width), f32::from(vp.height));
     let view = w - super::sidebar::width_in(w) - inset(p, window);
     let column = if parts(p, window) == (true, true) { column_w(window) } else { 0. };
@@ -150,7 +150,7 @@ pub(super) fn art_side(window: &Window, p: &Panels) -> f32 {
 /// (`VIDEO_SIDE`, `--vid`), capped wider than a cover since a video this wide never drifts into
 /// an empty half.
 pub(super) fn video_w(window: &Window, p: &Panels) -> f32 {
-    let vp = window.viewport_size();
+    let vp = super::page_size(window);
     let (w, h) = (f32::from(vp.width), f32::from(vp.height));
     let view = w - super::sidebar::width_in(w) - inset(p, window);
     let column = if parts(p, window) == (true, true) { column_w(window) } else { 0. };
@@ -880,7 +880,7 @@ impl Render for NpColumn {
         let p = self.panels.read(cx);
         // Beside the stage it runs to the window's foot; where the bar's card is over it, what it
         // holds stops above the card (D72). Classic keeps it in its padded row.
-        let right = f32::from(window.viewport_size().width) - inset(p, window);
+        let right = f32::from(super::page_size(window).width) - inset(p, window);
         let left = if parts(p, window).0 {
             right - column_w(window)
         } else {

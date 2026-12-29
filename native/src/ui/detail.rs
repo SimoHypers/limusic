@@ -1807,7 +1807,7 @@ impl DetailPage {
             return cover_src(&song, 1200).map(backdrop_img);
         }
         // The header's height at its minimum, in steps so a resize re-bakes now and then.
-        let h = (f32::from(window.viewport_size().height) * 0.38 / 64.).round().max(2.) * 64.;
+        let h = (f32::from(super::page_size(window).height) * 0.38 / 64.).round().max(2.) * 64.;
         let art = wash_with(
             Some(url),
             h,
@@ -2046,7 +2046,7 @@ impl DetailPage {
         let size = title_size(title_width(&name, window), title_room(width, side), width);
         let head = div().min_w_0().child(title(name, size)).children(owner.map(|d| d.mt_3()));
         let description = self.description(description, long, 2, cx);
-        let min_h = window.viewport_size().height * 0.38;
+        let min_h = super::page_size(window).height * 0.38;
         div()
             .w_full()
             .relative()
@@ -2750,7 +2750,7 @@ impl DetailPage {
                                     index: Some(n),
                                     hide_thumb: album,
                                     active: self.is_now(song, cx),
-                                    wide: window.viewport_size().width >= px(1024.),
+                                    wide: window_width(window, cx) >= 1024.,
                                     select: pick,
                                     columns: cells,
                                     ..Default::default()
@@ -3023,15 +3023,28 @@ pub(super) const BLUR_HEADER_KEY: &str = "native_blur_playlist_header";
 /// The Now playing pill, here and in the queue.
 pub(super) const NOW_PILL_KEY: &str = "native_now_playing_pill";
 
+/// The narrowest a side panel makes a page: with less left, the panels cover the rest of it.
+const MIN_PAGE: f32 = 440.;
+
 /// The page's width, from the window as every page sizes itself (D32): its own last layout lags a
 /// resize until something redraws. Less the sidebar, and the side panels the shell lays beside
 /// the page from 1024 px up (under that they float over it).
 pub(super) fn page_width(window: &Window, cx: &App) -> f32 {
-    let w = f32::from(window.viewport_size().width);
+    let w = f32::from(super::page_size(window).width);
     let p = cx.global::<nav::Ui>().panels.read(cx);
     let open = p.show_queue() as u8 + p.show_lyrics() as u8;
-    let panels = if w < 1024. { 0. } else { super::PANEL_W * open as f32 };
-    w - super::sidebar::width_in(w) - panels
+    let room = w - super::sidebar::width_in(w);
+    if w < 1024. || open == 0 {
+        room
+    } else {
+        (room - super::PANEL_W * open as f32).max(MIN_PAGE)
+    }
+}
+
+/// The window's width without what the side panels take of it: what a page's steps go by where
+/// they are written for the window's (`lg` and the like).
+pub(super) fn window_width(window: &Window, cx: &App) -> f32 {
+    page_width(window, cx) + super::sidebar::width(window)
 }
 
 /// An album's or playlist's cover: wide, a quarter of the page (250 to 320 px); compact, 184
@@ -3119,7 +3132,7 @@ fn name_size(at_64: f32, room: f32, width: f32) -> f32 {
 
 /// The artist hero's height: a little over half the window, within reason.
 fn hero_height(window: &Window) -> f32 {
-    (f32::from(window.viewport_size().height) * 0.56).clamp(340., 600.)
+    (f32::from(super::page_size(window).height) * 0.56).clamp(340., 600.)
 }
 
 /// Where a picture of `img`'s size lies to cover `b` (`object-fit: cover`), its spare height cut
@@ -3302,7 +3315,8 @@ pub(super) fn wash_with(
     thumbnail.as_ref()?;
     let song = SongItem { thumbnail, ..Default::default() };
     let bg = cx.theme().background.to_rgb();
-    let width = ((f32::from(window.viewport_size().width) - super::sidebar::width(window)) / 128.)
+    let width = ((f32::from(super::page_size(window).width) - super::sidebar::width(window))
+        / 128.)
         .round()
         .max(4.)
         * 128.;
@@ -3896,7 +3910,7 @@ impl Render for DetailPage {
         // and the queue panel as well as the window. The row at the top is always laid out.
         let top = self.list.logical_scroll_top();
         let width = self.list.bounds_for_item(top.item_ix).map_or_else(
-            || f32::from(window.viewport_size().width) - super::sidebar::width(window),
+            || f32::from(super::page_size(window).width) - super::sidebar::width(window),
             |b| f32::from(b.size.width),
         ) - if album { 48. } else { 32. };
         let chosen = columns::chosen(cx);

@@ -1167,6 +1167,8 @@ impl LibraryPage {
                 div()
                     .mb_6()
                     .flex()
+                    .flex_wrap()
+                    .gap_3()
                     .items_center()
                     .justify_between()
                     .child(
@@ -2061,7 +2063,7 @@ impl BandWash {
         let bg = cx.theme().background.to_rgb();
         // In steps: it is stretched over the band, and its blur hides the rest.
         let width =
-            ((f32::from(window.viewport_size().width) - super::sidebar::width(window) - 48.)
+            ((f32::from(super::page_size(window).width) - super::sidebar::width(window) - 48.)
                 / 128.)
                 .round()
                 .max(4.)

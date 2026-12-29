@@ -2089,7 +2089,8 @@ only two are `rems`, so a rem size would scale almost nothing. A scale factor sc
 once and costs nothing per frame. The web's ceiling of 175% was a guess at where the layout broke;
 tying the steps to the floor fitting the screen removes the guess, so a 4K screen left at 100%
 (#243) can go to 300% and a 1366 by 768 laptop stops at 110%.
-**Binds:** layout reads `viewport_size()`, never `window.bounds().size` (the kit's eight reads of it
+**Binds:** layout reads `page_size(window)` (since 2026-12-29: `viewport_size()` less the clear margin the
+shadow takes where the app draws its own frame, #1075), never `window.bounds().size` (the kit's eight reads of it
 are patched); window sizes handed to `resize` are the window's own pixels, while `WindowOptions`
 bounds are the screen's, so a new window grows its size by `zoom::drawn` at open and calls
 `set_zoom` in its build callback, as the mini player does. A new app-drawn floating thing that
@@ -2483,7 +2484,8 @@ that one file, in a folder of its own, never Homebrew's whole `lib` on the searc
 OpenSSL before the system's. With no Homebrew mpv there, the line to install it is `brew install mpv`.
 **Since 2026-12-28 (#1063):** it first drops every folder of another AppImage from `LD_LIBRARY_PATH`. An update restarts the
 app from inside the copy it replaced, whose mount stays open, so 1.5.0's own libmpv passed the check on SteamOS, which has
-none: the classic app was replaced and nothing started after that.
+none: the classic app was replaced and nothing started after that. SteamOS is told to take mpv from Homebrew, not pacman: its
+system is read-only, and the next update drops what was added to it.
 
 ### D122. The beta ships without the Windows and macOS check; its users are the check (2026-12-20, maintainer)
 Refines D105.
@@ -3868,3 +3870,17 @@ so the whole time, outside what Customize layout can remove, and turns it off.
 - **Not in a backup** (`private_session` is in neither list): a restore could turn it on unseen.
 - **Listen Together is not part of it:** a room is joined to be heard.
 **Binds:** anything new that writes down or sends what plays asks `Db::private_session` first.
+
+### D206. What a page holds stops where the side panels start (2026-12-29, #1071)
+Refines the panels floating over the page, which stays: they still cover the page's background, and nothing under them moves when one opens
+except what would end up out of reach.
+**Decision:** the shell keeps the page's content, and what floats at its edges (the way up, the select bar, the now playing pill, the search
+suggestions), clear of the open panels. Before, a page had to leave that room itself, and most forgot: search filters, a playlist's sort and
+row buttons and the Library's own buttons all sat under the lyrics.
+- **`detail::page_width` is the room a page has**, `detail::window_width` that plus the sidebar, for a layout step that is named after a
+  window's width. Never under 440 px: with less left (both panels open in a window under about 1320 px) they cover the rest of the page. Under
+  1024 px they float over it as before, and a click beside them closes them.
+- **Home's light and a cover's wash** are backgrounds, and the first goes on under the panels.
+- **A shadow is ordered by its box, not its blur,** in the pinned GPUI. With no page fill under the panels any more, the page painted over the
+  shadow beside them, so an empty layer as wide as the blur comes first.
+**Binds:** a page never adds or subtracts a panel's width. It fills what it is given and takes its steps from those two.

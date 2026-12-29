@@ -762,14 +762,14 @@ impl Editor {
     /// The text of every sung line, as the readings are asked and kept by.
     fn refresh_readings(&mut self, cx: &mut Context<Self>) {
         use std::hash::{Hash, Hasher};
-        let texts: Vec<Vec<String>> = self
+        let (texts, given): (Vec<Vec<String>>, Vec<Option<String>>) = self
             .lines
             .iter()
             .filter(|l| !l.words.is_empty())
-            .map(|l| l.words.iter().map(|w| w.text.clone()).collect())
-            .collect();
+            .map(|l| (l.words.iter().map(|w| w.text.clone()).collect(), model::own_reading(l)))
+            .unzip();
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        texts.hash(&mut h);
+        (&texts, &given).hash(&mut h);
         let key = h.finish();
         if key == self.readings_for {
             return;
@@ -780,7 +780,7 @@ impl Editor {
             async move {
                 let r = rt::spawn_blocking({
                     let texts = texts.clone();
-                    move || limusic_core::romanize::word_readings(&texts)
+                    move || limusic_core::romanize::word_readings(&texts, &given)
                 })
                 .await
                 .unwrap_or_default();

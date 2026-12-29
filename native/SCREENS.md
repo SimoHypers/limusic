@@ -202,8 +202,11 @@ the pinned crate.
 8. **No literal colours, strings or other icon sets** (D7). Tokens from the theme, words from
    `t()`, icons from HugeIcons through `icons.mjs`. A kit control that looks off is fixed once in
    `theme::apply`'s config, never per screen (D11).
-9. **A sideways row sizes from the window** (`window.viewport_size()`, less `sidebar::width(window)`),
-   not its last bounds (D32, D73).
+9. **A sideways row sizes from the window** (`detail::page_width`), not its last bounds (D32, D73).
+   What is placed against the window itself takes `page_size(window)`, never `viewport_size()`: where
+   the app draws its own frame (KDE, GNOME) that counts the 20 px of shadow around it too (#1075).
+   The shell keeps a page clear of the open side panels, so a page never counts a panel's width itself,
+   and can be as little as 440 px wide (D206).
 10. **An absolutely placed canvas that is not its parent's first child sets `top_0().left_0()`**,
     or it lands below the content (D32).
 11. **Every web layout of the same thing is a question**: the new and classic player layouts,
@@ -269,7 +272,7 @@ the pinned crate.
       with different text: each grows by its content, so the one with the longest line comes out
       wider than the others. Their buttons align with a `flex_1()` spacer above them.
 19. **A page fits the smallest window, 640 by 620.** Read the room from the window
-    (`viewport_size()` less `sidebar::width`) and drop what can go first: labels from icon buttons
+    (`detail::page_width`) and drop what can go first: labels from icon buttons
     (the label becomes the tooltip), a side panel, a progress figure. A page whose parts share its
     height (a stage that grows, panels under it) scrolls instead of cutting off the bottom one: the
     column `overflow_y_scroll()`, the group inside it `flex_auto().flex_shrink_0()`, the part that
@@ -280,7 +283,7 @@ the pinned crate.
     `Started` with `window.prevent_default()`, as gpui-base's slider does. A wheel handler that
     is not a scroll (the volume) returns early on `ScrollSource::Touch`, which a touchpad's flick
     running on carries too (D196). Every drag must work by pen or finger too (D107): a new drag is not done until it does.
-21. **The window has a zoom; lay out in its own pixels** (D103). `viewport_size()`, positions and
+21. **The window has a zoom; lay out in its own pixels** (D103). `page_size(window)`, positions and
     `resize` are already zoomed: never size a layout from `window.bounds().size`, which is the
     window on screen. A new window grows its `WindowOptions` size by `zoom::drawn` and calls
     `set_zoom` when it opens (the mini player does). Check a new screen at a zoom above and below
@@ -1032,3 +1035,6 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   colours and draw once (`sweep::blend`, D186, 2026-12-27).
 - **A `Scroll` measures in the interface font.** A line set in the heading font starts scrolling too late, or not at all, unless it
   is made with `Scroll::heading()` (the mini player's title, 2026-12-27).
+- **GPUI orders a shadow by its box, not by its blur.** Where the blur falls on something painted earlier that the box does not touch,
+  a fill there can come out over the shadow, in patches. An empty `window.paint_layer(bounds, |_| ())` over the blur's reach, just
+  before the shadow, puts it on top (the side panels, D206, 2026-12-29).

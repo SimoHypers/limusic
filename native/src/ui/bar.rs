@@ -136,10 +136,10 @@ pub(super) fn card_box(w: f32, beside: f32) -> (f32, f32, bool) {
 /// [`card_box`] for the window and the columns now open; docked, the window's whole width.
 pub(super) fn card_now(window: &Window, cx: &gpui::App) -> (f32, f32, bool) {
     if docked() {
-        return (0., f32::from(window.viewport_size().width), true);
+        return (0., f32::from(super::page_size(window).width), true);
     }
     let beside = super::now::beside(cx.global::<nav::Ui>().panels.read(cx), window);
-    card_box(f32::from(window.viewport_size().width), beside)
+    card_box(f32::from(super::page_size(window).width), beside)
 }
 
 /// The volume slider's width in a card `card_w` wide: what its third of the card (less the

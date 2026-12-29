@@ -36,7 +36,7 @@ struct Dialog {
 pub(super) fn open(page: WeakEntity<StatsPage>, before: i64, window: &mut Window, cx: &mut App) {
     let view = cx.new(|_| Dialog { page, before, reading: false, found: None, error: None });
     window.open_dialog(cx, move |dialog, window, cx| {
-        let room = f32::from(window.viewport_size().width) - 32.;
+        let room = f32::from(super::page_size(window).width) - 32.;
         let ok = view.clone();
         widgets::dialog(dialog, window, cx)
             .w(px(480_f32.min(room)))

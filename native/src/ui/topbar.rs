@@ -382,7 +382,7 @@ impl TopSearch {
 
     /// The field's offset and width this frame, or `None` while it folds to a button.
     pub(super) fn place(&self, window: &Window) -> Option<(f32, f32)> {
-        place(self.room.get()?, f32::from(window.viewport_size().width))
+        place(self.room.get()?, f32::from(super::page_size(window).width))
     }
 
     /// Empty the field and shut what hangs off it. `set_value` sends no change of its own.
@@ -1053,7 +1053,7 @@ impl Shell {
         let private = private(cx);
         let mark = if private { 32. } else { 0. };
         let space =
-            f32::from(window.viewport_size().width) - LEAD - controls - account_w - MIDDLE - mark;
+            f32::from(super::page_size(window).width) - LEAD - controls - account_w - MIDDLE - mark;
         // The account's own width is out of the sum already.
         let width = |i: Item| if i == Item::Account { 0. } else { i.width() };
         let [left, right] = bar.fit(space, |i| shows(i, cx), width);

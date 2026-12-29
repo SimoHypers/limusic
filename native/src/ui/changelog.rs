@@ -36,7 +36,7 @@ pub(super) fn open(focus: Option<String>, window: &mut Window, cx: &mut App) {
         c
     });
     window.open_dialog(cx, move |dialog, window, cx| {
-        let room = f32::from(window.viewport_size().width) - 32.;
+        let room = f32::from(super::page_size(window).width) - 32.;
         widgets::dialog(dialog, window, cx)
             .w(px(576_f32.min(room)))
             .title(t("settings.sections.whats_new"))
@@ -188,7 +188,7 @@ impl Changelog {
 
 impl Render for Changelog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let room = f32::from(window.viewport_size().height) * 0.7;
+        let room = f32::from(super::page_size(window).height) * 0.7;
         let muted = cx.theme().muted_foreground;
         let body = match &self.notes {
             None => loading().into_any_element(),

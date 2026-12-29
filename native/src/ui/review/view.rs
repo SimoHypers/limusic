@@ -158,7 +158,7 @@ impl Render for ReviewPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         hover::follow_list(&self.queue);
         hover::follow_list(&self.lines);
-        let wide = Self::wide(window);
+        let wide = Self::wide(window, cx);
         let theme = cx.theme().clone();
         let body: AnyElement = if !self.allowed {
             self.room("LockIcon", t("review.not_allowed_title"), t("review.not_allowed"), None, cx)
