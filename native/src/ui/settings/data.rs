@@ -134,7 +134,9 @@ fn tally(dir: &Path) -> Usage {
             // Also a quarantined `limusic.corrupt-<stamp>.sqlite`.
             n if n.starts_with("limusic.") && n.contains("sqlite") => &mut u.library,
             n if n.starts_with("limusic") => &mut u.other,
-            "cipher_cache" | "covers" => &mut u.other,
+            "cipher_cache" | "covers" | "fonts" | "system-fonts.list" | "lyric-drafts"
+            | "ai-lists" => &mut u.other,
+            n if n.starts_with("native-") => &mut u.other,
             // The picked app icon, and the copies shortcuts and launchers point at.
             n if n.starts_with("app-icon") => &mut u.other,
             _ => &mut u.web,
