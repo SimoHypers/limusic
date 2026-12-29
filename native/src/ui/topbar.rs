@@ -49,6 +49,8 @@ use layout::{Item, Side};
 pub(super) struct Status {
     /// The `discord_rpc` setting.
     discord_on: bool,
+    /// It was switched at least once: whoever turned it off from the bar turns it on again there.
+    discord_used: bool,
     /// Discord's socket is open: the app runs and shows the card.
     discord_live: bool,
     /// The Last.fm account scrobbled to, when one is connected.
@@ -116,6 +118,7 @@ const LISTENBRAINZ: &str = "title-listenbrainz";
 pub(super) fn init(state: &Arc<AppState>, cx: &mut App) {
     cx.set_global(Status {
         discord_on: state.db.get_setting("discord_rpc").as_deref() == Some("true"),
+        discord_used: state.db.get_setting("discord_rpc").is_some(),
         discord_live: state.discord_connected(),
         lastfm: user(&limusic_core::lastfm::status(state)),
         listenbrainz: user(&limusic_core::listenbrainz::status(state)),
@@ -166,12 +169,12 @@ fn arrange(f: impl FnOnce(&mut Bar), cx: &mut App) {
     }
 }
 
-/// Whether what `item` stands for is on: a service with nothing to say takes no room, unless the
-/// listener wants it there always.
+/// Whether what `item` stands for is in use: a service with nothing to say takes no room, unless
+/// the listener wants it there always.
 fn on(item: Item, cx: &App) -> bool {
     let s = cx.global::<Status>();
     match item {
-        Item::Discord => s.discord_on,
+        Item::Discord => s.discord_used,
         Item::LastFm => s.lastfm.is_some(),
         Item::ListenBrainz => s.listenbrainz.is_some(),
         _ => true,
@@ -210,6 +213,7 @@ pub(in crate::ui) fn discord_switched(on: bool, cx: &mut App) {
     let live = nav::state(cx).discord_connected();
     cx.update_global::<Status, _>(|s, _| {
         s.discord_on = on;
+        s.discord_used = true;
         s.discord_live = live;
     });
 }

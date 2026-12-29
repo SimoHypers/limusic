@@ -3431,7 +3431,8 @@ ListenBrainz whether it always shows. The bar itself, behind the dialog, changes
 icon of the bar hides it or opens the tab; Settings › Appearance › Interface opens the dialog.
 - **ListenBrainz has a mark of its own**, beside Last.fm's: each shows while its account is connected, so a listener with
   one of them sees that one. Its card says why when ListenBrainz refuses listens. Always shown and off, a service's mark
-  is faint and its card turns it on or leads to where it is connected.
+  is faint and its card turns it on or leads to where it is connected. Discord's stays once presence has been used:
+  turned off from the bar it went away, and people looked for the button to turn it on again (#1079).
 - **What can be added:** the sidebar's links, the bell, the command menu, tempo and pitch, the equalizer, the sleep timer,
   light or dark, and up to four dividers. An icon whose thing is on, or whose page is open, is in the primary.
 - **The account can be moved, not taken off:** it is the only way to sign in. The search field is on or off, always in
