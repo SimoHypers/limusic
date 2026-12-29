@@ -463,6 +463,15 @@ pub(super) fn init(shell: WeakEntity<Shell>, cx: &mut App) -> gpui::Subscription
                 return;
             }
         }
+        // Tab with nothing focused starts at the page's songs (D210).
+        if ev.keystroke.key == "tab"
+            && !ev.keystroke.modifiers.modified()
+            && !super::mini::is(window, cx)
+            && shell.update(cx, |shell, cx| shell.tab_to_rows(window, cx))
+        {
+            cx.stop_propagation();
+            return;
+        }
         let s = keymap.read(cx).resolve(&ev.keystroke, typing, owned, playing);
         let Some(s) = s else { return };
         // The mini player keeps the transport keys; what changes the main window is not its own.

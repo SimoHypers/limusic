@@ -104,7 +104,7 @@ impl DetailPage {
 
     /// How much of the list shows above row `ix`, by the songs' own height: the list knows the
     /// heights only of rows it has drawn. Endless when that cannot be said.
-    fn above(&self, ix: usize) -> Pixels {
+    pub(super) fn above(&self, ix: usize) -> Pixels {
         let Some((first, last)) = self.tracks() else { return px(0.) };
         let top = self.list.logical_scroll_top();
         let from = |row: usize, y: Pixels| y + px((ix as f32 - row as f32) * ROW);
@@ -120,7 +120,7 @@ impl DetailPage {
     }
 
     /// Scrolls so `above` of the list shows over row `ix`.
-    fn show_at(&self, ix: usize, above: Pixels) {
+    pub(super) fn show_at(&self, ix: usize, above: Pixels) {
         let Some((first, last)) = self.tracks() else { return };
         let y = ix.saturating_sub(first) as f32 * ROW - f32::from(above);
         if y < 0. {
@@ -133,13 +133,20 @@ impl DetailPage {
         self.list.scroll_to(ListOffset { item_ix: first + row, offset_in_item });
     }
 
-    fn glide_to(&mut self, ix: usize, to: Pixels, end: bool, cx: &mut Context<Self>) {
+    pub(super) fn glide_to(&mut self, ix: usize, to: Pixels, end: bool, cx: &mut Context<Self>) {
         let from = match motion::still(cx) {
             true => to,
             false => queue::glide_from(self.above(ix), to, self.list.viewport_bounds().size.height),
         };
         self.glide = Some(Glide { ix, from, to, start: Instant::now(), end });
         cx.notify();
+    }
+
+    /// The glide's end, now.
+    pub(super) fn end_glide(&mut self) {
+        if let Some(g) = self.glide.take() {
+            self.show_at(g.ix, g.to);
+        }
     }
 
     /// One frame of the glide, before the list lays out, so this frame draws it.
