@@ -496,6 +496,9 @@ struct QueueState {
     /// Listen Together guest: the repeat this user had before the room's replaced it, put back
     /// on leaving.
     own_repeat: Option<RepeatMode>,
+    /// Listen Together guest: every row is the room's, so the ones above the playing track are what
+    /// this guest heard in it (#971). Unset on joining, where they are the guest's own queue.
+    room_rows: bool,
     /// The queue (`epoch`) a suggestion fetch is out for, so a track start doesn't send a second.
     suggest_inflight: Option<u64>,
     /// The anchor whose radio page had nothing new for this queue (`epoch`, video id). Asking again
@@ -5970,6 +5973,7 @@ impl AppState {
                 {
                     let mut q = self.queue.lock().await;
                     q.room_shuffle = false;
+                    q.room_rows = false;
                     // A promoted guest keeps the room's repeat, which it plays on with.
                     if let Some(own) = q.own_repeat.take().filter(|_| left) {
                         q.repeat = own;
@@ -6033,6 +6037,16 @@ impl AppState {
             q.items.get(q.current).map(|i| i.video_id == track.id).unwrap_or(false)
         };
         if already_loaded && !self.player.is_idle() {
+            {
+                let mut q = self.queue.lock().await;
+                if !std::mem::replace(&mut q.room_rows, true) {
+                    let own = q.current;
+                    q.items.drain(..own);
+                    q.current = 0;
+                    q.prev_context = None;
+                    q.epoch += 1;
+                }
+            }
             let target = state.position_ms as f64 / 1000.0;
             if state.is_playing {
                 // Only correct meaningful drift — avoid a re-buffer glitch when we're already synced
@@ -6072,11 +6086,17 @@ impl AppState {
         let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         {
             let mut q = self.queue.lock().await;
-            let mut items = vec![track_to_song(&track)];
+            let current = q.current;
+            let mut items = std::mem::take(&mut q.items);
+            if !std::mem::replace(&mut q.room_rows, true) {
+                items.clear();
+            }
+            room_history(&mut items, current, &track.id, &upcoming);
+            q.current = items.len();
+            items.push(track_to_song(&track));
             items.extend(upcoming.iter().map(track_to_song));
             q.items = items;
             q.epoch += 1;
-            q.current = 0;
             // Previous doesn't reach back past the session into a queue from before joining.
             q.prev_context = None;
             q.lookahead_loaded = None;
@@ -6823,7 +6843,6 @@ impl AppState {
                     self.lt.guest_control(RemoteAction::Remove { index, id }).await;
                 }
             }
-            return;
         }
         self.remove_rows_local(|i, song| rows.get(&i) == Some(&song.video_id)).await;
     }
@@ -6835,17 +6854,17 @@ impl AppState {
         self.remove_rows_local(|i, _| i == index).await;
     }
 
-    /// The rows `pick` names leave this desktop's own queue, in one change. Guests own no queue.
+    /// The rows `pick` names leave this desktop's own queue, in one change. A guest's is the
+    /// host's from the playing track on: only what has played is theirs to clear.
     async fn remove_rows_local(
         self: &std::sync::Arc<Self>,
         pick: impl Fn(usize, &SongItem) -> bool,
     ) {
-        if self.lt.is_guest().await {
-            return;
-        }
+        let guest = self.lt.is_guest().await;
         let stale_lookahead = {
             let mut q = self.queue.lock().await;
-            let Some(stale) = q.remove_rows(pick) else { return };
+            let own = if guest { q.current } else { q.items.len() };
+            let Some(stale) = q.remove_rows(|i, s| i < own && pick(i, s)) else { return };
             if stale {
                 // mpv holds a removed song as the gapless next: drop it.
                 let _ = self.player.clear_playlist();
@@ -7397,11 +7416,11 @@ impl AppState {
         }
     }
 
-    /// Guest: a row of this queue as the host counts it ([`guest_row`]), with its track. None for
-    /// a row before the playing one.
+    /// Guest: a row of this queue as the host counts it ([`guest_row`]), with its track. One that
+    /// has played is 0 like the playing one, told from it by its track.
     async fn lt_wire_row(&self, index: usize) -> Option<(usize, String)> {
         let q = self.queue.lock().await;
-        Some((index.checked_sub(q.current)?, q.items.get(index)?.video_id.clone()))
+        Some((index.saturating_sub(q.current), q.items.get(index)?.video_id.clone()))
     }
 
     /// Guest: show the host's shuffle and repeat (#603). Repeat one loops here too, as it does on
@@ -7490,7 +7509,7 @@ fn decide_transport(
 /// Host: the queue index of a row a guest names (#603). A guest's queue is the one it was sent
 /// (`current_change_track`): the playing track at 0, then the rows after it that may cross the
 /// wire, so a local file here is not counted. With `id` the row must hold that track; a queue that
-/// moved meanwhile is searched for it.
+/// moved meanwhile is searched for it, and 0 is also how a guest names a track that has played.
 fn guest_row(items: &[SongItem], current: usize, index: usize, id: Option<&str>) -> Option<usize> {
     let at = match index {
         0 => Some(current).filter(|&i| i < items.len()),
@@ -7499,8 +7518,28 @@ fn guest_row(items: &[SongItem], current: usize, index: usize, id: Option<&str>)
             .nth(n - 1),
     };
     let Some(id) = id else { return at };
-    at.filter(|&i| items[i].video_id == id)
-        .or_else(|| (current + 1..items.len()).find(|&i| items[i].video_id == id))
+    let named = |i: &usize| items[*i].video_id == id;
+    let played = 0..if index == 0 { current.min(items.len()) } else { 0 };
+    at.filter(named)
+        .or_else(|| played.rev().find(named))
+        .or_else(|| (current + 1..items.len()).find(named))
+}
+
+/// Guest: cut `items`, the room's rows with the one at `current` playing, down to what goes above
+/// the host's new track (#971): all that played, the one it replaces included. Not when it is the
+/// same one loaded again, and when the host went back, not what is coming up once more: then the
+/// rows since `track` are the ones that follow it.
+fn room_history(items: &mut Vec<SongItem>, current: usize, track: &str, upcoming: &[Track]) {
+    items.truncate(current + 1);
+    let back = (0..items.len()).rev().find(|&at| {
+        let since = &items[at + 1..];
+        items[at].video_id == track
+            && since.len() <= upcoming.len()
+            && since.iter().zip(upcoming).all(|(a, b)| a.video_id == b.id)
+    });
+    if let Some(at) = back {
+        items.truncate(at);
+    }
 }
 
 pub fn song_to_track(s: &SongItem) -> Track {
@@ -9214,6 +9253,34 @@ mod tests {
         // Gone from the queue, or only in the history: nothing.
         assert_eq!(guest_row(&q, 1, 1, Some("zzzzzzzzzzz")), None);
         assert_eq!(guest_row(&q, 1, 1, Some("aaaaaaaaaaa")), None);
+        // A row the guest saw play (#971).
+        assert_eq!(guest_row(&q, 1, 0, Some("aaaaaaaaaaa")), Some(0));
+    }
+
+    /// #971: what played stays above the host's new track, once each.
+    #[test]
+    fn a_guest_keeps_what_played_in_the_room() {
+        let after = |rows: &str, current: usize, track: &str, upcoming: &str| {
+            let mut items: Vec<_> = rows.split_terminator(' ').map(|id| song(id, None)).collect();
+            let next: Vec<_> = upcoming
+                .split_terminator(' ')
+                .map(|id| super::song_to_track(&song(id, None)))
+                .collect();
+            super::room_history(&mut items, current, track, &next);
+            items.iter().map(|i| i.video_id.as_str()).collect::<Vec<_>>().join(" ")
+        };
+        // Joining: nothing yet. Then on, and on past a row.
+        assert_eq!(after("", 0, "a", "b c"), "");
+        assert_eq!(after("a b c", 0, "b", "c"), "a");
+        assert_eq!(after("a b c d", 1, "d", ""), "a b");
+        // The same track loaded again.
+        assert_eq!(after("a b c", 1, "b", "c"), "a");
+        // Back to the one before, to the first, and the queue starting over.
+        assert_eq!(after("a b c", 1, "a", "b c"), "");
+        assert_eq!(after("a b c d", 2, "b", "c d"), "a");
+        assert_eq!(after("a b c", 2, "a", "b c"), "");
+        // A song the queue holds twice, reached going forward.
+        assert_eq!(after("a b a c", 1, "a", "c"), "a b");
     }
 
     /// The repair every entry path goes through. Covers the two shapes that reached Last.fm as an
