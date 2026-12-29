@@ -5,15 +5,28 @@ use std::collections::BTreeMap;
 
 use limusic_core::lyrics::{LyricLine, LyricWord};
 
+/// Which side of the lyrics a line sits on.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Side {
+    #[default]
+    Near,
+    /// The other singer of a duet.
+    Far,
+    /// Everyone together.
+    Middle,
+}
+
 /// Where a line sits and how long its background vocals run.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Voice {
-    /// The line belongs to the other singer of a duet: it sits on the far side.
-    pub far: bool,
+    pub side: Side,
     /// When its last background word ends, 0 without any. They are often sung over the start of
     /// the next line, and the line stays lit until then.
     pub until: u64,
 }
+
+/// The singer id of a line everyone sings.
+const EVERYONE: &str = "v1000";
 
 /// `v2` -> 2. Anything that isn't a singer's id (the group's `v1000` included) is none.
 fn singer(agent: Option<&str>) -> Option<u32> {
@@ -24,14 +37,23 @@ fn singer(agent: Option<&str>) -> Option<u32> {
     n.parse().ok().filter(|&n| n != 1000)
 }
 
+/// A break as the view draws one: no words, and no text or a lone note.
+fn is_break(l: &LyricLine) -> bool {
+    let text = l.text.trim();
+    (text.is_empty() || text == "♪") && l.words.as_ref().is_none_or(|w| w.is_empty())
+}
+
 /// One entry per line, or none when the lyric has no second singer and no background word.
-/// Sides go by the singer's number: the lowest near, the next far, and so on in turn. One singer
-/// alone is not a duet and moves nothing.
+/// Sides go by the singer's number: the lowest near, the next far, and so on in turn. What
+/// everyone sings is in the middle, unless they sing the whole song. One singer alone is not a
+/// duet and moves nothing.
 pub fn voices(lines: &[LyricLine]) -> Option<Vec<Voice>> {
     let mut singers: Vec<u32> = lines.iter().filter_map(|l| singer(l.agent.as_deref())).collect();
     singers.sort_unstable();
     singers.dedup();
     let duet = singers.len() > 1;
+    let everyone = |l: &LyricLine| l.agent.as_deref() == Some(EVERYONE);
+    let solos = lines.iter().any(|l| !everyone(l) && !is_break(l));
     let mut any = false;
     let out = lines
         .iter()
@@ -39,10 +61,15 @@ pub fn voices(lines: &[LyricLine]) -> Option<Vec<Voice>> {
             let n = singer(l.agent.as_deref());
             let far = duet
                 && n.is_some_and(|n| singers.iter().position(|&s| s == n).unwrap_or(0) % 2 == 1);
+            let side = match everyone(l) && solos {
+                true => Side::Middle,
+                false if far => Side::Far,
+                false => Side::Near,
+            };
             let words = l.words.as_deref().unwrap_or_default();
             let until = words.iter().filter(|w| w.bg).map(|w| w.end_ms).max().unwrap_or(0);
-            any |= far || words.iter().any(|w| w.bg);
-            Voice { far, until }
+            any |= side != Side::Near || words.iter().any(|w| w.bg);
+            Voice { side, until }
         })
         .collect();
     any.then_some(out)
@@ -62,9 +89,7 @@ pub fn turns(
     let out = lines
         .iter()
         .map(|l| {
-            // A break as the view draws one: no words, and no text or a lone note.
-            let text = l.text.trim();
-            if (text.is_empty() || text == "♪") && l.words.as_ref().is_none_or(|w| w.is_empty()) {
+            if is_break(l) {
                 return None;
             }
             let agent = l.agent.as_deref();
@@ -259,10 +284,18 @@ mod tests {
         let plain = [line(Some("v1"), &[]), line(Some("v1"), &[])];
         assert_eq!(voices(&plain), None, "one singer moves nothing");
         let duet = [line(Some("v2"), &[]), line(Some("v5"), &[]), line(Some("v1000"), &[])];
-        let v = voices(&duet).unwrap();
-        assert!(!v[0].far && v[1].far && !v[2].far);
+        let v: [Voice; 3] = voices(&duet).unwrap().try_into().unwrap();
+        assert_eq!(v.map(|v| v.side), [Side::Near, Side::Far, Side::Middle]);
+        // One singer and a chorus, the singer named or not.
+        for solo in [Some("v1"), None] {
+            let v = voices(&[line(solo, &[]), line(Some("v1000"), &[])]).unwrap();
+            assert_eq!([v[0].side, v[1].side], [Side::Near, Side::Middle]);
+        }
+        let choir =
+            [line(Some("v1000"), &[]), LyricLine { text: "♪".into(), ..Default::default() }];
+        assert_eq!(voices(&choir), None, "everyone all the way through moves nothing");
         let bg = [line(None, &[("a ", false, 10), ("(yeah)", true, 900)])];
-        assert_eq!(voices(&bg).unwrap()[0], Voice { far: false, until: 900 });
+        assert_eq!(voices(&bg).unwrap()[0], Voice { side: Side::Near, until: 900 });
 
         let names =
             BTreeMap::from([("v1".to_owned(), "Ana".to_owned()), ("v2".into(), " ".into())]);

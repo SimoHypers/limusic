@@ -41,7 +41,7 @@ pub(super) use look::Look;
 pub use moves::Anim;
 use moves::Clock;
 use sweep::{Ink, Was};
-use voices::{guess, guess_line, scroll_ms, turns, voices};
+use voices::{guess, guess_line, scroll_ms, turns, voices, Side};
 
 /// Romanization and translations: one switch each, on across every song until turned off
 /// (`prefs` in LyricsView.svelte). Translations start on, the way they always showed.
@@ -1067,7 +1067,7 @@ impl Render for LyricsView {
                 let own_ms = ly.offset_ms;
                 let line_curve = motion::line_curve();
                 let voice = voices(&ly.lines);
-                let duet = voice.as_ref().is_some_and(|v| v.iter().any(|v| v.far));
+                let duet = voice.as_ref().is_some_and(|v| v.iter().any(|v| v.side != Side::Near));
                 let turn = turns(&ly.lines, &ly.singers);
                 // A line before the one sung whose background vocals still run stays lit, so an
                 // answer sung over the next line's start keeps sweeping.
@@ -1097,6 +1097,8 @@ impl Render for LyricsView {
                 } else {
                     20.
                 } * prefs.size;
+                // Singers on different sides need the room to be apart.
+                let column = if duet { fs * 40. } else { 768. };
                 let mut lines = Vec::with_capacity(n + 1);
                 let mut used = Vec::new();
                 for (ix, line) in ly.lines.iter().enumerate() {
@@ -1152,8 +1154,8 @@ impl Render for LyricsView {
                     // height, in a box that narrows with it so the words wrap where the full
                     // size's do: growing, a line moves nothing around it.
                     let k = if still { 1. } else { motion::lerp(0.96, 1., on) };
-                    let far = v.far;
-                    let right = far || gpui::reads_right_to_left(text);
+                    let middle = v.side == Side::Middle;
+                    let right = v.side == Side::Far || !middle && gpui::reads_right_to_left(text);
                     // The line being sung takes the accent; a line lit by the pointer stays plain.
                     let plain = motion::mix(muted, fg, lit_t);
                     let color = if on > 0. && ink.lit != fg {
@@ -1166,6 +1168,7 @@ impl Render for LyricsView {
                         div()
                             .w(relative(font / full))
                             .when(right, |d| d.ml_auto().text_right())
+                            .when(middle, |d| d.mx_auto().text_center())
                             .text_size(px(font))
                             .line_height(px(full * leading))
                     };
@@ -1200,6 +1203,7 @@ impl Render for LyricsView {
                                 .flex()
                                 .items_center()
                                 .when(right, |d| d.justify_end())
+                                .when(middle, |d| d.justify_center())
                                 .child(sweep::note(fs * 1.1, color, k, since, &ink)),
                         );
                     } else if backing.is_empty() {
@@ -1263,12 +1267,14 @@ impl Render for LyricsView {
                             d.py_1()
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         })
-                        // Two singers: each keeps off the other's edge where there is room.
+                        // Two singers: each keeps off the other's edge where there is room, in a
+                        // box of the line's own that sits left, right or in the middle.
                         .when(duet && expanded, |d| {
-                            if far {
-                                d.pl(relative(0.14))
-                            } else {
-                                d.pr(relative(0.14))
+                            let d = d.w(relative(0.86)).max_w(px(fs * 28.));
+                            match v.side {
+                                Side::Near => d,
+                                Side::Far => d.ml_auto(),
+                                Side::Middle => d.w_full().mx_auto(),
                             }
                         })
                         .cursor_pointer()
@@ -1290,7 +1296,7 @@ impl Render for LyricsView {
                     lines.push(
                         div()
                             .w_full()
-                            .when(expanded, |d| d.max_w(px(768.)).mx_auto())
+                            .when(expanded, |d| d.max_w(px(column)).mx_auto())
                             .child(hover.track(moving)),
                     );
                 }
