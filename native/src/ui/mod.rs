@@ -1779,12 +1779,12 @@ impl Render for Shell {
             (page_view.entity_id(), list, at)
         });
         let scrollbar = self.scrolled.as_ref().filter(|_| np < 1.).map(|(page, list, _)| {
-            let (w, x0) = (f32::from(page_size(window).width), sidebar::width(window));
-            // Where the side panels start, and the card only where it reaches the bar.
-            let x1 = x0 + detail::page_width(window, cx);
+            // The list ends where the side panels start, and the card counts only where it reaches
+            // the bar.
+            let x1 = sidebar::width(window) + detail::page_width(window, cx);
             let track = f32::from(gpui_component::scroll::Scrollbar::width());
             let foot = if playing { bar::under_card(x1 - track, x1, window, cx) } else { 0. };
-            scrollbar::over(list, w - x1, foot).id(("page-scrollbar", *page))
+            scrollbar::over(list, 0., foot).id(("page-scrollbar", *page))
         });
 
         // The side panels slide 32px in from the right as they fade (`fly x: 32`), and back out.

@@ -4,8 +4,8 @@
 use gpui::{px, size, Bounds, ListState, Pixels, Point, Size};
 use gpui_component::scroll::{Scrollbar, ScrollbarHandle};
 
-/// A list whose bar ends `cut` short of its right edge and its foot: a side panel lies over the
-/// one, the player bar's card over the other.
+/// A list whose bar ends `cut` short of its right edge and its foot, which the player bar's card
+/// lies over.
 #[derive(Clone)]
 struct Cut {
     list: ListState,
