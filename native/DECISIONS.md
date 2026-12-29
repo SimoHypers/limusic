@@ -2483,7 +2483,8 @@ that one file, in a folder of its own, never Homebrew's whole `lib` on the searc
 OpenSSL before the system's. With no Homebrew mpv there, the line to install it is `brew install mpv`.
 **Since 2026-12-28 (#1063):** it first drops every folder of another AppImage from `LD_LIBRARY_PATH`. An update restarts the
 app from inside the copy it replaced, whose mount stays open, so 1.5.0's own libmpv passed the check on SteamOS, which has
-none: the classic app was replaced and nothing started after that.
+none: the classic app was replaced and nothing started after that. SteamOS is told to take mpv from Homebrew, not pacman: its
+system is read-only, and the next update drops what was added to it.
 
 ### D122. The beta ships without the Windows and macOS check; its users are the check (2026-12-20, maintainer)
 Refines D105.
