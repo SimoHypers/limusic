@@ -19,7 +19,7 @@ use gpui_component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use super::super::customize::{group, inner_width, Glide, Tab};
 use super::super::widgets::{danger_icon, icon, icon_button};
 use super::layout::{Bar, Item, Side};
-use super::{arrange, on};
+use super::{always, arrange, shows};
 use crate::i18n::{t, tf};
 use crate::theme;
 
@@ -287,7 +287,7 @@ impl Editor {
     fn tile(&self, item: Item, w: f32, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let picked = self.picked == Some(item);
-        let faint = !on(item, cx) && !cx.global::<Bar>().always(item);
+        let faint = !shows(item, cx);
         let ink = if picked { theme.primary } else { theme.foreground.opacity(0.85) };
         let wash = theme.accent;
         let me = cx.entity().downgrade();
@@ -331,7 +331,7 @@ impl Editor {
                 .child(div().text_sm().text_color(muted).child(t("customize.pick")));
         };
         let bar = cx.global::<Bar>();
-        let always = bar.always(item);
+        let always = always(item, cx);
         let note = match item {
             Item::Account => Some("customize.account_stays"),
             Item::Search => Some("customize.search_stays"),

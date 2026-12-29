@@ -49,7 +49,7 @@ use layout::{Item, Side};
 pub(super) struct Status {
     /// The `discord_rpc` setting.
     discord_on: bool,
-    /// It was switched at least once: whoever turned it off from the bar turns it on again there.
+    /// It was switched at least once, so its button stays by itself ([`always`]).
     discord_used: bool,
     /// Discord's socket is open: the app runs and shows the card.
     discord_live: bool,
@@ -169,20 +169,27 @@ fn arrange(f: impl FnOnce(&mut Bar), cx: &mut App) {
     }
 }
 
-/// Whether what `item` stands for is in use: a service with nothing to say takes no room, unless
-/// the listener wants it there always.
+/// Whether what `item` stands for is on: a service with nothing to say takes no room, unless it is
+/// there always.
 fn on(item: Item, cx: &App) -> bool {
     let s = cx.global::<Status>();
     match item {
-        Item::Discord => s.discord_used,
+        Item::Discord => s.discord_on,
         Item::LastFm => s.lastfm.is_some(),
         Item::ListenBrainz => s.listenbrainz.is_some(),
         _ => true,
     }
 }
 
+/// Whether a service shows while it is off too: the listener's own pick, else only Discord once
+/// presence was used, so whoever turned it off from the bar can turn it on again there.
+fn always(item: Item, cx: &App) -> bool {
+    let used = item == Item::Discord && cx.global::<Status>().discord_used;
+    cx.global::<Bar>().always(item).unwrap_or(used)
+}
+
 fn shows(item: Item, cx: &App) -> bool {
-    on(item, cx) || cx.global::<Bar>().always(item)
+    on(item, cx) || always(item, cx)
 }
 
 /// Discord presence on or off, from here.

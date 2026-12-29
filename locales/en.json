@@ -406,7 +406,7 @@
 		"move_right": "Move right",
 		"take_off": "Take off the bar",
 		"always": "Always show",
-		"when_discord": "Shows once you have used Discord presence",
+		"when_discord": "Shows while your Discord presence is on",
 		"when_connected": "Shows while your account is connected",
 		"always_on": "Shows even while it is off",
 		"account_stays": "Always on the bar, so you can sign in and out",
