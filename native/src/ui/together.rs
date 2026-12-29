@@ -782,6 +782,7 @@ impl Together {
                     .mt_4()
                     .w_full()
                     .flex()
+                    .flex_wrap()
                     .gap_2()
                     .child(copy_button("lt-copy-code", Copied::Code, "Copy01Icon", copy_key))
                     .child(copy_button(
@@ -1093,11 +1094,13 @@ impl Together {
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(muted)
-                .child(Switch::new(id).checked(on).small().on_click(move |&on, _, cx| {
-                    let flag = f(on);
-                    run(cx, move |st| async move { flag.apply(&st).await })
-                }))
-                .child(t(key))
+                .child(div().flex_none().child(Switch::new(id).checked(on).small().on_click(
+                    move |&on, _, cx| {
+                        let flag = f(on);
+                        run(cx, move |st| async move { flag.apply(&st).await })
+                    },
+                )))
+                .child(div().min_w_0().child(t(key)))
         };
         let left = if host {
             // Both remembered across rooms. Turning auto-admit on also lets in whoever is waiting;
@@ -1120,12 +1123,18 @@ impl Together {
                 ))
                 .into_any_element()
         } else {
-            button("lt-resync")
-                .custom(ghost(fg, cx))
-                .px_3()
-                .icon(Icon::new(Hi("Refresh01Icon")))
-                .label(t("dialogs.listen_together.resync"))
-                .on_click(|_, _, cx| run(cx, |st| async move { st.lt.request_sync().await }))
+            div()
+                .flex()
+                .child(
+                    button("lt-resync")
+                        .custom(ghost(fg, cx))
+                        .px_3()
+                        .icon(Icon::new(Hi("Refresh01Icon")))
+                        .label(t("dialogs.listen_together.resync"))
+                        .on_click(|_, _, cx| {
+                            run(cx, |st| async move { st.lt.request_sync().await })
+                        }),
+                )
                 .into_any_element()
         };
         div()
@@ -1135,10 +1144,10 @@ impl Together {
             .border_t_1()
             .border_color(border)
             .pt_3()
-            .child(left)
-            .child(div().flex_1())
+            .child(div().flex_1().min_w_0().child(left))
             .child(
                 destructive(button("lt-leave"), cx)
+                    .flex_none()
                     .px_3()
                     .icon(Icon::new(Hi("Logout01Icon")))
                     .label(t("dialogs.listen_together.leave"))

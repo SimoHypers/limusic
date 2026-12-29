@@ -32,9 +32,10 @@ use windows::Win32::UI::Shell::{
     THBF_DISABLED, THBF_ENABLED, THBN_CLICKED, THB_FLAGS, THB_ICON, THB_TOOLTIP, THUMBBUTTON,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateIconIndirect, DestroyIcon, GetSystemMetrics, IsWindowVisible, PostMessageW,
-    RegisterWindowMessageW, SendMessageW, HICON, ICONINFO, ICON_BIG, ICON_SMALL, SM_CXICON,
-    SM_CXSMICON, SM_CYSMICON, SYSTEM_METRICS_INDEX, WM_COMMAND, WM_NCDESTROY, WM_SETICON,
+    CreateIconIndirect, DestroyIcon, GetSystemMetrics, GetWindowLongPtrW, IsWindowVisible,
+    PostMessageW, RegisterWindowMessageW, SendMessageW, SetWindowLongPtrW, GWL_EXSTYLE, HICON,
+    ICONINFO, ICON_BIG, ICON_SMALL, SM_CXICON, SM_CXSMICON, SM_CYSMICON, SYSTEM_METRICS_INDEX,
+    WM_COMMAND, WM_NCDESTROY, WM_SETICON, WS_EX_TOOLWINDOW,
 };
 
 use crate::i18n::t;
@@ -245,6 +246,49 @@ fn button(id: u32, icon: HICON, key: &str) -> THUMBBUTTON {
         *slot = c;
     }
     b
+}
+
+// --- the mini player ----------------------------------------------------------------------------
+
+/// Let OBS and other streaming programs capture the mini player: they leave a tool window, which is
+/// what GPUI makes of a `PopUp`, out of their list. Its other effect, no taskbar button, comes from
+/// deleting the button, as in the Tauri app. Not from an owner window: Discord and browsers leave
+/// owned windows out of theirs.
+pub fn capturable(window: &Window) {
+    // The trait's, not `Window::window_handle`, which is GPUI's own handle and shadows it.
+    let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
+    let RawWindowHandle::Win32(h) = handle.as_raw() else { return };
+    let hwnd = HWND(h.hwnd.get() as _);
+    // SAFETY: plain Win32 calls on this thread's own live window; the subclass comes off again at
+    // WM_NCDESTROY.
+    unsafe {
+        BUTTON_CREATED.store(RegisterWindowMessageW(w!("TaskbarButtonCreated")), Ordering::Relaxed);
+        if !SetWindowSubclass(hwnd, Some(no_button_proc), SUBCLASS_ID, 0).as_bool() {
+            tracing::warn!("mini player: SetWindowSubclass failed, it stays a tool window");
+            return;
+        }
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style & !(WS_EX_TOOLWINDOW.0 as isize));
+    }
+}
+
+/// The shell says so each time it gives the window a button, an Explorer restart included.
+unsafe extern "system" fn no_button_proc(
+    hwnd: HWND,
+    umsg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    if umsg == BUTTON_CREATED.load(Ordering::Relaxed) {
+        if let Some(list) = new_list() {
+            let _ = unsafe { list.DeleteTab(hwnd) };
+        }
+    } else if umsg == WM_NCDESTROY {
+        let _ = unsafe { RemoveWindowSubclass(hwnd, Some(no_button_proc), SUBCLASS_ID) };
+    }
+    unsafe { DefSubclassProc(hwnd, umsg, wparam, lparam) }
 }
 
 // --- the window's own icon (#173) ---------------------------------------------------------------
