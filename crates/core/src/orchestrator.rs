@@ -1410,7 +1410,7 @@ fn is_bot_check(reason: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{
         blacklist_blocks, blacklist_insert, claim_heal, content_length, is_bot_check,
         is_youtube_stream, nothing_played, stream_headers, with_pot, Orchestrator, Probe,
@@ -1536,7 +1536,7 @@ mod tests {
         assert!(!refused.affects_every_track(), "a refused track is still skipped");
     }
 
-    fn orchestrator() -> Orchestrator {
+    pub(crate) fn orchestrator() -> Orchestrator {
         let dir = std::env::temp_dir();
         let db = crate::db::Db::open(std::path::Path::new(":memory:")).unwrap();
         let cipher = crate::cipher::CipherDeobfuscator::new(
