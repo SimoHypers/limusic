@@ -308,6 +308,16 @@ fn shape_run(
         scripts.push(Script::Katakana);
     }
 
+    // LIMUSIC: the wide marks and letters of Chinese, Japanese and Korean text ("（Cover）") name no
+    // such script, so the fonts that have them were not among the ones tried first.
+    if !scripts.contains(&Script::Katakana)
+        && line[start_run..end_run]
+            .chars()
+            .any(|c| ('\u{FF01}'..='\u{FFE6}').contains(&c))
+    {
+        scripts.push(Script::Katakana);
+    }
+
     log::trace!("      Run {:?}: '{}'", &scripts, &line[start_run..end_run],);
 
     let attrs = attrs_list.get_span(start_run);
@@ -334,9 +344,18 @@ fn shape_run(
         )
     };
 
+    // LIMUSIC: the search of every font keeps what it finds for each of these.
+    font_iter.searched_as = Some((attrs.weight, attrs.style, attrs.stretch));
+    font_iter.missing = missing
+        .iter()
+        .filter_map(|start| glyphs[glyph_start..].iter().find(|g| g.start == *start))
+        .map(|g| (g.start, &line[g.start..g.end]))
+        .collect();
+
     //TODO: improve performance!
     while !missing.is_empty() {
         let Some(font) = font_iter.next() else {
+            font_iter.settle(&[], None);
             break;
         };
 
@@ -409,6 +428,7 @@ fn shape_run(
                 }
             }
         }
+        font_iter.settle(&missing, Some(font.id()));
     }
 
     // Debug missing font fallbacks
