@@ -424,10 +424,84 @@ fn japanese_run(run: &str) -> String {
 
 /// Each word's reading, one list per line as the lyric editor split it, `None` where a word needs
 /// none. A Japanese line is read whole and each word gets its share of the reading: a kanji reads
-/// by its neighbours, 並 alone is "nami" and in 並べた "nara".
-pub fn word_readings(lines: &[Vec<String>]) -> Vec<Vec<Option<String>>> {
+/// by its neighbours, 並 alone is "nami" and in 並べた "nara". `given`: the reading each line came
+/// with, if any, which is what the player shows and so what its words show too (`share`).
+pub fn word_readings(lines: &[Vec<String>], given: &[Option<String>]) -> Vec<Vec<Option<String>>> {
     let all: String = lines.iter().flatten().map(String::as_str).collect();
-    word_readings_in(lines, is_japanese(&all))
+    let mut read = word_readings_in(lines, is_japanese(&all));
+    for ((parts, words), given) in read.iter_mut().zip(lines).zip(given) {
+        if let Some(given) = given.as_deref().filter(|g| g.contains(char::is_alphanumeric)) {
+            *parts = share(given, words, parts);
+        }
+    }
+    read
+}
+
+/// A line's `given` reading cut into its words' shares. The dictionary's own readings (`parts`) say
+/// about where each ends, by the cut that leaves the fewest letters different; the letters are
+/// `given`'s. A dictionary reads 白旗 "hakki" where the song says "shirohata" (#1077).
+fn share(given: &str, words: &[String], parts: &[Option<String>]) -> Vec<Option<String>> {
+    // A cut inside a Latin word (a|ge|te) costs more than one letter off and less than two, which
+    // is what moving it to a space beside an exact match takes.
+    const EDIT: usize = 2;
+    const CUT: usize = 3;
+    let lower = |c: char| c.to_lowercase().next().unwrap_or(c);
+    let chars: Vec<char> = given.chars().collect();
+    let letters: Vec<usize> = (0..chars.len()).filter(|&i| chars[i].is_alphanumeric()).collect();
+    let n = letters.len();
+    // Whether something other than a letter stands before the `j`th.
+    let apart = |j: usize| j == 0 || j == n || letters[j] != letters[j - 1] + 1;
+
+    // `best[j]`: the words so far read the first `j` letters, at what cost, the last one from where.
+    let mut best = vec![(usize::MAX, 0); n + 1];
+    best[0].0 = 0;
+    let mut from: Vec<Vec<usize>> = Vec::new();
+    for (word, part) in words.iter().zip(parts) {
+        let said: Vec<char> = match part {
+            Some(p) => p.as_str(),
+            // Read with the word before it: 旗 of 白|旗.
+            None if has_reading(word) => "",
+            None => word.trim(),
+        }
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .map(lower)
+        .collect();
+        let mut next = vec![(usize::MAX, 0); n + 1];
+        for i in (0..=n).filter(|&i| best[i].0 < usize::MAX) {
+            // Edit distance from `said` to the letters from `i` on, one more letter a turn.
+            let mut row: Vec<usize> = (0..=said.len()).collect();
+            for j in i..=n {
+                let cut = if apart(j) { 0 } else { CUT };
+                let cost = best[i].0 + row[said.len()] * EDIT + cut;
+                if cost < next[j].0 {
+                    next[j] = (cost, i);
+                }
+                let Some(&at) = letters.get(j) else { break };
+                let mut diagonal = std::mem::replace(&mut row[0], j - i + 1);
+                for (k, &c) in said.iter().enumerate() {
+                    let swap = diagonal + usize::from(c != lower(chars[at]));
+                    diagonal = row[k + 1];
+                    row[k + 1] = swap.min(diagonal + 1).min(row[k] + 1);
+                }
+            }
+        }
+        from.push(next.iter().map(|b| b.1).collect());
+        best = next;
+    }
+    let mut out = vec![None; words.len()];
+    let mut end = n;
+    for k in (0..words.len()).rev() {
+        let start = from[k][end];
+        if start < end {
+            let a = if start == 0 { 0 } else { letters[start] };
+            let b = letters.get(end).copied().unwrap_or(chars.len());
+            let text: String = chars[a..b].iter().collect();
+            out[k] = Some(text.trim().to_owned()).filter(|t| t != words[k].trim());
+        }
+        end = start;
+    }
+    out
 }
 
 fn word_readings_in(lines: &[Vec<String>], song_japanese: bool) -> Vec<Vec<Option<String>>> {
@@ -872,10 +946,13 @@ mod tests {
     #[test]
     fn editor_words_share_the_line_reading() {
         let words = |ws: &[&str]| ws.iter().map(|w| w.to_string()).collect::<Vec<_>>();
-        let r = word_readings(&[
-            words(&["月明かり ", "流れ", "込", "んで ", "影 ", "を ", "並", "べた"]),
-            words(&["Baby ", "愛してる、", "待っ", "て", "待", "っ", "て"]),
-        ]);
+        let r = word_readings(
+            &[
+                words(&["月明かり ", "流れ", "込", "んで ", "影 ", "を ", "並", "べた"]),
+                words(&["Baby ", "愛してる、", "待っ", "て", "待", "っ", "て"]),
+            ],
+            &[],
+        );
         let got = |l: &Vec<Option<String>>| {
             l.iter().map(|w| w.clone().unwrap_or("-".into())).collect::<Vec<_>>()
         };
@@ -886,8 +963,31 @@ mod tests {
             ["ナガ", "レ", "コ", "ン"]
         );
         assert_eq!(align(&['は'], &['ワ']), None);
-        let ko = word_readings(&[words(&["보고 ", "싶다 ", "Baby"])]);
+        let ko = word_readings(&[words(&["보고 ", "싶다 ", "Baby"])], &[]);
         assert_eq!(got(&ko[0]), ["bogo", "sipda", "-"]);
+    }
+
+    /// #1077: the lyrics' own reading wins over the dictionary's, word by word.
+    #[test]
+    fn a_word_reads_as_the_lyrics_own_reading_says() {
+        let read = |ws: &[&str], given: &str| {
+            let ws: Vec<String> = ws.iter().map(|w| w.to_string()).collect();
+            let r = word_readings(&[ws], &[Some(given.to_owned())]);
+            r[0].iter().map(|w| w.clone().unwrap_or("-".into())).collect::<Vec<_>>()
+        };
+        let ws = ["空", "に", "白旗", "を", "あ", "げ", "て"];
+        let own = ["sora", "ni", "hakki", "o", "a", "ge", "te"];
+        assert_eq!(read(&ws, "sora ni hakki o agete"), own);
+        let theirs = ["sora", "ni", "shirohata", "o", "a", "ge", "te"];
+        assert_eq!(read(&ws, "sora ni shirohata o agete"), theirs);
+        // Another romanization: the particle keeps to its own word.
+        let hepburn = ["Sora", "ni", "shirohata", "wo", "a", "ge", "te"];
+        assert_eq!(read(&ws, "Sora ni shirohata wo agete"), hepburn);
+        // Latin words need none, and punctuation stays with the word before it.
+        assert_eq!(read(&["Baby ", "白旗、", "を"], "Baby shirohata, o"), ["-", "shirohata,", "o"]);
+        // A word cut in two keeps it on the first, and a reading with no letters is none.
+        assert_eq!(read(&["白", "旗", "を"], "shirohata o"), ["shirohata", "-", "o"]);
+        assert_eq!(read(&ws, "..."), own);
     }
 
     #[test]
@@ -976,7 +1076,7 @@ mod tests {
         assert_eq!(r[..3], [None, None, None]);
         assert_eq!(r[3].as_deref(), Some("Privet obsеssed"));
         assert_eq!(r[4].as_deref(), Some("Privet שלום"));
-        let w = word_readings(&[vec!["So ".into(), "I ".into(), "obsеssed ".into()]]);
+        let w = word_readings(&[vec!["So ".into(), "I ".into(), "obsеssed ".into()]], &[]);
         assert_eq!(w[0], [None, None, None]);
     }
 

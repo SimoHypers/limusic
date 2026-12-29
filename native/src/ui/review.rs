@@ -666,7 +666,10 @@ impl ReviewPage {
                         .collect()
                 })
                 .unwrap_or_default();
-            (fill(proposed), fill(current), romanize::word_readings(&texts))
+            let proposed = fill(proposed);
+            let given: Vec<Option<String>> =
+                proposed.iter().flat_map(|l| &l.lines).map(|l| l.romanized.clone()).collect();
+            (proposed, fill(current), romanize::word_readings(&texts, &given))
         });
         cx.spawn(async move |this, cx| {
             let Ok((p, c, readings)) = job.await else { return };
