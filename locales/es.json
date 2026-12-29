@@ -634,7 +634,9 @@
 			"matugen_missing": "Aún no hay una paleta: no se encontró nada en {path}.",
 			"matugen_empty": "Limusic no puede leer ningún color en {path}.",
 			"matugen_note": "La paleta de tu fondo de pantalla colorea la app, incluido el acento. Desactiva Paleta del fondo de pantalla para ver esta.",
-			"app_icon_hint_native": "Tu propia imagen en lugar del icono de Limusic: en la app, la bandeja, la barra de tareas y en cualquier lugar desde donde abras Limusic."
+			"app_icon_hint_native": "Tu propia imagen en lugar del icono de Limusic: en la app, la bandeja, la barra de tareas y en cualquier lugar desde donde abras Limusic.",
+			"app_icon_hint_mac": "Tu propio icono en lugar del de Limusic: en la aplicación, en la barra de menús y, mientras Limusic esté abierto, en el Dock.",
+			"match_hint_any": "Usa la apariencia del último dispositivo vinculado que la haya cambiado: tema, colores, redondez y fuentes. Claro u oscuro depende de cada dispositivo. Actívalo ahí también y recibirá los cambios que hagas aquí."
 		},
 		"playback": {
 			"audio_quality": "Calidad de audio",
@@ -664,7 +666,7 @@
 			"lastfm_primary_artist_hint": "Envía solo al primer artista acreditado a Last.fm, para que tus reproducciones aparezcan en la página real del artista. Los nombres unidos con \"y\" se mantienen completos.",
 			"lastfm_primary_strict": "Descarta también los artistas unidos con \"y\"",
 			"lastfm_primary_strict_hint": "“Future y Metro Boomin” se scrobblea como “Future”. Los dúos con “y” en el nombre también quedan acortados.",
-			"crossfade": "Crossfade",
+			"crossfade": "Transición suave",
 			"crossfade_hint": "Desvanece el final de cada pista al inicio de la siguiente. Ejecuta un segundo decodificador de audio cuando las pistas se superponen, así que usa un poco más de memoria.",
 			"crossfade_duration": "Duración del crossfade",
 			"crossfade_duration_hint": "Las pistas cortas tienen un desvanecimiento más breve, para que nunca comience uno antes de que termine el anterior.",
@@ -694,7 +696,19 @@
 			"auto_pause_other_audio_hint": "Pausa mientras otra aplicación, como una pestaña de navegador o un reproductor de video, reproducen medios, y se reproduce cuando paran. Sonidos de notificación o juegos no cuentan.",
 			"crossfade_lyrics_paused": "En pausa mientras editas o revisas letras para que el final de la canción no se corte.",
 			"lyrics_whole_line": "Resaltar líneas completas",
-			"lyrics_whole_line_hint": "La línea completa se ilumina mientras se canta, en vez de ir palabra por palabra."
+			"lyrics_whole_line_hint": "La línea completa se ilumina mientras se canta, en vez de ir palabra por palabra.",
+			"equalizer_open": "Abierto",
+			"crossfade_manual": "Transición suave al cambiar de canción",
+			"hide_ai": "Ocultar música generada por IA",
+			"hide_ai_hint": "Mantener artistas de IA fuera de recomendaciones y búsqueda. Tu librería solo los marca.",
+			"ai_status": "{count} artistas mostrados, actualizado {date}",
+			"ai_status_empty": "Listas no descargadas aún",
+			"ai_licence_aislist": "Lista de canales de AiSList, CC BY-NC 4.0",
+			"ai_licence_soundproof": "Lista de artistas de SoundProof, ODbL 1.0, que incluye Soul Over AI bajo CC BY 4.0",
+			"ai_marked": "Marcado como IA",
+			"ai_not_ai": "No IA",
+			"ai_forget": "Saca {name} de tus correcciones",
+			"translate": "Traducir letra"
 		},
 		"data": {
 			"clear_cache_button": "Limpiar caché",
@@ -734,7 +748,8 @@
 			"auto_backup_failed": "El respaldo automático requiere atención. Limusic volverá a intentarlo: {error}",
 			"auto_backup_load_failed": "No se pudieron cargar los ajustes de los respaldos automáticos.",
 			"auto_backup_save_failed": "No se pudieron guardar los ajustes de los respaldos automáticos: {error}",
-			"auto_backup_invalid_interval": "Elige un número entero entre 1 y {max}."
+			"auto_backup_invalid_interval": "Elige un número entero entre 1 y {max}.",
+			"auto_backup_open": "Abrir carpeta"
 		},
 		"about": {
 			"description": "Un reproductor de música de escritorio hermoso, rápido y ligero, impulsado por Tauri y Svelte.",
@@ -766,7 +781,8 @@
 			"beta_hint": "Recibe nuevas versiones unos días antes que los demás. Estas versiones tienen menos pruebas. Si desactivas esta opción, conservarás tu versión actual hasta que la supere el siguiente lanzamiento habitual.",
 			"discord": "Únete al Discord",
 			"discord_hint": "Obtén ayuda, comparte ideas y entérate antes que nadie de las nuevas versiones y betas.",
-			"discord_button": "Abrir Discord"
+			"discord_button": "Abrir Discord",
+			"changelog_open": "Abrir"
 		},
 		"discord": {
 			"enable": "Rich Presence",
@@ -1158,7 +1174,8 @@
 			"title": "Abrir enlace",
 			"desc": "Pega un enlace de YouTube Music o Spotify para una canción, playlist, álbum o artista.",
 			"open": "Abrir",
-			"invalid_link": "Ese no es un enlace de YouTube Music o Spotify"
+			"invalid_link": "Ese no es un enlace de YouTube Music o Spotify",
+			"open_copied": "Abrir enlace copiado"
 		},
 		"listen_together": {
 			"title": "Escuchar juntos",
@@ -1247,7 +1264,8 @@
 		"disconnect": "Desconectar",
 		"lastfm_settings": "Configuración de Scrobbleo",
 		"listenbrainz_connected_as": "Enviando escuchadas como {user}",
-		"listenbrainz_disconnected": "ListenBrainz desconectado"
+		"listenbrainz_disconnected": "ListenBrainz desconectado",
+		"discord_waiting": "Esperando a que Discord se inicie"
 	},
 	"a11y": {
 		"close": "Cerrar",
@@ -2119,7 +2137,8 @@
 		"err_unchanged_mark": "Esta canción ya esta marcada como instrumental.",
 		"err_rate_limited_mark": "Intenta otra vez después.",
 		"err_unavailable_mark": "Intenta otra vez en un momento.",
-		"scrub_hint": "Cliquea o arrastra para desplazar"
+		"scrub_hint": "Cliquea o arrastra para desplazar",
+		"start_paste_open": "Pegar texto"
 	},
 	"limusic": {
 		"none_title": "No requiere cuenta",
@@ -2278,7 +2297,8 @@
 		"note_preset_split": "Lineas largas divididas",
 		"sum_renamed": "nombres de cantante cambiados",
 		"change_renamed": "renombrado",
-		"instrumental": "Esta contribución marca la canción como instrumental. Aprobarla reemplaza cualquier letra con instrumental."
+		"instrumental": "Esta contribución marca la canción como instrumental. Aprobarla reemplaza cualquier letra con instrumental.",
+		"pick_body": "Empieza desde el principio. Cuando decidas, la siguiente se abre."
 	},
 	"team": {
 		"title": "Equipo de letras",
@@ -2635,5 +2655,8 @@
 		"always": "Siempre mostrar",
 		"when_discord": "Se muestra mientras de Presencia en Discord está activa",
 		"when_connected": "Se muestra mientras tu cuenta está conectada"
+	},
+	"folders": {
+		"open": "Abrir carpeta"
 	}
 }
