@@ -284,7 +284,8 @@ impl DetailPage {
                     if let Some(p) = &mut this.picks {
                         p.refused(song, at);
                     }
-                    toast::error(cx, e);
+                    let name = this.name().unwrap_or_default();
+                    toast::error(cx, crate::ui::picker::why(e, &name));
                 }
             }
             this.relayout();
