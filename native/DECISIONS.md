@@ -3893,6 +3893,8 @@ row buttons and the Library's own buttons all sat under the lyrics.
 is enough for it; a song everyone sings from start to end stays on the near side.
 - **Unison, Boidu, LyricsPlus and lyric files say who sings too**, so their duets are laid out like Limusic's own. Their group is
   as often `v3` as `v1000`: `lyrics::Agents` goes by the type the source declares and gives the lines our ids.
+- **Enlarged, a duet gets a wider column than a solo song** (40 em against 768 px), and each line a box of its own up to 28 em at its
+  side: in 768 px the three places overlap and the lines read as a zigzag.
 - **No kinds of singer beyond that** (character, organization, other): they say nothing a listener would see.
 **Layouts:** all that `LyricsView` draws (D186): the side panel, the now playing view, theater, the mini player, the editor's preview,
 the review page. The line under the cover shows one line at a time and stays beside its cover.

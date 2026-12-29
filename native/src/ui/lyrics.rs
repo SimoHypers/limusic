@@ -1097,6 +1097,8 @@ impl Render for LyricsView {
                 } else {
                     20.
                 } * prefs.size;
+                // Singers on different sides need the room to be apart.
+                let column = if duet { fs * 40. } else { 768. };
                 let mut lines = Vec::with_capacity(n + 1);
                 let mut used = Vec::new();
                 for (ix, line) in ly.lines.iter().enumerate() {
@@ -1265,11 +1267,15 @@ impl Render for LyricsView {
                             d.py_1()
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         })
-                        // Two singers: each keeps off the other's edge where there is room.
-                        .when(duet && expanded, |d| match v.side {
-                            Side::Near => d.pr(relative(0.14)),
-                            Side::Far => d.pl(relative(0.14)),
-                            Side::Middle => d.px(relative(0.07)),
+                        // Two singers: each keeps off the other's edge where there is room, in a
+                        // box of the line's own that sits left, right or in the middle.
+                        .when(duet && expanded, |d| {
+                            let d = d.w(relative(0.86)).max_w(px(fs * 28.));
+                            match v.side {
+                                Side::Near => d,
+                                Side::Far => d.ml_auto(),
+                                Side::Middle => d.w_full().mx_auto(),
+                            }
                         })
                         .cursor_pointer()
                         .font_family(theme::heading())
@@ -1290,7 +1296,7 @@ impl Render for LyricsView {
                     lines.push(
                         div()
                             .w_full()
-                            .when(expanded, |d| d.max_w(px(768.)).mx_auto())
+                            .when(expanded, |d| d.max_w(px(column)).mx_auto())
                             .child(hover.track(moving)),
                     );
                 }
