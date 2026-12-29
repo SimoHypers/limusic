@@ -164,9 +164,9 @@ pub struct LyricLine {
     /// `romanize::fill` times any other on a word-synced line.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub romanized_words: Option<Vec<LyricWord>>,
-    /// Which singer the line belongs to: `v1`, `v2`, ... and `v1000` for everyone together. Only
-    /// Limusic Lyrics sends it; the lyrics view puts a second singer on the opposite side, and
-    /// names them from `Lyrics::singers`.
+    /// Which singer the line belongs to: `v1`, `v2`, ... and `v1000` for everyone together. The
+    /// lyrics view puts a second singer on the opposite side and everyone in the middle, and names
+    /// them from `Lyrics::singers`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
 }
@@ -1666,6 +1666,10 @@ struct Kpoe {
 
 #[derive(Debug, Default, Deserialize)]
 struct KpoeMeta {
+    /// The song's singers by id: `{"v3": {"type": "group", ...}}`. Read loosely, as `element` is:
+    /// a lyric is worth more than who sings it.
+    #[serde(default)]
+    agents: serde_json::Value,
     /// "3:53.713": the length of the song it matched.
     #[serde(rename = "totalDuration")]
     total_duration: Option<String>,
@@ -1681,6 +1685,9 @@ struct KpoeLine {
     syllabus: Vec<KpoeSyllable>,
     /// Apple's reading, timed like the line (`{"lang": "ko-Latn", "text", "syllabus"}`).
     transliteration: Option<KpoeReading>,
+    /// `{"key": "L1", "singer": "v1"}`.
+    #[serde(default)]
+    element: serde_json::Value,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1736,6 +1743,9 @@ fn kpoe_to_lyrics(k: Kpoe, ours: Option<f64>) -> Option<Lyrics> {
             return None;
         }
     }
+    let declared = k.metadata.agents.as_object().into_iter().flatten();
+    let kind = |a: &serde_json::Value| a["type"].as_str().unwrap_or_default().to_owned();
+    let agents = Agents::new(declared.map(|(id, a)| (id.clone(), kind(a))).collect());
     let word_timed = k.kind == "Word";
     let words = |s: &[KpoeSyllable]| {
         (word_timed && !s.is_empty()).then(|| {
@@ -1764,6 +1774,7 @@ fn kpoe_to_lyrics(k: Kpoe, ours: Option<f64>) -> Option<Lyrics> {
                 romanized_words: reading.as_ref().and_then(|r| words(&r.syllabus)),
                 romanized: reading.map(|r| r.text),
                 text: l.text,
+                agent: l.element["singer"].as_str().and_then(|id| agents.of(id)),
                 ..Default::default()
             }
         })
@@ -2099,9 +2110,58 @@ fn parse_lrc_or_ttml(text: &str) -> Vec<LyricLine> {
     parse_elrc(text)
 }
 
+/// A lyric's singers as its source declares them, by the ids `LyricLine::agent` has. A source is
+/// free to call its group `v3` or `group`: the type says what it is, not the id.
+struct Agents(Vec<(String, String)>);
+
+impl Agents {
+    /// From the (id, type) of each.
+    fn new(declared: Vec<(String, String)>) -> Self {
+        let taken: Vec<String> = declared.iter().map(|(id, _)| id.clone()).collect();
+        let mut free = (1..).map(|n| format!("v{n}")).filter(|v| !taken.contains(v));
+        let name = |(id, kind): (String, String)| {
+            let ours = if kind == "group" {
+                "v1000".to_owned()
+            } else if numbered(&id) {
+                id.clone()
+            } else {
+                free.next().unwrap_or_default()
+            };
+            (id, ours)
+        };
+        Agents(declared.into_iter().map(name).collect())
+    }
+
+    /// From a TTML head: `<ttm:agent type="person" xml:id="v1"/>`.
+    fn of_ttml(xml: &str) -> Self {
+        let tags = xml.split("<ttm:agent").skip(1).filter_map(|t| t.split('>').next());
+        let attr = |tag: &str, name| parse_xml_attr(tag, name);
+        Agents::new(
+            tags.filter_map(|t| Some((attr(t, "id")?, attr(t, "type").unwrap_or_default())))
+                .collect(),
+        )
+    }
+
+    fn of(&self, id: &str) -> Option<String> {
+        match self.0.iter().find(|(theirs, _)| theirs == id) {
+            Some((_, ours)) => Some(ours.clone()),
+            None => numbered(id).then(|| id.to_owned()),
+        }
+    }
+}
+
+/// `v` and one to four digits, all the lyrics view and our own service take.
+fn numbered(id: &str) -> bool {
+    id.strip_prefix('v')
+        .is_some_and(|n| (1..=4).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// TTML and Apple Music AAML XML parser
 fn parse_ttml_aaml(xml: &str) -> Vec<LyricLine> {
     let readings = ttml_transliterations(xml);
+    let agents = Agents::of_ttml(xml);
+    // The singer of the `<div>` the lines are in, for those that name none.
+    let mut section: Option<String> = None;
     let mut lines = Vec::new();
     let mut pos = 0;
     while let Some(p_start) = xml[pos..].find("<p") {
@@ -2118,6 +2178,9 @@ fn parse_ttml_aaml(xml: &str) -> Vec<LyricLine> {
         let abs_p_close = abs_p_tag_end + p_close;
         let inner_str = &xml[abs_p_tag_end + 1..abs_p_close];
 
+        if let Some((_, div)) = xml[pos..abs_p_start].rsplit_once("<div") {
+            section = parse_xml_attr(div.split('>').next().unwrap_or_default(), "agent");
+        }
         pos = abs_p_close + 4;
 
         let line_begin = parse_xml_attr(p_tag_str, "begin").and_then(|s| parse_ttml_time(&s));
@@ -2136,6 +2199,9 @@ fn parse_ttml_aaml(xml: &str) -> Vec<LyricLine> {
                 words,
                 romanized: reading.map(|(_, text, _)| text.clone()),
                 romanized_words: reading.and_then(|(.., w)| w.clone()),
+                agent: parse_xml_attr(p_tag_str, "agent")
+                    .or_else(|| section.clone())
+                    .and_then(|id| agents.of(&id)),
                 ..Default::default()
             });
         }
@@ -2524,6 +2590,48 @@ mod tests {
         assert_eq!(words[0].text, "Hello ");
         assert_eq!(words[0].start_ms, 10500);
         assert_eq!(words[0].end_ms, 11200);
+    }
+
+    /// Who sings each line, by what the head says each singer is: Unison's and LyricsPlus' groups
+    /// are often `v3` (2026-12-29), and Composer's guide calls one `group`.
+    #[test]
+    fn singers_of_ttml_and_kpoe() {
+        let ttml = |head: &str, body: &str| -> Vec<Option<String>> {
+            let xml = format!("<tt><head>{head}</head><body>{body}</body></tt>");
+            parse_ttml_aaml(&xml).into_iter().map(|l| l.agent).collect()
+        };
+        let p = |at: u8, agent: &str| format!(r#"<p begin="{at}.0" end="{at}.9"{agent}>la</p>"#);
+        let (one, three) = (p(1, r#" ttm:agent="v1""#), p(3, r#" ttm:agent="v3""#));
+        let head = r#"<ttm:agent xml:id="v1" type="person"><ttm:name>A</ttm:name></ttm:agent><ttm:agent type="group" xml:id="v3"/>"#;
+        let got = |v: &[Option<&str>]| v.iter().map(|a| a.map(str::to_owned)).collect::<Vec<_>>();
+        assert_eq!(ttml(head, &format!("{one}{three}")), got(&[Some("v1"), Some("v1000")]));
+        assert_eq!(
+            ttml("", &format!("{one}{three}")),
+            got(&[Some("v1"), Some("v3")]),
+            "undeclared"
+        );
+        let own = r#"<ttm:agent xml:id="lead" type="person"/><ttm:agent xml:id="v1" type="person"/><ttm:agent xml:id="group" type="group"/>"#;
+        let body =
+            [p(1, r#" ttm:agent="lead""#), one.replace("1.", "2."), p(3, r#" ttm:agent="group""#)];
+        assert_eq!(ttml(own, &body.concat()), got(&[Some("v2"), Some("v1"), Some("v1000")]));
+        // On the section instead of its lines, until the next section.
+        let body = format!(
+            r#"<div ttm:agent="v2">{}{}</div><div>{}</div>"#,
+            p(1, ""),
+            p(2, r#" ttm:agent="v1""#),
+            p(4, "")
+        );
+        assert_eq!(ttml("", &body), got(&[Some("v2"), Some("v1"), None]));
+        assert_eq!(ttml("", &p(1, r#" ttm:agent="nobody""#)), got(&[None]));
+
+        let json = r#"{"type":"Line","metadata":{"agents":{"v1":{"type":"person","name":""},"v3":{"type":"group"}}},"lyrics":[
+            {"time":1000,"duration":900,"text":"la","element":{"key":"L1","singer":"v1"}},
+            {"time":2000,"duration":900,"text":"la","element":{"key":"L2","singer":"v3"}},
+            {"time":3000,"duration":900,"text":"la","element":[]},
+            {"time":4000,"duration":900,"text":"la"}]}"#;
+        let l = kpoe_to_lyrics(serde_json::from_str(json).unwrap(), None).unwrap();
+        let singers: Vec<_> = l.lines.into_iter().map(|l| l.agent).collect();
+        assert_eq!(singers, got(&[Some("v1"), Some("v1000"), None, None]));
     }
 
     /// Apple's background vocals: an `x-bg` span around timed spans of their own, sung over the
