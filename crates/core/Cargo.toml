@@ -89,6 +89,8 @@ windows = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+# A paused and moved clock (boot.rs's tests).
+tokio = { workspace = true, features = ["test-util"] }
 # Builds an HTTP error response in import.rs's tests. In the tree through reqwest.
 http = "1"
 
