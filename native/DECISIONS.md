@@ -1366,7 +1366,7 @@ behind it, and none on its edge: the border is the accent at 30% over the card. 
 colour was tried there first and dropped: a bright red or pink cover made a neon line however far
 it was toned down. The cover is 44 px and, like the title, opens the song's album, dimming a
 little under the pointer. By the
-card's width, the heart leaves for the ⋮ menu under 860 px, the volume's slider under 900 (the
+card's width, the heart leaves for the ⋮ menu under 700 px (860 at first: half a 1920 px screen lost it), the volume's slider under 900 (the
 speaker still takes the wheel and shows the level; D80 narrows it before it goes) and save under 1000; the transport takes a
 quarter again each side's share. The buttons are grouped and each kind speaks one way:
 - Transport: prev and next as foreground icons, a 32 px primary play whose 20 px play and pause
