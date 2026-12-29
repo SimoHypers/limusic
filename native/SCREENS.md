@@ -202,9 +202,9 @@ the pinned crate.
 8. **No literal colours, strings or other icon sets** (D7). Tokens from the theme, words from
    `t()`, icons from HugeIcons through `icons.mjs`. A kit control that looks off is fixed once in
    `theme::apply`'s config, never per screen (D11).
-9. **A sideways row sizes from the window** (`detail::page_width`, or `page_size(window)` less
-   `sidebar::width(window)`), not its last bounds (D32, D73). Never from `viewport_size()`: where the
-   app draws its own frame (KDE, GNOME) that counts the 20 px of shadow around the window too (#1075).
+9. **A sideways row sizes from the window** (`detail::page_width`), not its last bounds (D32, D73).
+   What is placed against the window itself takes `page_size(window)`, never `viewport_size()`: where
+   the app draws its own frame (KDE, GNOME) that counts the 20 px of shadow around it too (#1075).
    The shell keeps a page clear of the open side panels, so a page never counts a panel's width itself,
    and can be as little as 440 px wide (D206).
 10. **An absolutely placed canvas that is not its parent's first child sets `top_0().left_0()`**,
@@ -272,7 +272,7 @@ the pinned crate.
       with different text: each grows by its content, so the one with the longest line comes out
       wider than the others. Their buttons align with a `flex_1()` spacer above them.
 19. **A page fits the smallest window, 640 by 620.** Read the room from the window
-    (`page_size(window)` less `sidebar::width`) and drop what can go first: labels from icon buttons
+    (`detail::page_width`) and drop what can go first: labels from icon buttons
     (the label becomes the tooltip), a side panel, a progress figure. A page whose parts share its
     height (a stage that grows, panels under it) scrolls instead of cutting off the bottom one: the
     column `overflow_y_scroll()`, the group inside it `flex_auto().flex_shrink_0()`, the part that

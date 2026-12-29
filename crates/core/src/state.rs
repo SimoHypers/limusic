@@ -6251,7 +6251,7 @@ impl AppState {
         }
     }
 
-    /// The current track and up to 50 upcoming ones as a ChangeTrack.
+    /// The current track and up to [`SENT_AHEAD`] upcoming ones as a ChangeTrack.
     async fn current_change_track(&self, position_ms: i64, playing: bool) -> Option<Playback> {
         let q = self.queue.lock().await;
         let cur = q.items.get(q.current)?;
@@ -6262,7 +6262,8 @@ impl AppState {
             track.duration_ms = (q.duration * 1000.0) as i64;
         }
         p.track = Some(track);
-        p.queue = Some(q.items.iter().skip(q.current + 1).take(50).map(song_to_track).collect());
+        p.queue =
+            Some(q.items.iter().skip(q.current + 1).take(SENT_AHEAD).map(song_to_track).collect());
         p.playing = playing;
         Some(p)
     }
@@ -7090,7 +7091,7 @@ impl AppState {
         }
         let queue: Vec<Track> = {
             let q = self.queue.lock().await;
-            q.items.iter().skip(q.current + 1).take(50).map(song_to_track).collect()
+            q.items.iter().skip(q.current + 1).take(SENT_AHEAD).map(song_to_track).collect()
         };
         let mut p = Playback::new(PlaybackKind::SyncQueue);
         p.queue = Some(queue);
@@ -7527,6 +7528,9 @@ fn guest_row(items: &[SongItem], current: usize, index: usize, id: Option<&str>)
         .or_else(|| (current + 1..items.len()).find(named))
 }
 
+/// How many of the coming rows a room or a linked device is sent.
+const SENT_AHEAD: usize = 50;
+
 /// Guest: cut `items`, the room's rows with the one at `current` playing, down to what goes above
 /// the host's new track (#971): all that played, the one it replaces included. Not when it is the
 /// same one loaded again, and when the host went back, not what is coming up once more: then the
@@ -7536,7 +7540,7 @@ fn room_history(items: &mut Vec<SongItem>, current: usize, track: &str, upcoming
     let back = (0..items.len()).rev().find(|&at| {
         let since = &items[at + 1..];
         items[at].video_id == track
-            && since.len() <= upcoming.len()
+            && (since.len() <= upcoming.len() || upcoming.len() == SENT_AHEAD)
             && since.iter().zip(upcoming).all(|(a, b)| a.video_id == b.id)
     });
     if let Some(at) = back {
@@ -9324,6 +9328,9 @@ mod tests {
         assert_eq!(after("a b c", 2, "a", "b c"), "");
         // A song the queue holds twice, reached going forward.
         assert_eq!(after("a b a c", 1, "a", "c"), "a b");
+        // Back further than the host sends ahead.
+        let ids: Vec<_> = (0..70).map(|i| i.to_string()).collect();
+        assert_eq!(after(&ids.join(" "), 65, "2", &ids[3..53].join(" ")), "0 1");
     }
 
     /// The repair every entry path goes through. Covers the two shapes that reached Last.fm as an

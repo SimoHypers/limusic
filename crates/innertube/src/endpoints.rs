@@ -1268,6 +1268,7 @@ impl InnerTube {
         allow_duplicates: bool,
     ) -> Result<serde_json::Value, Error> {
         let action = || vec![add_video_action(video_id, allow_duplicates)];
+        let who = self.comments_identity();
         let first = self.edit_playlist_value(client, playlist_id, action(), false).await;
         if !matches!(&first, Err(e) if is_refusal(e)) {
             return first;
@@ -1275,6 +1276,10 @@ impl InnerTube {
         // A 200 with no account in it is a signed-out answer the transport saw nothing wrong with.
         if self.account_menu(client).await?.name.is_none() {
             self.wait_for_session_heal().await?;
+        }
+        // Both waits are long enough to switch accounts in, and the song was not added as that one.
+        if self.comments_identity() != who {
+            return Err(Error::AccountChanged);
         }
         match self.edit_playlist_value(client, playlist_id, action(), false).await {
             Err(e) if is_refusal(&e) => Err(Error::PlaylistNotEditable),
@@ -2355,6 +2360,27 @@ mod tests {
             let got = tokio::time::timeout(Duration::from_secs(5), add).await.expect("healed");
             assert!(matches!(got, Ok(true)), "{signed_out:?}: {got:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn an_add_is_not_sent_again_as_another_account() {
+        let server = MockServer::start(|req| match req.path.contains("account_menu") {
+            true => (200, "{}".into()),
+            false => (403, "{}".into()),
+        });
+        let it = it_against(&server, true);
+        let switcher = it.clone();
+        tokio::spawn(async move {
+            switcher.session_rejected().notified().await;
+            let _heal = switcher.begin_heal();
+            switcher.set_cookie(Some("SAPISID=someone-else".into()));
+        });
+        let client = web();
+        let add = it.playlist_add(&client, "VLPLmine", "vid", false);
+        let got = tokio::time::timeout(Duration::from_secs(5), add).await.expect("healed");
+        assert!(matches!(got, Err(Error::AccountChanged)), "{got:?}");
+        let edits = server.requests().iter().filter(|r| r.path.contains("edit_playlist")).count();
+        assert_eq!(edits, 1);
     }
 
     #[tokio::test]

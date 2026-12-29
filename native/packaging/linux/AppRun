@@ -13,12 +13,14 @@ BIN="$HERE/usr/bin/limusic-native"
 # one passed the check, lost the classic app and never started this one again (#1063).
 own=
 IFS=:
+set -f # a folder named with [ ] or * is that folder
 for dir in $LD_LIBRARY_PATH; do
   case "$dir" in
     '' | */.mount_* | */appimage_extracted_*) ;;
     *) own="$own${own:+:}$dir" ;;
   esac
 done
+set +f
 unset IFS
 if [ -n "$own" ]; then export LD_LIBRARY_PATH="$own"; else unset LD_LIBRARY_PATH; fi
 
