@@ -34,7 +34,7 @@ pub(super) enum Tab {
 }
 
 fn width(tab: Tab, window: &Window) -> f32 {
-    let room = f32::from(window.viewport_size().width);
+    let room = f32::from(super::page_size(window).width);
     match tab {
         _ if room >= WIDE + 64. => WIDE,
         // Slim enough to leave the sidebar's rail in view.
@@ -146,7 +146,7 @@ impl Render for Customize {
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             );
         // The title and the dialog's own padding take the rest of the window's height.
-        let room = f32::from(window.viewport_size().height) - 120.;
+        let room = f32::from(super::page_size(window).height) - 120.;
         let scroller = match self.tab {
             Tab::Sidebar => "customize-sidebar",
             Tab::TopBar => "customize-topbar",

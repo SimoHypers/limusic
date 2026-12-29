@@ -2089,7 +2089,8 @@ only two are `rems`, so a rem size would scale almost nothing. A scale factor sc
 once and costs nothing per frame. The web's ceiling of 175% was a guess at where the layout broke;
 tying the steps to the floor fitting the screen removes the guess, so a 4K screen left at 100%
 (#243) can go to 300% and a 1366 by 768 laptop stops at 110%.
-**Binds:** layout reads `viewport_size()`, never `window.bounds().size` (the kit's eight reads of it
+**Binds:** layout reads `page_size(window)` (since 2026-12-29: `viewport_size()` less the clear margin the
+shadow takes where the app draws its own frame, #1075), never `window.bounds().size` (the kit's eight reads of it
 are patched); window sizes handed to `resize` are the window's own pixels, while `WindowOptions`
 bounds are the screen's, so a new window grows its size by `zoom::drawn` at open and calls
 `set_zoom` in its build callback, as the mini player does. A new app-drawn floating thing that

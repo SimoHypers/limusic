@@ -85,7 +85,7 @@ pub(super) fn open(mode: Mode, file: Option<PathBuf>, window: &mut Window, cx: &
     window.open_dialog(cx, move |dialog, window, cx| {
         // Nothing closes it while a file is being written or read back.
         let busy = view.read(cx).busy;
-        let room = f32::from(window.viewport_size().width) - 32.;
+        let room = f32::from(super::page_size(window).width) - 32.;
         super::widgets::dialog(dialog, window, cx)
             .w(px(512_f32.min(room)))
             .keyboard(!busy)
@@ -838,7 +838,7 @@ impl Render for BackupDialog {
             );
 
         // The dialog's overlay hides the window's own drop: a backup dropped here opens it.
-        let room = f32::from(window.viewport_size().height) * 0.85;
+        let room = f32::from(super::page_size(window).height) * 0.85;
         div()
             .max_h(px(room))
             .flex()

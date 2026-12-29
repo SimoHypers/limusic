@@ -1096,7 +1096,7 @@ impl ReviewPage {
     }
 
     fn wide(window: &Window) -> bool {
-        let w = f32::from(window.viewport_size().width) - super::sidebar::width(window);
+        let w = f32::from(super::page_size(window).width) - super::sidebar::width(window);
         w >= SPLIT_FROM
     }
 

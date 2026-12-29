@@ -338,7 +338,7 @@ fn show(window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| ImportDialog::new(m.clone(), window, cx));
     window.open_dialog(cx, move |dialog, window, cx| {
         let wide = view.read(cx).step == Step::Review;
-        let room = f32::from(window.viewport_size().width) - 32.;
+        let room = f32::from(super::page_size(window).width) - 32.;
         super::widgets::dialog(dialog, window, cx)
             .w(px((if wide { WIDE } else { NARROW }).min(room)))
             .child(view.clone())
@@ -1264,7 +1264,7 @@ impl ImportDialog {
                     )
                     .into_any_element(),
             );
-            let max_h = (f32::from(window.viewport_size().height) * 0.45).max(160.);
+            let max_h = (f32::from(super::page_size(window).height) * 0.45).max(160.);
             out.push(
                 div()
                     .id("import-lists")
@@ -1494,7 +1494,7 @@ impl ImportDialog {
                 Tab::new().cursor_pointer().label(tf(key, &[("count", &n.to_string())]))
             }));
         // The list takes what the window leaves, so the dialog fits the 620 px minimum.
-        let list_h = (f32::from(window.viewport_size().height) - 430.).clamp(150., 420.);
+        let list_h = (f32::from(super::page_size(window).height) - 430.).clamp(150., 420.);
         let rows = if self.rows.is_empty() {
             div().p_4().child(small(t("import.nothing_here"), cx).text_sm()).into_any_element()
         } else {
@@ -2026,7 +2026,7 @@ impl Render for ImportDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let job = self.model.read(cx).job().cloned();
         // Change drops its label for an icon where the dialog cannot reach its full width.
-        self.narrow = f32::from(window.viewport_size().width) - 32. < WIDE;
+        self.narrow = f32::from(super::page_size(window).width) - 32. < WIDE;
         // Each step comes in with a fade, as the web's views swap.
         let shown = motion::arrive(
             SharedString::from(format!("import-step-{}", cx.entity_id())),

@@ -145,7 +145,7 @@ impl Settings {
             replace: false,
         });
         window.open_dialog(cx, move |dialog, window, cx| {
-            let room = f32::from(window.viewport_size().width) - 32.;
+            let room = f32::from(crate::ui::page_size(window).width) - 32.;
             let ok = view.clone();
             widgets::dialog(dialog, window, cx)
                 .w(px(480_f32.min(room)))
@@ -384,7 +384,7 @@ impl Render for Preview {
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
         };
-        let room = f32::from(window.viewport_size().height) * 0.85;
+        let room = f32::from(crate::ui::page_size(window).height) * 0.85;
         div()
             .max_h(px(room))
             .flex()

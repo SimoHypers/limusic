@@ -209,7 +209,7 @@ impl Editor {
 
     /// The page's width: the window less the sidebar.
     fn page_w(window: &Window) -> f32 {
-        f32::from(window.viewport_size().width) - crate::ui::sidebar::width(window)
+        f32::from(crate::ui::page_size(window).width) - crate::ui::sidebar::width(window)
     }
 
     // --- The start screen ---------------------------------------------------------------------

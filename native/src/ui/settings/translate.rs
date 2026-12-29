@@ -342,7 +342,7 @@ impl Settings {
             })
             .collect();
         // The dialog narrows with the window: three would leave no room for the names.
-        let across = if window.viewport_size().width < px(800.) { 2 } else { 3 };
+        let across = if crate::ui::page_size(window).width < px(800.) { 2 } else { 3 };
         div()
             .flex()
             .flex_col()

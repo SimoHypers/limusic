@@ -2108,7 +2108,7 @@ pub fn seeded_shelf(
     let page = window.current_view();
     // What the row may show: never more than the window's width. Its own width is last frame's,
     // which after the window grew left cards out until something redrew the page.
-    let view = f32::from(window.viewport_size().width);
+    let view = f32::from(super::page_size(window).width);
     let mut head = seeded_heading(title.to_owned(), None, more.as_ref(), seed, cx).px_6();
     // Stations are live streams, one at a time: nothing to play all of.
     let songs: Vec<SongItem> = match (shape, mode) {

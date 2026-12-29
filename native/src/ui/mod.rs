@@ -113,6 +113,18 @@ pub use search::SearchPage;
 use stats::StatsPage;
 use widgets::*;
 
+/// The room the page has. Where the app draws its own frame (KDE, GNOME) `viewport_size()` also
+/// counts the clear margin its shadow is drawn in, 20 px a side, which nothing may be laid out in
+/// (#1075). The mini player's window has no such frame and reads the viewport.
+pub(crate) fn page_size(window: &Window) -> gpui::Size<gpui::Pixels> {
+    let vp = window.viewport_size();
+    if window.client_inset().is_none() {
+        return vp;
+    }
+    let edge = gpui_component::window_paddings(window);
+    gpui::size(vp.width - edge.left - edge.right, vp.height - edge.top - edge.bottom)
+}
+
 /// The room the player bar's card takes at the window's foot: the card, its margin below it and
 /// a little air above it. It floats over the page, so every scrolling page and view leaves this
 /// much under its last row (D72). Docked, the page ends above the bar and keeps a little air.
@@ -1762,7 +1774,7 @@ impl Render for Shell {
             (page_view.entity_id(), list, at)
         });
         let scrollbar = self.scrolled.as_ref().filter(|_| np < 1.).map(|(page, list, _)| {
-            let (w, x0) = (f32::from(window.viewport_size().width), sidebar::width(window));
+            let (w, x0) = (f32::from(page_size(window).width), sidebar::width(window));
             // Where the side panels start, and the card only where it reaches the bar.
             let x1 = x0 + detail::page_width(window, cx);
             let track = f32::from(gpui_component::scroll::Scrollbar::width());
@@ -1775,13 +1787,13 @@ impl Render for Shell {
         let l =
             motion::follow("lyrics-panel", show_lyrics, normal, enter.clone(), false, window, cx);
         // Below the web's `lg`, a panel covers most of the page: a scrim closes it.
-        let narrow = window.viewport_size().width < px(1024.);
+        let narrow = page_size(window).width < px(1024.);
         let scrim = if narrow { q.max(l) } else { 0. };
         let slide = |t: f32| if still { 0. } else { 32. * (1. - t) };
 
         // Each panel runs to the window's foot, under the bar's card; where the card is over it,
         // its content stops above the card (D72).
-        let w = f32::from(window.viewport_size().width);
+        let w = f32::from(page_size(window).width);
         let queue_w = if show_queue { PANEL_W } else { 0. };
         let lyrics_x0 = if big { sidebar::width(window) } else { w - queue_w - PANEL_W };
         let lyrics_foot =

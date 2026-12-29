@@ -1087,7 +1087,7 @@ impl Render for LyricsView {
                 let still = ink.still;
                 // The line's own size (`text-[1.25em]`, enlarged `1.875em`, theater on a window
                 // 1536px or wider `2.25em`, read from the sofa) and row height (`leading-snug`).
-                let sofa = theater && f32::from(window.viewport_size().width) >= 1536.;
+                let sofa = theater && f32::from(super::page_size(window).width) >= 1536.;
                 let fs = if sofa {
                     36.
                 } else if expanded {
@@ -1306,7 +1306,7 @@ impl Render for LyricsView {
                     .children(lines)
                     // Room under the last line (`pb-[55vh]`), so it too can come up to where the
                     // eye is.
-                    .child(div().flex_none().h(window.viewport_size().height * 0.55));
+                    .child(div().flex_none().h(super::page_size(window).height * 0.55));
                 // The mini player's window has no kit root to open a menu in.
                 if mini {
                     scroller.into_any_element()

@@ -680,7 +680,7 @@ impl Together {
             .flex()
             .flex_col()
             .gap_5()
-            .max_h(window.viewport_size().height * 0.38)
+            .max_h(super::page_size(window).height * 0.38)
             .overflow_y_scroll();
         if host && !joins.is_empty() {
             list = list.child(self.joins(&joins, cx));

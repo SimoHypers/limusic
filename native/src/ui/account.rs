@@ -268,7 +268,7 @@ pub fn control(anchor: Anchor, window: &Window, cx: &App) -> impl IntoElement {
         (true, _) => a.info["name"].as_str().map(str::to_owned).unwrap_or_else(|| t("nav.account")),
     };
     // The name and the arrow from 1024px, as the web's `lg:`.
-    let wide = window.viewport_size().width >= px(1024.);
+    let wide = super::page_size(window).width >= px(1024.);
     let thumb_url = a.info["thumbnail"].as_str().filter(|_| signed).map(str::to_owned);
     let trailing = if a.busy != Busy::No {
         Spinner::new().with_size(px(14.)).color(muted).into_any_element()
