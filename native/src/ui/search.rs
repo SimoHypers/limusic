@@ -297,10 +297,10 @@ impl SearchPage {
                     suggest::typed(this, typed, cx);
                     cx.notify()
                 }
-                // Clicking anywhere else moves the focus away, which is when the panel goes.
-                InputEvent::Blur if this.typeahead.is_open() => {
-                    this.typeahead.close();
-                    cx.notify()
+                InputEvent::Blur => {
+                    if this.typeahead.dismiss_on_blur() {
+                        cx.notify();
+                    }
                 }
                 _ => {}
             }),
