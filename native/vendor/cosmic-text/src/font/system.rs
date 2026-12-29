@@ -29,6 +29,9 @@ pub struct FontMatchKey {
     pub(crate) variable_weight_match: bool,
 }
 
+/// LIMUSIC: the text attributes that set the order in which every font is searched.
+pub(crate) type SearchedAs = (fontdb::Weight, Style, fontdb::Stretch);
+
 /// LIMUSIC: the weights a variable font can draw, `None` for any other font.
 pub(crate) type WeightAxis = Option<(f32, f32)>;
 
@@ -173,6 +176,9 @@ pub struct FontSystem {
     /// Cache for font matches.
     font_matches_cache: HashMap<FontMatchAttrs, Arc<Vec<FontMatchKey>>>,
 
+    /// LIMUSIC: what the search of every font found for a character, `None` when no font has it.
+    pub(super) searched: HashMap<SearchedAs, HashMap<String, Option<fontdb::ID>>>,
+
     /// Scratch buffer for shaping and laying out.
     pub(crate) shape_buffer: ShapeBuffer,
 
@@ -296,6 +302,7 @@ impl FontSystem {
             per_script_monospace_font_ids,
             font_cache: HashMap::default(),
             font_matches_cache: HashMap::default(),
+            searched: HashMap::default(),
             font_codepoint_support_info_cache: HashMap::default(),
             monospace_fallbacks_buffer: BTreeSet::default(),
             #[cfg(feature = "shape-run-cache")]
@@ -324,6 +331,7 @@ impl FontSystem {
     /// Get a mutable reference to the database.
     pub fn db_mut(&mut self) -> &mut fontdb::Database {
         self.font_matches_cache.clear();
+        self.searched.clear();
         &mut self.db
     }
 
@@ -517,5 +525,46 @@ impl<T> Deref for BorrowedWithFontSystem<'_, T> {
 impl<T> DerefMut for BorrowedWithFontSystem<'_, T> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.inner
+    }
+}
+
+// LIMUSIC: the search of every font, with four of the app's own.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{AttrsList, Family, ShapeLine, Shaping};
+
+    #[test]
+    fn every_font_is_searched_once_for_a_character() {
+        let mut db = fontdb::Database::new();
+        for name in ["DMSans", "GoogleSans", "Outfit", "IBMPlexSans"] {
+            let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts");
+            db.load_font_file(format!("{dir}/{name}-400.ttf")).unwrap();
+        }
+        let mut fonts = FontSystem::new_with_locale_and_db("en-US".into(), db);
+        let attrs = AttrsList::new(&Attrs::new().family(Family::Name("DM Sans")));
+        // The fonts and glyphs of a line, and how many fonts were opened for it.
+        let mut shape = |text: &str| {
+            fonts.font_cache.clear();
+            let line = ShapeLine::new(&mut fonts, text, &attrs, Shaping::Advanced, 4);
+            let glyphs = line.spans.iter().flat_map(|s| &s.words).flat_map(|w| &w.glyphs);
+            let glyphs = glyphs.map(|g| (g.font_id, g.glyph_id)).collect::<Vec<_>>();
+            (glyphs, fonts.font_cache.len())
+        };
+
+        // Only the last font has "Ж", and none has U+E123.
+        let (first, opened) = shape("Ж");
+        assert_ne!(first[0].1, 0);
+        assert_eq!(opened, 4);
+        assert_eq!(shape("Ж"), (first.clone(), 2));
+        assert_eq!(shape("aЖb").0[1], first[0]);
+        assert_eq!(shape("\u{E123}").1, 4);
+        assert_eq!(shape("\u{E123}").1, 1);
+        // One of each: the font of the first, and no search for the second.
+        let (both, opened) = shape("Ж\u{E123}");
+        assert_eq!((both[0], both[1].1, opened), (first[0], 0, 2));
+
+        fonts.db_mut();
+        assert!(fonts.searched.is_empty());
     }
 }

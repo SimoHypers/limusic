@@ -8,6 +8,7 @@ use core::{mem, ops::Range};
 use fontdb::Family;
 use unicode_script::Script;
 
+use super::system::SearchedAs;
 use crate::{BuildHasher, Font, FontMatchKey, FontSystem, HashMap, ShapeBuffer};
 
 #[cfg(not(any(all(unix, not(target_os = "android")), target_os = "windows")))]
@@ -194,9 +195,42 @@ pub struct FontFallbackIter<'a> {
     other_i: usize,
     end: bool,
     ideal_weight: fontdb::Weight,
+    /// LIMUSIC: the characters no font has drawn yet, each with where it starts in the line.
+    pub(crate) missing: Vec<(usize, &'a str)>,
+    /// LIMUSIC: how `missing` is looked up in `FontSystem::searched`, `None` to search every font.
+    pub(crate) searched_as: Option<SearchedAs>,
 }
 
 impl<'a> FontFallbackIter<'a> {
+    /// LIMUSIC: takes the characters out of `missing` that are not in `still` any more. The search of
+    /// every font keeps `font` as its answer for them.
+    pub(crate) fn settle(&mut self, still: &[usize], font: Option<fontdb::ID>) {
+        let searched = match self.searched_as {
+            Some(key) if self.other_i > 0 => Some(self.font_system.searched.entry(key).or_default()),
+            _ => None,
+        };
+        let (left, settled) = mem::take(&mut self.missing)
+            .into_iter()
+            .partition::<Vec<_>, _>(|(start, _)| still.contains(start));
+        self.missing = left;
+        if let Some(searched) = searched {
+            if searched.len() > Self::MOST_SEARCHED {
+                searched.clear();
+            }
+            searched.extend(settled.into_iter().map(|(_, text)| (text.to_owned(), font)));
+        }
+    }
+
+    /// LIMUSIC: the fonts an earlier search found for all of `missing`, `None` when one is new.
+    fn found_before(&self) -> Option<Vec<fontdb::ID>> {
+        let searched = self.font_system.searched.get(&self.searched_as?)?;
+        let found = self.missing.iter().map(|(_, text)| searched.get(*text).copied());
+        Some(found.collect::<Option<Vec<_>>>()?.into_iter().flatten().collect())
+    }
+
+    /// LIMUSIC: how many characters `FontSystem::searched` keeps for one weight and style.
+    const MOST_SEARCHED: usize = 4096;
+
     pub fn new(
         font_system: &'a mut FontSystem,
         font_match_keys: &'a [FontMatchKey],
@@ -221,6 +255,8 @@ impl<'a> FontFallbackIter<'a> {
             other_i: 0,
             end: false,
             ideal_weight,
+            missing: Vec::new(),
+            searched_as: None,
         }
     }
 
@@ -482,9 +518,14 @@ impl<'a> FontFallbackIter<'a> {
         //TODO: do we need to do this?
         //TODO: do not evaluate fonts more than once!
         let forbidden_families = fallbacks.forbidden_fallback();
+        // LIMUSIC: only the fonts an earlier search found. Each new title opened and tried them all.
+        let found = self.found_before();
         while self.other_i < self.font_match_keys.len() {
             let id = self.font_match_keys[self.other_i].id;
             self.other_i += 1;
+            if found.as_ref().is_some_and(|found| !found.contains(&id)) {
+                continue;
+            }
             if forbidden_families
                 .iter()
                 .all(|family_name| !self.face_contains_family(id, family_name))
@@ -493,6 +534,13 @@ impl<'a> FontFallbackIter<'a> {
                     return Some(font);
                 }
             }
+        }
+
+        // LIMUSIC: a font that drew a character beside others may not draw it here: search them all.
+        if found.is_some_and(|found| !found.is_empty()) {
+            self.searched_as = None;
+            self.other_i = 0;
+            return self.next_item(fallbacks);
         }
 
         self.end = true;

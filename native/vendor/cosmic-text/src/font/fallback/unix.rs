@@ -53,18 +53,52 @@ const fn forbidden_fallback() -> &'static [&'static str] {
     &[]
 }
 
+// LIMUSIC: the fonts of one region too ("Noto Sans JP", as Google Fonts has them), its own first. Someone
+// with only those had every font of the system opened and tried for each new title.
 fn han_unification(locale: &str) -> &'static [&'static str] {
     match locale {
         // Japan
-        "ja" => &["Noto Sans CJK JP"],
+        "ja" => &[
+            "Noto Sans CJK JP",
+            "Noto Sans JP",
+            "Noto Sans SC",
+            "Noto Sans TC",
+            "Noto Sans KR",
+        ],
         // Korea
-        "ko" => &["Noto Sans CJK KR"],
+        "ko" => &[
+            "Noto Sans CJK KR",
+            "Noto Sans KR",
+            "Noto Sans SC",
+            "Noto Sans TC",
+            "Noto Sans JP",
+        ],
         // Hong Kong
-        "zh-HK" => &["Noto Sans CJK HK"],
+        "zh-HK" => &[
+            "Noto Sans CJK HK",
+            "Noto Sans HK",
+            "Noto Sans TC",
+            "Noto Sans SC",
+            "Noto Sans JP",
+            "Noto Sans KR",
+        ],
         // Taiwan
-        "zh-TW" => &["Noto Sans CJK TC"],
+        "zh-TW" => &[
+            "Noto Sans CJK TC",
+            "Noto Sans TC",
+            "Noto Sans HK",
+            "Noto Sans SC",
+            "Noto Sans JP",
+            "Noto Sans KR",
+        ],
         // Simplified Chinese is the default (also catches "zh-CN" for China)
-        _ => &["Noto Sans CJK SC"],
+        _ => &[
+            "Noto Sans CJK SC",
+            "Noto Sans SC",
+            "Noto Sans TC",
+            "Noto Sans JP",
+            "Noto Sans KR",
+        ],
     }
 }
 

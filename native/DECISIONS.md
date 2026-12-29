@@ -3217,6 +3217,16 @@ page. Inside the page a lit card's copy would cover the bar, and its fade would 
 - **`font/fallback`, `shape.rs`:** a script's own font, and the emoji font, are taken in the nearest
   weight when they lack the text's, and a lone "ー" is known as Japanese. Each of those opened about 100
   fonts to end up at the same one.
+- **`font/fallback/unix.rs`:** Chinese, Japanese and Korean also take the fonts of one region ("Noto Sans
+  JP"), not only "Noto Sans CJK" (2026-12-27). The order is "Noto Sans CJK" of the text's region, then
+  that region's own font, then those of other regions. Kana is Japanese and Hangul is Korean; Han
+  characters take the region of the system's language, or Simplified Chinese. With "Noto Sans CJK" alone,
+  20 titles took 196 ms among 1490 fonts and take 5 ms now.
+- **`shape.rs`:** the wide marks of that text ("（Cover）", "Go！") take the Japanese fonts too
+  (2026-12-27). They name no script, so every font was searched, and Medium text got them from a serif.
+- **`font/fallback/mod.rs`:** the search of every font runs once per character, weight and style
+  (2026-12-27). It keeps the font it found, or that no font has the character. 10,495 symbols and
+  titles in Medium took 11.8 s each time, and take 0.4 s from the second time on.
 
 **Why:** the window took 3 to 5 s to open. cosmic-text opened every installed font (933 files here) before
 the first frame, then all of them again for each weight on screen. That hides in the page cache on a
