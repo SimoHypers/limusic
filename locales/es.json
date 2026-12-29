@@ -708,7 +708,22 @@
 			"ai_marked": "Marcado como IA",
 			"ai_not_ai": "No IA",
 			"ai_forget": "Saca {name} de tus correcciones",
-			"translate": "Traducir letra"
+			"translate": "Traducir letra",
+			"equalizer_hint": "Controles deslizantes, ajustes preestablecidos y correcciones para 6,000 audífonos",
+			"crossfade_manual_hint": "También hace fundido al saltar o elegir otra canción. Desactivado, solo una canción que llega al final hace fundido hacia la siguiente.",
+			"translate_hint": "Se muestra bajo cada línea en canciones cuya fuente no tiene traducción a tu idioma. Las líneas de las canciones cuyas letras abras se envían a Google Translate o a tu propia IA.",
+			"translate_to": "Traducir al",
+			"translate_to_app": "El idioma de la app",
+			"translate_with": "Traducido por",
+			"translate_with_hint": "Google Translate es gratis y no necesita cuenta. Un modelo de IA suele leerse mejor, con tu propia clave o en tu propia computadora.",
+			"translate_free": "Gratis, sin cuenta",
+			"translate_your_key": "Con tu llave",
+			"translate_key_saved": "Llave guardada",
+			"translate_local": "En esta computadora",
+			"translate_your_address": "Tu propia dirección",
+			"translate_other": "Otra",
+			"translate_set_up": "Configurar {name}",
+			"translate_set_up_other": "Configura tu propio servicio"
 		},
 		"data": {
 			"clear_cache_button": "Limpiar caché",
