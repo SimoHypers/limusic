@@ -3899,3 +3899,26 @@ is enough for it; a song everyone sings from start to end stays on the near side
 **Layouts:** all that `LyricsView` draws (D186): the side panel, the now playing view, theater, the mini player, the editor's preview,
 the review page. The line under the cover shows one line at a time and stays beside its cover.
 **Binds:** a new lyrics source that names singers fills `LyricLine::agent` through `Agents`. Where a line sits is `voices::Side`.
+
+### D209. Parts of a music video that are not music are skipped from SponsorBlock's marks, off by default (2026-12-30, maintainer's call)
+**Decision:** a switch in Settings, Playback jumps over the talk, scenes and credits in a music video, where SponsorBlock's listeners marked
+them. The earlier no to SponsorBlock stands for everything else it marks.
+- **Music videos only:** the row's `is_video`, which `/player`'s `musicVideoType` settles before it plays, and not an episode, an upload, a
+  file or a broadcast. Whether the picture shows does not matter: the talk is in the sound.
+- **Only `music_offtopic`, only read.** No other category, no votes, no submissions, no counting of skips.
+- **What is sent** is the first five characters of the SHA-256 of the video's id, the service's own private way, and the answer is searched
+  here. One request per video and run, sent when the video is lined up or starts, three seconds at most, never waited for. In a private session
+  none (D202).
+- **Once per play.** Going into a part by hand plays it, Previous included: were the intro skipped again, a second Previous would never reach
+  the track before. A new play, each round of repeat one too, skips again.
+- **A part that runs to the end** stops half a second before it, so the track ends by itself: gapless, crossfade, repeat, the sleep timer and
+  autoplay need to know nothing.
+- **A fade into a video goes on over the skip** (`Player::seek_on`); a seek by hand still cuts it.
+- **In a Listen Together room the host skips and the room follows**, as with any seek of the host's: the host is the room's clock, and one who
+  skipped alone would leave it. A guest never does. Linked devices hear of it the same way.
+- **Marks that do not fit are left alone:** made on a cut more than two seconds longer or shorter, or leaving under 30 seconds of music.
+- **Jumped time is not heard:** a play counts after 30 seconds of the music.
+**Licence:** the data is CC BY-NC-SA 4.0 and asks for credit, which the setting's text gives with name and address. Limusic is free; anything
+sold with it would need the service's permission first.
+**Binds:** what decides is `limusic_core::offtopic`, tested without a player; `AppState::skip_offtopic` only moves it. A seek by the listener
+goes through `user_seek`, which is how it knows one.
