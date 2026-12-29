@@ -301,7 +301,8 @@
 		"new_release": "Nové vydání",
 		"latest_release": "Nejnovější vydání",
 		"station": "Stanice",
-		"stations": "Stanice"
+		"stations": "Stanice",
+		"live_now": "Právě živě"
 	},
 	"history": {
 		"title": "Historie",
@@ -595,7 +596,9 @@
 			"empty_click_player": "Kliknutím do volného místa otevřít nebo zavřít přehrávač",
 			"empty_click_player_hint": "Je-li zapnuto, kliknutí do volného místa na liště přehrávače jej otevře/zavře a kliknutí okolo obalu jej zavře. Vypnuto: reagují pouze šipky, Esc a zkratka.",
 			"now_playing_pill": "Tlačítko právě hrající skladby",
-			"now_playing_pill_hint": "Zobrazit tlačítko pro rychlý návrat k právě hrající skladbě, pokud je odscrolovaná mimo dohled v playlistu nebo frontě."
+			"now_playing_pill_hint": "Zobrazit tlačítko pro rychlý návrat k právě hrající skladbě, pokud je odscrolovaná mimo dohled v playlistu nebo frontě.",
+			"lyrics_glow": "Intenzita záře",
+			"lyrics_anim_strength": "Intenzita animace"
 		},
 		"playback": {
 			"audio_quality": "Kvalita zvuku",
@@ -1150,7 +1153,16 @@
 			"netease": "Rozsáhlý čínský katalog. U mnoha skladeb přidává čínský překlad.",
 			"qq": "Čínský katalog se silným zastoupením Mandopopu a Cantopopu.",
 			"kugou": "Čínský katalog pro vzácnější skladby."
-		}
+		},
+		"display": "Vzhled textů",
+		"display_hint": "Velikost textu, zvýraznění, animace slov, záře a barva",
+		"preview": "Každé slovo v pravý čas",
+		"highlight": "Zvýraznění",
+		"color": "Barva",
+		"color_text": "Barva textu",
+		"accent": "Akcentová barva",
+		"guess_timing": "Odhadnout časování slov",
+		"guess_timing_hint": "Texty načasované jen podle řádků se rozsvítí slovo za slovem odhadovaným tempem"
 	},
 	"queue": {
 		"title": "Fronta"
@@ -1406,7 +1418,7 @@
 	},
 	"karaoke": {
 		"consent": {
-			"source": "Staženo z GitHubu (TRvlvr/model_repo), oficiální zdroj modelů.",
+			"source": "Staženo z GitHubu (TRvlvr/model_repo), oficiální zdroj modelu.",
 			"runtime": "The ONNX Runtime (Microsoft, MIT License) bylo staženo také z oficiálního GitHub vydání.",
 			"credit": "UVR-MDX-NET-Inst_HQ_3, UVR-MDX-NET-Inst_Main a UVR_MDXNET_3_9662, z Ultimate Vocal Remover od Anjok07 a aufr33, MIT License.",
 			"redownload": "Pro přípravu skladby stáhne Limusic zvuk ještě jednou.",
@@ -1415,13 +1427,51 @@
 		"experimental_tooltip": "Stále se upravované. Lehké může nechat trochu vokálů, and Nejlepší je pomalé bez grafické karty. Pokud se proces nezdaří, oznamte to.",
 		"button": {
 			"options": "Možnosti karaoke",
-			"ready": "Karaoke zapnuté: vokály odstraněny",
-			"preparing": "Karaoke zapnuté: připravujeme tuto skladbu",
+			"ready": "Karaoke zapnuto: vokály odstraněny",
+			"preparing": "Karaoke zapnuto: připravujeme tuto skladbu",
 			"failed": "Karaoke nemohlo připravit tuto skladbu",
-			"too_long": "Karaoke zapnuto: tato skladba je přiliš dlouhá"
+			"too_long": "Karaoke zapnuto: tato skladba je přiliš dlouhá",
+			"ready_level": "Karaoke zapnuto: vokály jsou na {pct}%"
 		},
 		"panel": {
-			"title": "Karaoke"
+			"title": "Karaoke",
+			"hint": "Odstraní vokály, abyste si mohli zazpívat spolu s hudbou.",
+			"off": "Zapnutím odeberete vokály z této a následujících dvou skladeb.",
+			"now_ready": "Vokály odebrány",
+			"now_ready_level": "Vokály jsou na {pct}%",
+			"vocals": "Vokály",
+			"now_starting": "Připravuji tuto skladbu",
+			"now_progress": "{pct}% dokončeno",
+			"now_progress_eta": "{pct}% dokončeno, zbývá {min} min",
+			"now_progress_soon": "{pct}% dokončeno, téměř hotovo",
+			"now_swap": "Vokály utichnou, jakmile bude vše připraveno, přesně v části skladby, kde se nacházíte.",
+			"now_too_long": "Přes 15 minut, takže si tato skladba zachovává vokály.",
+			"try_again": "Zkuste to znovu",
+			"up_next": "Další na řadě",
+			"up_next_empty": "Nic dalšího ve frontě.",
+			"slot_ready": "Připraveno",
+			"slot_waiting": "Čeká",
+			"slot_failed": "Nepodařilo se připravit",
+			"quality": "Kvalita",
+			"settings": "Nastavení karaoke"
+		},
+		"setup": {
+			"title": "Nastavit karaoke",
+			"desc": "Limusic odstraní ze skladeb vokály přímo v tomto počítači. Kvalitu pro stažení si zvolte hned, později ji můžete změnit.",
+			"local": "Skladby se připravují na tomto počítači a nic se nenahrává.",
+			"cache": "Připravené skladby se uchovávají na disku, takže příště hrají rovnou.",
+			"download": "Stáhnout {size}",
+			"use": "Použít {name}",
+			"downloaded": "Staženo",
+			"progress": "{done} z {total} MB"
+		},
+		"unavailable": {
+			"not_installed": "Karaoke není součástí této verze Limusic.",
+			"corrupt": "Karaoke soubory jsou poškozené. Zkuste znovu zapnout karaoke, pokud to nepomůže, přeinstalujte Limusic.",
+			"vc_runtime": "Karaoke vyžaduje novější Microsoft Visual C++ Redistributable (14.44 nebo novější).",
+			"load_failed": "Karaoke se nepodařilo spustit na tomto počítači.",
+			"proxy": "Karaoke není k dispozici, dokud je nastavená proxy.",
+			"stopped": "Karaoke se nečekaně zastavilo. Restartujte Limusic a zkuste to znovu."
 		}
 	},
 	"recap": {
@@ -1433,5 +1483,40 @@
 		"go_to": "Strana {n}",
 		"sound_on": "Přehrát skladbu",
 		"sound_off": "Ztlumit skladbu"
+	},
+	"ai": {
+		"mark": "Označit jako AI",
+		"report_to_aislist": "Nahlásit do AiSList"
+	},
+	"folders": {
+		"move_to": "Přesunout do složky",
+		"new": "Nová složka",
+		"new_inside": "Nová složka uvnitř",
+		"new_desc": "Seskupte seznamy skladeb, alba a umělce. Složky zůstanou v tomto počítači.",
+		"name_placeholder": "Název složky",
+		"edit": "Upravit složku",
+		"delete": "Smazat složku",
+		"delete_confirm": "Smazat “{name}”?",
+		"title": "Složky",
+		"top": "Přesunout ze složek",
+		"take_out": "Odstranit ze složky",
+		"open": "Otevřít složku",
+		"delete_desc": "Obsah se přesune na místo, kde se nacházela složka. Nic jiného se nemaže.",
+		"empty": "Prázdné",
+		"moved": "Přesunuto do {name}",
+		"taken_out": "Odstraněno z {name}",
+		"empty_title": "V této složce zatím nic není",
+		"pick_image": "Vyberte obrázek pro složku",
+		"image_note": "Obrázek zůstane v tomto počítači. Nejlépe funguje čtvercový JPEG, PNG nebo WebP. Obrázek můžete i rovnou přetáhnout do okna.",
+		"image_kind": "Vyberte JPEG, PNG nebo WebP obrázek.",
+		"image_size": "Tento obrázek má přes 8 MB. Vyberte menší.",
+		"image_failed": "Obrázek nešlo použít: {error}",
+		"add": "Přidat z knihovny",
+		"add_title": "Přidat do {name}",
+		"add_filter": "Najít ve vaší knihovně",
+		"add_count": "Přidat {count}",
+		"in_folder": "V {name}",
+		"added": "Přidáno {count} do {name}",
+		"all_here": "Vše ve vaší knihovně je již v této složce."
 	}
 }
