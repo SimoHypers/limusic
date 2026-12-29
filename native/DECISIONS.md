@@ -1366,7 +1366,7 @@ behind it, and none on its edge: the border is the accent at 30% over the card. 
 colour was tried there first and dropped: a bright red or pink cover made a neon line however far
 it was toned down. The cover is 44 px and, like the title, opens the song's album, dimming a
 little under the pointer. By the
-card's width, the heart leaves for the ⋮ menu under 860 px, the volume's slider under 900 (the
+card's width, the heart leaves for the ⋮ menu under 700 px (860 at first: half a 1920 px screen lost it), the volume's slider under 900 (the
 speaker still takes the wheel and shows the level; D80 narrows it before it goes) and save under 1000; the transport takes a
 quarter again each side's share. The buttons are grouped and each kind speaks one way:
 - Transport: prev and next as foreground icons, a 32 px primary play whose 20 px play and pause
@@ -3431,7 +3431,9 @@ ListenBrainz whether it always shows. The bar itself, behind the dialog, changes
 icon of the bar hides it or opens the tab; Settings › Appearance › Interface opens the dialog.
 - **ListenBrainz has a mark of its own**, beside Last.fm's: each shows while its account is connected, so a listener with
   one of them sees that one. Its card says why when ListenBrainz refuses listens. Always shown and off, a service's mark
-  is faint and its card turns it on or leads to where it is connected.
+  is faint and its card turns it on or leads to where it is connected. For Discord, "Always show" is on by itself once
+  presence has been used: turned off from the bar it went away, and people looked for the button to turn it on again
+  (#1079). Switched off, the icon goes with presence.
 - **What can be added:** the sidebar's links, the bell, the command menu, tempo and pitch, the equalizer, the sleep timer,
   light or dark, and up to four dividers. An icon whose thing is on, or whose page is open, is in the primary.
 - **The account can be moved, not taken off:** it is the only way to sign in. The search field is on or off, always in

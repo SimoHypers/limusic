@@ -35,7 +35,7 @@ use super::widgets::{
 };
 use super::{cards, motion, rating, room, skeleton, toast};
 use crate::i18n::{t, tf};
-use crate::model::{hidden, Library, LOCAL_MUSIC, YOUR_SONGS, YOUR_UPLOADS};
+use crate::model::{hidden, rest, Library, LOCAL_MUSIC, YOUR_SONGS, YOUR_UPLOADS};
 use crate::theme;
 
 /// YouTube's own Library ▸ Songs (despite the name) and Uploads ▸ Songs. Both browse like a
@@ -946,10 +946,18 @@ impl LibraryPage {
     fn source(&self) -> Source {
         match self.tab {
             Tab::Local => (self.local.songs.clone(), None, LOCAL_MUSIC.into(), None),
-            Tab::Uploads => {
-                (self.uploads.items.clone(), None, YOUR_UPLOADS.into(), self.uploads.more.clone())
-            }
-            _ => (self.songs.items.clone(), None, YOUR_SONGS.into(), self.songs.more.clone()),
+            Tab::Uploads => (
+                self.uploads.items.clone(),
+                None,
+                YOUR_UPLOADS.into(),
+                rest(self.uploads.more.clone(), None),
+            ),
+            _ => (
+                self.songs.items.clone(),
+                None,
+                YOUR_SONGS.into(),
+                rest(self.songs.more.clone(), None),
+            ),
         }
     }
 

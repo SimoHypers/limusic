@@ -1041,6 +1041,23 @@ impl InnerTube {
         Ok(out)
     }
 
+    /// The song at position `at` of the whole list, without walking there: what a shuffle opens on.
+    /// `None` when it is one of the rows before `token`, which the caller has, when YouTube hides
+    /// all that is left there, and when the page cannot be asked for by position.
+    pub async fn playlist_song_at(
+        &self,
+        client: &YouTubeClient,
+        token: &str,
+        at: u64,
+    ) -> Result<Option<SongItem>, Error> {
+        let past = ctoken::position(token).is_some_and(|p| at >= p);
+        if !past || AHEAD_OFF.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let Some(token) = ctoken::at(token, at) else { return Ok(None) };
+        Ok(self.playlist_continuation(client, &token).await?.items.into_iter().next())
+    }
+
     /// Suggestions for a playlist you own (#395). `token` is the page's `suggestions`, a previous
     /// batch's `refresh`, or `None` when the page offered no shelf.
     ///
@@ -2360,6 +2377,25 @@ mod tests {
             let got = tokio::time::timeout(Duration::from_secs(5), add).await.expect("healed");
             assert!(matches!(got, Ok(true)), "{signed_out:?}: {got:?}");
         }
+    }
+
+    /// A shuffle's first song, off the page that starts at its place. A place before the token is a
+    /// row the caller has, and is never asked for.
+    #[tokio::test]
+    async fn a_song_deep_in_a_playlist_is_asked_for_by_its_place() {
+        let server = MockServer::start(|_| {
+            let rows = include_str!("../tests/fixtures/playlist_rows_added.json");
+            (200, format!(r#"{{"musicPlaylistShelfContinuation":{rows}}}"#))
+        });
+        let it = it_against(&server, false);
+        let got = it.playlist_song_at(&web(), ctoken::SAMPLE, 102).await;
+        assert!(matches!(got, Ok(None)), "{got:?}");
+        assert_eq!(server.requests().len(), 0);
+        let got = it.playlist_song_at(&web(), ctoken::SAMPLE, 442).await.unwrap();
+        assert!(got.is_some_and(|s| !s.video_id.is_empty()));
+        let asked = &server.requests()[0].path;
+        let token = ctoken::at(ctoken::SAMPLE, 442).unwrap();
+        assert!(asked.contains(&*urlencoding::encode(&token)), "{asked}");
     }
 
     #[tokio::test]

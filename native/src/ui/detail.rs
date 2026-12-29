@@ -21,7 +21,7 @@ use gpui_component::{ActiveTheme as _, Disableable as _, Icon, Side, Sizable as 
 use innertube::{
     AlbumPage, ArtistCarousel, ArtistPage, BrowseItem, PlaylistPage, Rating, SongItem,
 };
-use limusic_core::state::{is_local_playlist, is_mix, AppState, Shuffle, ON_REPEAT_ID};
+use limusic_core::state::{is_local_playlist, is_mix, AppState, Rest, Shuffle, ON_REPEAT_ID};
 use limusic_core::writes::{self, LIKED_MUSIC_ID};
 
 use super::columns::{self, Col, Set};
@@ -35,7 +35,7 @@ use super::tracks::{self, Hi, RowOpts};
 use super::widgets::*;
 use super::{cards, hover, motion, room};
 use crate::i18n::{t, tf};
-use crate::model::{Playback, Queue};
+use crate::model::{rest, Playback, Queue};
 use crate::theme;
 
 pub(super) mod picks;
@@ -715,7 +715,7 @@ impl DetailPage {
                 a.items.clone(),
                 a.playlist_id.clone(),
                 a.title.clone().unwrap_or_default(),
-                a.continuation.clone(),
+                rest(a.continuation.clone(), None),
             ),
             Some(Data::Playlist(p)) => {
                 let Page::Playlist(id) = &self.page else { unreachable!() };
@@ -724,7 +724,7 @@ impl DetailPage {
                     p.items.clone(),
                     source,
                     p.title.clone().unwrap_or_default(),
-                    p.continuation.clone(),
+                    rest(p.continuation.clone(), p.subtitle.as_deref()),
                 )
             }
             Some(Data::Artist(a)) => {
@@ -1539,7 +1539,9 @@ impl DetailPage {
             Box::pin(async move {
                 let (items, source, more) =
                     match limusic_core::pages::playlist(&st, pid.clone(), None, None).await {
-                        Ok(p) if !p.items.is_empty() => (p.items, Some(pid), p.continuation),
+                        Ok(p) if !p.items.is_empty() => {
+                            (p.items, Some(pid), rest(p.continuation, p.subtitle.as_deref()))
+                        }
                         _ => (fallback, None, None),
                     };
                 st.play_tracks(items, None, source, Some(name), shuffle, more, None).await
@@ -3630,7 +3632,7 @@ fn any_cover(items: &[SongItem]) -> Option<String> {
 }
 
 /// Songs, the playlist behind them, the name "Playing from" shows, the rest of the list to walk.
-pub(super) type Source = (Vec<SongItem>, Option<String>, String, Option<String>);
+pub(super) type Source = (Vec<SongItem>, Option<String>, String, Option<Rest>);
 
 /// Play a page's songs from `start` (none: the top, or a random one when shuffled).
 /// The direction to ask YouTube for. Its own order has none, and "Most played" ranks that order:

@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use innertube::SongItem;
 use limusic_core::lyrics::Lyrics;
-use limusic_core::state::{is_local_playlist as is_local, ON_REPEAT_ID};
+use limusic_core::state::{is_local_playlist as is_local, Rest, ON_REPEAT_ID};
 use serde_json::Value;
 
 use crate::i18n::{t, tf};
@@ -806,6 +806,13 @@ pub fn subtitle_count(subtitle: &str) -> Option<u64> {
     let mut found = None;
     count_mapped(parts[parts.len().saturating_sub(2)], |n| *found.insert(n));
     found
+}
+
+/// What the engine is to walk in after the songs a page has: `token` is the page's own, and
+/// `subtitle` a playlist header's, which says how long the whole list is.
+pub fn rest(token: Option<String>, subtitle: Option<&str>) -> Option<Rest> {
+    let total = subtitle.and_then(subtitle_count).unwrap_or(0) as usize;
+    token.map(|token| Rest { token, total })
 }
 
 /// A playlist header's subtitle with its track count set to `count` (the web's

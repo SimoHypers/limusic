@@ -878,3 +878,22 @@ async fn playlist_pages_match_the_walk() {
         assert_eq!(ahead.continuation.is_some(), next.is_some(), "{id}: ends differ");
     }
 }
+
+/// A shuffle's first song: the one asked for by its place is a row of that part of the list. A public playlist, anonymously (4 requests).
+///   cargo test -p innertube --features integration-tests playlist_song_at -- --ignored --nocapture
+#[tokio::test]
+#[ignore]
+async fn playlist_song_at_is_the_walks_row() {
+    let clients = Clients::bundled();
+    let client = clients.get("WEB_REMIX").expect("WEB_REMIX client");
+    let it = InnerTube::new(Session::default(), None).unwrap();
+    let id = "VLPL5dDx681T4bR7ZF1IuWzOv1omlRbE7PiJ";
+    let first = it.playlist(client, id, None).await.expect("page 1");
+    let token = first.continuation.expect("more than one page");
+    let near = it.playlist_pages(client, &token, 250).await.expect("rows 100 to 300").items;
+    let song = it.playlist_song_at(client, &token, 250).await.expect("asked").expect("a song");
+    // By video id: signed out, the rows carry no `setVideoId`.
+    let row = near.iter().position(|s| s.video_id == song.video_id);
+    eprintln!("place 250 is row {row:?} of the {} after page 1", near.len());
+    assert!(row.is_some_and(|r| (100..=150).contains(&r)));
+}

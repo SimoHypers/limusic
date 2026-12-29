@@ -92,7 +92,7 @@ const CARD_MIN: f32 = 640.;
 const CARD_AIR: f32 = 16.;
 /// What the card holds by its width: the heart, then save to playlist (each to the ⋮ menu below
 /// it), so the title keeps room to read. The volume's slider takes what its side has ([`slider_w`]).
-const HEART_W: f32 = 860.;
+const HEART_W: f32 = 700.;
 const SAVE_W: f32 = 1000.;
 /// The cover's side: the card's height less 12 px above and below.
 const COVER: f32 = CARD_H - 24.;
