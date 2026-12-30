@@ -279,7 +279,7 @@ struct Decks {
     /// into the one behind it. Mirrored here because the trigger runs on the event thread, where
     /// asking mpv for a property can stall the pump.
     loop_file: AtomicBool,
-    /// The lookahead is the playing song once more ([`Player::enqueue_again`]).
+    /// The lookahead starts when the playing song has ended, never over it ([`Next::Again`]).
     next_again: AtomicBool,
     /// The URL `load` was told is a live broadcast (#424), so the event thread can tell which
     /// file is on air by its `path`. By path, not a flag: a gapless advance into the lookahead
@@ -900,8 +900,8 @@ impl Player {
     /// run through). With crossfade on it goes into mpv's own playlist too, which leaves no gap at
     /// all, where the other deck would only start once this one had ended.
     pub fn enqueue_joined(&self, url: &str) -> Result<(), Error> {
-        // Never appended ([`Self::can_enqueue`]).
-        self.enqueue_next(url, if is_hls(url) { Next::Fade } else { Next::Joined })
+        // Never appended ([`Self::can_enqueue`]), so it waits on the other deck for the end.
+        self.enqueue_next(url, if is_hls(url) { Next::Again } else { Next::Joined })
     }
 
     /// [`Self::enqueue`] for the song that is playing, coming round again (a queue of one on
@@ -1849,7 +1849,7 @@ fn event_loop(mut ev: EventContext, deck: usize, decks: Arc<Decks>) {
                         // A manual change is under way and the app already moved on: advancing
                         // here would skip the track the user picked.
                         EOF if live() && decks.manual_fade_ms.load(Ordering::Acquire) > 0 => None,
-                        // The song again ([`Player::enqueue_again`]), waiting on the other deck:
+                        // The next song ([`Next::Again`]) is waiting on the other deck:
                         // no overlap, that deck simply takes over. It sends the `TrackEnded`.
                         EOF if live()
                             && decks.preloaded.load(Ordering::Acquire)
@@ -2073,7 +2073,8 @@ fn set_deck_loop_file(mpv: &Mpv, on: bool) -> Result<(), Error> {
 enum Next {
     /// Over the end of the playing one, from the other deck.
     Fade,
-    /// The playing song once more, from the other deck when it has ended.
+    /// From the other deck when the playing one has ended: the same song once more, or a joined
+    /// one that can't be appended.
     Again,
     /// Right behind the playing one, on the same deck.
     Joined,

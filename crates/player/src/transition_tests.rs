@@ -862,8 +862,9 @@ fn a_joined_song_follows_on_the_same_deck_with_crossfade_on() {
     wait_for("the fade into the album", 6.0, || p.decks.fading.load(Ordering::Acquire));
     p.enqueue_joined(&names[2]).unwrap();
     assert!(p.decks.pending.lock().unwrap().is_some(), "waits for the fade");
-    wait_for("the end of the fade", 3.0, || !p.decks.fading.load(Ordering::Acquire));
-    assert_eq!(p.mpv().get_property::<i64>("playlist-count").unwrap(), 2, "appended");
+    wait_for("the end of the fade, and the song appended", 3.0, || {
+        p.mpv().get_property::<i64>("playlist-count").is_ok_and(|n| n == 2)
+    });
 
     let mut count = 0;
     wait_for("the second song of the album", 6.0, || {
