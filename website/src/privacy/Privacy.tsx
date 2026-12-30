@@ -1,5 +1,5 @@
 // What the servers behind Limusic keep. The Friends part has to match crates/friends-server
-// (store.rs and its cleanup): change both together.
+// (store.rs, its cleanup and deploy/), which a test there checks column by column: change both together.
 import type { ReactNode } from 'react'
 import logo from '@/assets/logo.png'
 import { REPO_URL } from '@/lib/github'
@@ -14,15 +14,15 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
 }
 
 const FRIENDS: [string, string][] = [
-  ['What you picked: a nickname, a picture or color, a status and a line of text, and whether friends see what you play. A random number holds it together', 'Until you delete your profile, or a year without opening Limusic'],
-  ['Who your friends are, and who you blocked', 'Until one of you removes the other, or you unblock them'],
-  ['The devices you are signed in on, and the day each was last used', 'A year after the last use'],
+  ['What you picked: a nickname, a picture or color, a status and a line of text, and whether friends see what you play. A random number holds it together, with the day you last opened Limusic', 'Until you delete your profile, or a year without opening Limusic'],
+  ['Who your friends are, which of them see what you play, and who you blocked', 'Until one of you removes the other, or you unblock them'],
+  ['The devices you are signed in on: Windows, Mac, Linux or phone, a scrambled key, and the day each was last used', 'Until you sign out there, or a year after the last use'],
   ['A scrambled copy of your recovery code, which cannot be turned back into it', 'Until you make a new one'],
   ['Songs you send', 'Until your friend is done with them, two weeks at most'],
   ['Your friend link', 'A week'],
   ['Reports about a person', '90 days'],
   ['The song you play and the last one you played', 'Never written down. Passed on to your friends, and gone from memory after a day'],
-  ['Internet addresses', 'Never written down. Kept scrambled in memory for an hour, against abuse'],
+  ['Internet addresses', 'Never written down. Kept scrambled in memory for a day at most, against abuse'],
 ]
 
 export default function Privacy() {
@@ -40,7 +40,8 @@ export default function Privacy() {
         <h1 className="text-3xl font-semibold">Privacy</h1>
         <p className="mt-3 text-muted-foreground">
           Limusic plays music without a server of its own. Your Google sign-in stays on your computer and goes to
-          Google only. Three features use a server we run, and only when you use them.
+          Google only. Three features use a server we run. Friends and Listen Together do so once you use them. Lyrics
+          are looked up there unless you turn that off.
         </p>
 
         <Part title="Friends">
@@ -74,11 +75,18 @@ export default function Privacy() {
         <Part title="Listen Together">
           <p>
             A room exists only while people are in it: the name you picked, the room's code and its queue. Nothing is
-            written down.
+            written down. Linking your own devices uses the same server, in the same way.
           </p>
         </Part>
 
         <Part title="Limusic Lyrics">
+          <p>
+            For the lyrics of a song Limusic asks our server first. It sends the song's YouTube id, title, artist and
+            length, and nothing else. If the lyrics came from somewhere else, or were made by our
+            community, it also says which song that was. The server keeps that for a month at most, next to a scrambled
+            form of your internet address, so that nobody counts twice. You can take Limusic off the list of lyrics
+            sources in Settings, and then it is not asked.
+          </p>
           <p>
             Lyrics you contribute are public. They are sent without a name unless you link an account to be credited.
           </p>
@@ -93,7 +101,7 @@ export default function Privacy() {
 
         <Part title="Questions">
           <p>
-            Everything above can be checked in{' '}
+            What the app, Friends and Listen Together do can be checked in{' '}
             <a href={REPO_URL} className="text-foreground underline underline-offset-4">
               the source code
             </a>

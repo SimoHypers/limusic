@@ -155,8 +155,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         loop {
             every.tick().await;
             live::tick(&ticking, now_secs());
+            ticking.sweep_limits(now_secs());
             if n % 240 == 0 {
-                ticking.sweep_limits(now_secs());
                 if let Err(e) = store::sweep(&mut ticking.db(), now_secs()) {
                     eprintln!("sweep: {e}");
                 }

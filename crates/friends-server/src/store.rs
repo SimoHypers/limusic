@@ -98,6 +98,11 @@ CREATE INDEX reports_reporter ON reports(reporter);
 ALTER TABLE people ADD COLUMN status TEXT NOT NULL DEFAULT 'on';  -- on | idle | dnd | off
 ALTER TABLE people ADD COLUMN note TEXT NOT NULL DEFAULT '';
 "#,
+    // Two dates nothing ever read.
+    r#"
+ALTER TABLE people DROP COLUMN made_day;
+ALTER TABLE friends DROP COLUMN since_day;
+"#,
 ];
 
 /// The database that is there. Never a new one by itself: a server on an empty file knows nobody, and
@@ -187,8 +192,8 @@ pub fn new_person(
     let (id, recovery) = (new_id(), new_code(24));
     let tx = conn.transaction()?;
     tx.execute(
-        "INSERT INTO people (id, name, tint, cover, recovery, made_day, seen_day)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+        "INSERT INTO people (id, name, tint, cover, recovery, seen_day)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![id, name, face.tint, face.cover, hash(&recovery), day(now)],
     )?;
     let key = new_session(&tx, &id, device, now)?;
@@ -538,10 +543,7 @@ pub fn open_link(conn: &mut Connection, code: &str, who: &str, now: i64) -> Resu
     // Asking for someone back is what undoes having blocked them.
     unblock(&tx, who, &owner)?;
     for (a, b) in [(who, owner.as_str()), (owner.as_str(), who)] {
-        tx.execute(
-            "INSERT INTO friends (person, friend, since_day) VALUES (?1, ?2, ?3)",
-            params![a, b, day(now)],
-        )?;
+        tx.execute("INSERT INTO friends (person, friend) VALUES (?1, ?2)", [a, b])?;
     }
     tx.execute("UPDATE links SET left_ = left_ - 1 WHERE code = ?1", [code])?;
     let item = Item { from: who.into(), kind: ItemKind::Friend, at: now, ..Item::default() };

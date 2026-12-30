@@ -629,6 +629,25 @@ async fn deleting_a_profile_leaves_no_row_anywhere() {
     assert_eq!(db.query_row("SELECT COUNT(*) FROM people", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
 }
 
+/// Everything the database can hold about somebody. A new column also goes on the site's privacy page
+/// (`website/src/privacy/Privacy.tsx`).
+#[test]
+fn the_database_holds_what_the_privacy_page_says() {
+    let db = store::init(rusqlite::Connection::open_in_memory().unwrap()).unwrap();
+    let columns = |t: &str| -> String {
+        db.prepare(&format!("SELECT * FROM {t}")).unwrap().column_names().join(" ")
+    };
+    let people = "id name tint cover photo sharing hidden recovery seen_day status note";
+    assert_eq!(columns("people"), people);
+    assert_eq!(columns("sessions"), "hash id person device seen_day");
+    assert_eq!(columns("friends"), "person friend shows");
+    assert_eq!(columns("blocks"), "person blocked");
+    assert_eq!(columns("links"), "code person expires left_");
+    assert_eq!(columns("items"), "id person sender kind video track at");
+    assert_eq!(columns("photos"), "person id jpeg");
+    assert_eq!(columns("reports"), "person reporter name live at");
+}
+
 #[tokio::test]
 async fn a_restart_keeps_friends_and_forgets_songs() {
     let dir = std::env::temp_dir().join(format!("limusic-friends-{}", store::new_id()));
