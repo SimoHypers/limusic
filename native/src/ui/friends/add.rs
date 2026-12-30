@@ -15,7 +15,7 @@ use super::super::tracks::Hi;
 use super::super::widgets::{button, dialog_footer, ghost};
 use super::super::{nav, stats};
 use super::profile::{dialog, field, jpeg_src, label, open_setup};
-use super::{act, round, toast, words};
+use super::{act, model, round, toast, words};
 use crate::i18n::{t, tf};
 use crate::theme;
 
@@ -295,10 +295,15 @@ impl RenderOnce for Question {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let ready = nav::state(cx).friends.signed_in();
+        // A new profile would take the place of the one there is a way back to.
+        let back = model(cx).read(cx).view.way_back;
         let (owner, code) = (self.owner, self.code);
-        let desc: SharedString =
-            t(if ready { "friends.add_desc" } else { "friends.add_setup_first" }).into();
-        let ok = t(if ready { "friends.add" } else { "friends.start" });
+        let (desc, ok) = match (ready, back) {
+            (true, _) => ("friends.add_desc", "friends.add"),
+            (_, true) => ("friends.add_back_first", "friends.sign_in_again"),
+            _ => ("friends.add_setup_first", "friends.start"),
+        };
+        let (desc, ok) = (SharedString::from(t(desc)), t(ok));
         let face: AnyElement = round(self.picture, &owner.face, &owner.name, 96., cx);
         div()
             .flex()
@@ -320,9 +325,14 @@ impl RenderOnce for Question {
             )
             .child(div().mt_2().w_full().child(dialog_footer(ok, false, move |_, window, cx| {
                 window.close_dialog(cx);
-                match ready {
-                    true => accept(code.clone(), cx),
-                    false => open_setup(Some(code.clone()), window, cx),
+                match (ready, back) {
+                    (true, _) => accept(code.clone(), cx),
+                    (_, true) => {
+                        let code = code.clone();
+                        let then = move |(), cx: &mut App| accept(code, cx);
+                        act(cx, |s| async move { s.come_back().await }, then)
+                    }
+                    _ => open_setup(Some(code.clone()), window, cx),
                 }
             })))
     }

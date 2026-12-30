@@ -1,5 +1,6 @@
 //! Friends to try the app with, alone at home. Never point it at the live server.
 //!
+//!   cargo run -p friends-server --bin limusic-friends -- admin new
 //!   cargo run -p friends-server --bin limusic-friends
 //!   LIMUSIC_FRIENDS_SERVER=http://127.0.0.1:8082 <the app>, make a profile, Add friend, copy the code
 //!   cargo run -p friends-server --example bots -- K7QM2-XPT9A

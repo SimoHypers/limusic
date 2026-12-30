@@ -231,6 +231,11 @@ pub(super) fn act<T, F>(
     .detach();
 }
 
+/// Back into the profile this device was signed out of.
+pub(super) fn come_back(cx: &App) {
+    act(cx, |s| async move { s.come_back().await }, |(), _| {})
+}
+
 /// What the engine's error code means.
 pub(super) fn words(code: &str) -> String {
     t(match code {
@@ -244,6 +249,7 @@ pub(super) fn words(code: &str) -> String {
         "already" => "friends.err_already",
         "full" => "friends.err_full",
         "signed_out" => "friends.signed_out_note",
+        "no_way_back" => "friends.err_no_way_back",
         "in_room" => "friends.err_in_room",
         "no_room" => "friends.err_no_room",
         _ => "friends.err_internal",

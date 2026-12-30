@@ -640,11 +640,22 @@ pub fn restore(db: &Db, b: &Backup, kinds: &[String]) -> Result<Restored, String
             // A file without a friends profile leaves the one here: its key is the only way in, where
             // every other account can be signed in to again. One with a profile takes the old list too.
             let friends = cr.values.contains_key(crate::friends::SETTING);
+            let here: Option<String> = conn
+                .query_row(
+                    "SELECT value FROM settings WHERE key = ?1",
+                    [crate::friends::SETTING],
+                    |r| r.get(0),
+                )
+                .optional()?;
             let old = CREDENTIAL_KEYS.into_iter().filter(|k| *k != crate::friends::SETTING);
             for key in old.chain(crate::friends::KEYS.into_iter().filter(|_| friends)) {
                 conn.execute("DELETE FROM settings WHERE key = ?1", [key])?;
             }
-            write_settings(conn, &only(&cr.values, |k| CREDENTIAL_KEYS.contains(&k)))?;
+            let mut values = only(&cr.values, |k| CREDENTIAL_KEYS.contains(&k));
+            if let Some(row) = values.get_mut(crate::friends::SETTING) {
+                *row = crate::friends::restored(row, here.as_deref());
+            }
+            write_settings(conn, &values)?;
             conn.execute("DELETE FROM accounts", [])?;
             for a in &cr.accounts {
                 conn.execute(

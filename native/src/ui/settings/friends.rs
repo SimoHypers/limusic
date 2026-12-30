@@ -6,14 +6,15 @@ use std::sync::Arc;
 
 use gpui::{
     div, prelude::*, px, AnyElement, ClipboardItem, Context, Div, FontWeight, SharedString,
+    WeakEntity, Window,
 };
-use gpui_component::button::ButtonVariants as _;
-use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{ActiveTheme as _, Icon, Sizable as _, WindowExt as _};
 use limusic_core::friends::{Blocked, Device, FriendsSession, Phase};
 
-use super::super::friends::{act, ask, face, model, profile};
+use super::super::friends::{act, ask, come_back, face, model, profile};
 use super::super::tracks::Hi;
-use super::super::widgets::{self, button, danger, ghost, icon};
+use super::super::widgets::{self, button, danger, dialog_footer, ghost, icon};
 use super::super::{stats, toast};
 use super::rows::{self, Row, Section};
 use super::Settings;
@@ -77,16 +78,34 @@ impl Settings {
                 profile::open_restore(window, cx)
             });
             let start = button("friends-start")
-                .primary()
                 .label(t("friends.start"))
                 .px_3()
                 .on_click(|_, window, cx| profile::open_setup(None, window, cx));
+            let buttons = div().flex().flex_wrap().gap_2();
             // No search entry of its own: the tab's says the same.
             let title = "friends.title";
-            let start = Row::new(title)
-                .hint("friends.intro_text")
-                .below(div().flex().flex_wrap().gap_2().child(start).child(have));
-            return vec![Section::plain(vec![start]), privacy];
+            let row = Row::new(title);
+            if view.way_back {
+                let back = button("friends-back")
+                    .primary()
+                    .label(t("friends.sign_in_again"))
+                    .px_3()
+                    .on_click(|_, _, cx| come_back(cx));
+                let start = start.outline();
+                let row = row
+                    .hint("friends.signed_out_back")
+                    .below(buttons.child(back).child(start).child(have));
+                let out = Row::new("friends.sign_out").hint("friends.forget_hint").control(leave());
+                return vec![
+                    Section::plain(vec![row, self.friends_code(cx)]),
+                    privacy,
+                    Section::plain(vec![out]),
+                ];
+            }
+            let hint =
+                if view.signed_out { "friends.signed_out_note" } else { "friends.intro_text" };
+            let row = row.hint(hint).below(buttons.child(start.primary()).child(have));
+            return vec![Section::plain(vec![row]), privacy];
         }
         let muted = cx.theme().muted_foreground;
         let count = match view.friends.len() {
@@ -135,12 +154,6 @@ impl Settings {
             out.push(Section::plain(vec![row.below(self.friends_blocked(cx))]));
         }
         out.push(privacy);
-        let leave = rows::outline("friends-out", t("nav.sign_out"), |_, window, cx| {
-            let (title, desc) = (t("friends.sign_out_title"), t("friends.sign_out_desc"));
-            ask(title, desc, t("nav.sign_out"), "Logout03Icon", false, window, cx, |_, cx| {
-                act(cx, |s| async move { s.sign_out().await }, |(), _| {})
-            })
-        });
         let delete = button("friends-delete")
             .custom(danger(cx))
             .icon(Icon::new(Hi("Delete02Icon")))
@@ -153,7 +166,7 @@ impl Settings {
                 })
             });
         out.push(Section::plain(vec![
-            Row::new("friends.sign_out").hint("friends.sign_out_hint").control(leave),
+            Row::new("friends.sign_out").hint("friends.sign_out_hint").control(leave()),
             Row::new("friends.delete_profile").hint("friends.delete_hint").control(delete),
         ]));
         out
@@ -228,7 +241,7 @@ impl Settings {
                     stats::Dates::new(crate::i18n::current(lang.as_deref())).medium(at.date_naive())
                 }),
             };
-            let (id, this) = (d.id.clone(), d.this);
+            let (id, name, this) = (d.id.clone(), d.name.clone(), d.this);
             let end = (!this).then(|| {
                 button(SharedString::from(format!("friends-end-{id}")))
                     .custom(ghost(muted, cx))
@@ -236,10 +249,12 @@ impl Settings {
                     .label(t("nav.sign_out"))
                     .small()
                     .px(px(10.))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let id = id.clone();
-                        let shown = this.friends.shown;
-                        this.friends_do(|s| async move { s.end_device(&id).await }, shown, cx)
+                    .on_click(cx.listener(move |_, _, window, cx| {
+                        let tab = cx.entity().downgrade();
+                        let view = cx.new(|_| End { tab, id: id.clone(), new_code: false });
+                        let body = move || view.clone().into_any_element();
+                        let title = tf("friends.end_title", &[("name", &name)]);
+                        profile::dialog(title, 420., body, window, cx)
                     }))
             });
             one(glyph, d.name.clone(), when, end.map(|b| b.into_any_element()), cx)
@@ -303,6 +318,75 @@ impl Settings {
         let rows: Vec<_> = rows.collect();
         div().flex().flex_col().gap_2().children(rows)
     }
+}
+
+/// Signing another device out. The recovery code on one that is lost would still work, so the same
+/// step offers a new one.
+struct End {
+    tab: WeakEntity<Settings>,
+    id: String,
+    new_code: bool,
+}
+
+impl Render for End {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let muted = cx.theme().muted_foreground;
+        let set = cx.listener(|this, on: &bool, _, cx| {
+            this.new_code = *on;
+            cx.notify();
+        });
+        let flick =
+            rows::switch("friends-end-code", self.new_code, move |on, w, cx| set(&on, w, cx));
+        let new_code = div()
+            .flex()
+            .items_center()
+            .gap_4()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_sm().child(t("friends.end_new_code")))
+                    .child(
+                        div()
+                            .mt_1()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(t("friends.end_new_code_hint")),
+                    ),
+            )
+            .child(div().flex_none().child(flick));
+        div()
+            .flex()
+            .flex_col()
+            .gap_6()
+            .child(div().text_sm().text_color(muted).child(t("friends.end_desc")))
+            .child(new_code)
+            .child(dialog_footer(
+                t("nav.sign_out"),
+                false,
+                cx.listener(|this, _, window, cx| {
+                    let (id, new_code) = (this.id.clone(), this.new_code);
+                    let _ = this.tab.update(cx, |tab, cx| {
+                        let shown = tab.friends.shown || new_code;
+                        let end = |s: Arc<FriendsSession>| async move {
+                            s.end_device(&id, new_code).await
+                        };
+                        tab.friends_do(end, shown, cx)
+                    });
+                    window.close_dialog(cx);
+                }),
+            ))
+    }
+}
+
+/// Signing this device out, after a question.
+fn leave() -> Button {
+    rows::outline("friends-out", t("nav.sign_out"), |_, window, cx| {
+        let (title, desc) = (t("friends.sign_out_title"), t("friends.sign_out_desc"));
+        ask(title, desc, t("nav.sign_out"), "Logout03Icon", false, window, cx, |_, cx| {
+            act(cx, |s| async move { s.sign_out().await }, |(), _| {})
+        })
+    })
 }
 
 /// What Friends is and is not, as three plain facts, and the way to all of it.

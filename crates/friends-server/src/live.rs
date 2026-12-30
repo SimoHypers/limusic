@@ -345,41 +345,48 @@ pub async fn socket(app: Arc<App>, mut ws: WebSocket) {
 }
 
 type Joined = (String, String, mpsc::Receiver<Utf8Bytes>, u64);
+type Known = (Me, (Status, String), String);
+
+/// Whose key it is, with the session it belongs to. `None` only when nobody has it.
+fn look_up(app: &App, key: &str) -> rusqlite::Result<Option<Known>> {
+    let db = app.db();
+    let Some((person, session)) = store::session(&db, key)? else { return Ok(None) };
+    let _ = store::seen(&db, &person, &session, now_secs());
+    Ok(Some((store::me(&db, &person)?, store::mood(&db, &person)?, session)))
+}
 
 async fn join(app: &App, ws: &mut WebSocket, key: &str, idle: bool) -> Option<Joined> {
-    let who = {
-        let db = app.db();
-        store::session(&db, key).ok()?.and_then(|(person, session)| {
-            let _ = store::seen(&db, &person, &session, now_secs());
-            Some((store::me(&db, &person).ok()?, store::mood(&db, &person).ok()?, session))
-        })
-    };
-    let Some((me, mood, session)) = who else {
-        let _ = ws.send(Message::Text(text(&bye("signed_out", 0)))).await;
+    // Before the key: switched off means that nobody is told anything about theirs.
+    if app.live().online() >= app.cfg.max_online {
+        let _ = ws.send(Message::Text(text(&bye("full", 300)))).await;
         return None;
+    }
+    let (me, mood, session) = match look_up(app, key) {
+        Ok(Some(who)) => who,
+        Ok(None) => {
+            let _ = ws.send(Message::Text(text(&bye("signed_out", 0)))).await;
+            return None;
+        }
+        // Not a word: the app takes it for a lost connection and tries again.
+        Err(e) => {
+            eprintln!("database: {e}");
+            return None;
+        }
     };
     let person = me.id.clone();
     let (tx, rx) = mpsc::channel(QUEUE);
     let sock = {
         let mut live = app.live();
-        if live.online() >= app.cfg.max_online {
-            None
-        } else {
-            live.next += 1;
-            let id = live.next;
-            let p = live.people.entry(person.clone()).or_default();
-            if p.socks.len() >= SOCKETS {
-                p.socks.remove(0);
-            }
-            p.socks.push(Sock { id, session: session.clone(), idle, tx: tx.clone() });
-            p.left_at = None;
-            p.mood = mood;
-            Some(id)
+        live.next += 1;
+        let id = live.next;
+        let p = live.people.entry(person.clone()).or_default();
+        if p.socks.len() >= SOCKETS {
+            p.socks.remove(0);
         }
-    };
-    let Some(sock) = sock else {
-        let _ = ws.send(Message::Text(text(&bye("full", 300)))).await;
-        return None;
+        p.socks.push(Sock { id, session: session.clone(), idle, tx: tx.clone() });
+        p.left_at = None;
+        p.mood = mood;
+        id
     };
     // After the socket is on the list, so nothing that happens in between is missed. Whatever was
     // queued before it is in it too, and says the same.

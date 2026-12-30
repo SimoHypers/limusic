@@ -630,7 +630,7 @@ async fn a_restart_keeps_friends_and_forgets_songs() {
     std::fs::create_dir(&dir).unwrap();
     let path = dir.join("f.db").to_string_lossy().into_owned();
     let (key, copy) = {
-        let s = server_on(store::open(&path).unwrap(), 100).await;
+        let s = server_on(store::create(&path).unwrap(), 100).await;
         let (sam, maya) = (s.person("Sam").await, s.person("Maya").await);
         maya.befriend(&sam).await;
         maya.send(&sam, json!({ "kind": "song", "track": track(A) })).await;
@@ -713,6 +713,43 @@ async fn full_unknown_messages_and_the_yearly_sweep() {
         sam.ask(Method::GET, "/v1/me/devices", Value::Null).await.0,
         StatusCode::UNAUTHORIZED
     );
+}
+
+/// An app that hears `signed_out` forgets its key, so nothing but a key nobody has may cause it.
+#[tokio::test]
+async fn a_server_in_trouble_signs_nobody_out() {
+    let empty = || store::init(rusqlite::Connection::open_in_memory().unwrap()).unwrap();
+    // Switched off, and on a database that knows nobody.
+    let s = server_on(empty(), 0).await;
+    let said = s.sock("a key from the right database").await.next().await;
+    assert!(matches!(said, ServerMessage::Bye { reason, .. } if reason == "full"));
+
+    let s = server_on(empty(), 100).await;
+    let sam = s.person("Sam").await;
+    s.app.db().execute_batch("ALTER TABLE people RENAME COLUMN note TO broken").unwrap();
+    let mut at_sam = s.sock(&sam.key).await;
+    let end = tokio::time::timeout(Duration::from_secs(3), at_sam.0.next()).await.unwrap();
+    assert!(!matches!(end, Some(Ok(Message::Text(_)))), "not a word: {end:?}");
+    s.app.db().execute_batch("ALTER TABLE people RENAME COLUMN broken TO note").unwrap();
+    sam.come().await;
+}
+
+#[test]
+fn the_server_starts_on_no_database_but_its_own() {
+    let dir = std::env::temp_dir().join(format!("limusic-friends-{}", store::new_id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("f.db").to_string_lossy().into_owned();
+    assert!(store::open(&path).is_err());
+    assert!(!dir.join("f.db").exists(), "and leaves no empty one behind");
+    std::fs::write(&path, "").unwrap();
+    assert!(store::open(&path).is_err());
+    let mut made = store::create(&path).unwrap();
+    store::new_person(&mut made, "Sam", &Face::default(), "PC", now_secs()).unwrap();
+    for again in [store::create(&path).unwrap(), store::open(&path).unwrap()] {
+        let n: i64 = again.query_row("SELECT COUNT(*) FROM people", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[tokio::test]

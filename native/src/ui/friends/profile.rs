@@ -18,7 +18,7 @@ use super::{add, model, picture, round, tint, toast, words};
 use crate::i18n::t;
 
 /// A Friends dialog: its title, and `body` 24 px in from every edge.
-pub(super) fn dialog(
+pub(in crate::ui) fn dialog(
     title: String,
     w: f32,
     body: impl Fn() -> AnyElement + 'static,

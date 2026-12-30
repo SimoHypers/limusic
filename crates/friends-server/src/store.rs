@@ -3,7 +3,7 @@
 
 use friends_protocol::{Blocked, Device, Face, Friend, Item, ItemKind, Link, Me, Status, Track};
 use rand::Rng;
-use rusqlite::{params, Connection, OptionalExtension, Result, Row};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Result, Row};
 use sha2::{Digest, Sha256};
 
 pub const DAY: i64 = 86_400;
@@ -100,7 +100,24 @@ ALTER TABLE people ADD COLUMN note TEXT NOT NULL DEFAULT '';
 "#,
 ];
 
-pub fn open(path: &str) -> Result<Connection> {
+/// The database that is there. Never a new one by itself: a server on an empty file knows nobody, and
+/// would sign every app out within seconds.
+pub fn open(path: &str) -> std::result::Result<Connection, String> {
+    let make = "for the first start ever, make one: limusic-friends admin new";
+    let flags = OpenFlags::default() & !OpenFlags::SQLITE_OPEN_CREATE;
+    let conn = Connection::open_with_flags(path, flags)
+        .map_err(|e| format!("no database at {path} ({e}). {make}"))?;
+    let version: i64 = conn
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .map_err(|e| format!("{path}: {e}"))?;
+    if version == 0 {
+        return Err(format!("{path} is empty. {make}"));
+    }
+    init(conn).map_err(|e| format!("{path}: {e}"))
+}
+
+/// The first one. A database that is there already is opened and stays as it is.
+pub fn create(path: &str) -> Result<Connection> {
     init(Connection::open(path)?)
 }
 

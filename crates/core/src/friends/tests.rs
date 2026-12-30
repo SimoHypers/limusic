@@ -187,7 +187,7 @@ fn the_cache_has_friends_and_no_songs() {
     {
         let s = session(dir.path(), nowhere);
         assert_eq!(s.view().phase, Phase::Off);
-        s.lock().account = Some(Account { key: "k".into(), recovery: None });
+        s.lock().account = Some(Account { key: "k".into(), ..Account::default() });
         s.db.set_setting(SETTING, r#"{"key":"k"}"#);
         let maya =
             Friend { id: "m".into(), name: "Maya".into(), now: song.clone(), ..Friend::default() };
@@ -239,13 +239,13 @@ fn an_answer_for_a_profile_that_left_is_dropped() {
     crate::rt::block_on(async {
         let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let s = session(dir.path(), &format!("http://{}", server.local_addr().unwrap()));
-        s.lock().account = Some(Account { key: "old".into(), recovery: None });
+        s.lock().account = Some(Account { key: "old".into(), ..Account::default() });
         let asks = s.clone();
         let answer = crate::rt::spawn(async move { asks.new_recovery().await });
         let (mut c, _) = server.accept().await.unwrap();
         c.read(&mut [0; 1024]).await.unwrap();
         s.forget_account(false);
-        s.lock().account = Some(Account { key: "new".into(), recovery: None });
+        s.lock().account = Some(Account { key: "new".into(), ..Account::default() });
         let said = b"HTTP/1.1 200 OK\r\ncontent-length: 18\r\n\r\n{\"recovery\":\"OLD\"}";
         c.write_all(said).await.unwrap();
         assert_eq!(answer.await.unwrap().unwrap_err(), "signed_out");
@@ -253,8 +253,136 @@ fn an_answer_for_a_profile_that_left_is_dropped() {
     });
 }
 
+/// A server of one answer at a time: what came in, and what to say to it.
+struct Fake(tokio::net::TcpListener);
+
+impl Fake {
+    async fn new() -> Fake {
+        Fake(tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap())
+    }
+    fn url(&self) -> String {
+        format!("http://{}", self.0.local_addr().unwrap())
+    }
+    async fn accept(&self) -> tokio::net::TcpStream {
+        let next = tokio::time::timeout(Duration::from_secs(30), self.0.accept()).await;
+        next.expect("nobody came").unwrap().0
+    }
+    /// The next connection is a request: its text, once it was answered.
+    async fn http(&self, status: &str, json: &str) -> String {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let mut c = self.accept().await;
+        let mut got = String::new();
+        let whole = |s: &str| {
+            let Some((head, body)) = s.split_once("\r\n\r\n") else { return false };
+            let len = head.lines().find_map(|l| {
+                let (k, v) = l.split_once(':')?;
+                k.eq_ignore_ascii_case("content-length").then(|| v.trim().parse().ok())?
+            });
+            body.len() >= len.unwrap_or(0)
+        };
+        while !whole(&got) {
+            let mut buf = [0; 4096];
+            let n = c.read(&mut buf).await.unwrap();
+            assert!(n > 0, "cut off: {got}");
+            got += std::str::from_utf8(&buf[..n]).unwrap();
+        }
+        let head = format!("HTTP/1.1 {status}\r\nconnection: close\r\ncontent-length: {}", json.len());
+        c.write_all(format!("{head}\r\n\r\n{json}").as_bytes()).await.unwrap();
+        got
+    }
+    /// The next connection is an app's socket: the key it says, and the socket.
+    async fn ws(&self) -> (String, tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>) {
+        let mut ws = tokio_tungstenite::accept_async(self.accept().await).await.unwrap();
+        let hello = ws.next().await.unwrap().unwrap();
+        match serde_json::from_str(hello.to_text().unwrap()).unwrap() {
+            ClientMessage::Hello { key, .. } => (key, ws),
+            m => panic!("{m:?}"),
+        }
+    }
+}
+
+async fn until(what: &str, f: impl Fn() -> bool) {
+    for _ in 0..200 {
+        if f() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("never: {what}");
+}
+
+fn say(m: &ServerMessage) -> Message {
+    Message::Text(serde_json::to_string(m).unwrap())
+}
+
+const SAM: &str = r#"{"key":"fresh","me":{"id":"s","name":"Sam","sharing":true}}"#;
+
+/// The server signs this device out, by mistake or not: the way back in stays until the user signs
+/// out themselves.
+#[test]
+fn signed_out_by_the_server_keeps_the_recovery_code() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::rt::block_on(async {
+        let server = Fake::new().await;
+        let row = r#"{"key":"old","recovery":"K7QM"}"#;
+        Db::open(&dir.path().join("t.db")).unwrap().set_setting(SETTING, row);
+        let s = session(dir.path(), &server.url());
+        let (key, mut ws) = server.ws().await;
+        assert_eq!(key, "old");
+        let bye = ServerMessage::Bye { reason: "signed_out".into(), retry_after_s: 0 };
+        ws.send(say(&bye)).await.unwrap();
+        until("signed out", || s.view().signed_out).await;
+        let v = s.view();
+        assert_eq!((v.phase, v.way_back, s.signed_in()), (Phase::Off, true, false));
+
+        // Still there after a restart, and after a server that knows nobody.
+        let s = session(dir.path(), &server.url());
+        assert!(s.view().signed_out && s.view().way_back && !s.signed_in());
+        assert_eq!(s.recovery().as_deref(), Some("K7QM"));
+        let no = r#"{"error":"gone"}"#;
+        let (back, _) = tokio::join!(s.come_back(), server.http("404 Not Found", no));
+        assert_eq!(back.unwrap_err(), "no_way_back");
+        assert_eq!(s.recovery().as_deref(), Some("K7QM"));
+
+        let (back, asked) = tokio::join!(s.come_back(), server.http("200 OK", SAM));
+        back.unwrap();
+        assert!(asked.starts_with("POST /v1/recover") && asked.contains("K7QM"), "{asked}");
+        assert!(s.signed_in() && !s.view().signed_out);
+        assert_eq!(s.view().me.name, "Sam");
+        assert_eq!(server.ws().await.0, "fresh");
+
+        // The user's own sign-out takes the code along, also when the server did the rest already.
+        s.forget_account(true);
+        assert!(s.db.get_setting(SETTING).unwrap().contains("K7QM"));
+        s.sign_out().await.unwrap();
+        assert!(!s.view().way_back && s.recovery().is_none());
+        assert_eq!(s.db.get_setting(SETTING), None);
+    });
+}
+
+/// Two computers on one key are one to the server: a restored backup gets a key of its own first.
+#[test]
+fn a_restored_backup_asks_for_its_own_key() {
+    let row = r#"{"key":"theirs","recovery":"K7QM"}"#;
+    assert_eq!(restored(row, Some(row)), row, "our own backup, back on this computer");
+    let bare = r#"{"key":"theirs"}"#;
+    assert_eq!(restored(bare, None), bare, "no code to ask with");
+    let dir = tempfile::tempdir().unwrap();
+    crate::rt::block_on(async {
+        let server = Fake::new().await;
+        let db = Db::open(&dir.path().join("t.db")).unwrap();
+        db.set_setting(SETTING, &restored(row, None));
+        let s = session(dir.path(), &server.url());
+        assert!(server.http("200 OK", SAM).await.contains("K7QM"));
+        assert_eq!(server.ws().await.0, "fresh");
+        let kept: Account = serde_json::from_str(&s.db.get_setting(SETTING).unwrap()).unwrap();
+        assert_eq!((kept.key.as_str(), kept.copied), ("fresh", false));
+        assert_eq!(kept.recovery.as_deref(), Some("K7QM"));
+    });
+}
+
 /// Two desktops and a real server on this machine:
-/// `PORT=8092 DB_PATH=/tmp/f.db limusic-friends`, then
+/// `export PORT=8092 DB_PATH=/tmp/f.db; limusic-friends admin new && limusic-friends`, then
 /// `LIMUSIC_FRIENDS_SERVER=http://127.0.0.1:8092 cargo test -p limusic-core --lib friends -- --ignored`.
 #[test]
 #[ignore]

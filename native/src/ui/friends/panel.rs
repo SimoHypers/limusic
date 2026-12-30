@@ -21,7 +21,7 @@ use super::super::widgets::{button, ghost, icon, icon_button};
 use super::super::{bell, cards, hover, motion, nav, skeleton, stats, topbar, Panels};
 use super::card::{self, dates, how, last_played, line_up, played};
 use super::status::worn;
-use super::{add, body, dismiss, face, fine, listen_with, model, profile, song_of, Face};
+use super::{add, body, come_back, dismiss, face, fine, listen_with, model, profile, song_of, Face};
 use crate::i18n::{t, tf};
 use crate::theme;
 
@@ -71,16 +71,17 @@ pub(in crate::ui) fn add_button(cx: &App) -> Option<AnyElement> {
 
 impl Render for Panel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (phase, signed_out, friends, waiting) = {
+        let (phase, out, back, friends, waiting) = {
             let m = model(cx);
             let m = m.read(cx);
-            (m.view.phase, m.view.signed_out, m.view.friends.clone(), m.waiting())
+            let v = &m.view;
+            (v.phase, v.signed_out, v.way_back, v.friends.clone(), m.waiting())
         };
         let middle = |el: AnyElement| {
             div().size_full().p_6().flex().flex_col().items_center().justify_center().child(el)
         };
         if phase == Phase::Off {
-            return middle(intro(signed_out, cx)).into_any_element();
+            return middle(intro(out, back, cx)).into_any_element();
         }
         if friends.is_empty() && phase != Phase::Connecting {
             return middle(empty(note(phase, cx), cx)).into_any_element();
@@ -539,8 +540,9 @@ fn empty(note: Option<Div>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// Before there is a profile: three faces as they will stand there, what this is, and the way in.
-fn intro(signed_out: bool, cx: &App) -> AnyElement {
+/// Before there is a profile, or after the server signed this device out (`back`: the recovery code is
+/// still here): three faces as they will stand there, what this is, and the way in.
+fn intro(signed_out: bool, back: bool, cx: &App) -> AnyElement {
     // Not people of anybody's: nothing to translate, and nothing to load.
     let song = Song {
         track: Track {
@@ -567,7 +569,13 @@ fn intro(signed_out: bool, cx: &App) -> AnyElement {
         worn(&f, 32., base, cx)
     });
     let muted = cx.theme().muted_foreground;
-    let said = if signed_out { "friends.signed_out_note" } else { "friends.intro_text" };
+    let said = match (back, signed_out) {
+        (true, _) => "friends.signed_out_back",
+        (_, true) => "friends.signed_out_note",
+        _ => "friends.intro_text",
+    };
+    let start = wide("friends-start", "friends.start");
+    let start = if back { start.custom(ghost(muted, cx)) } else { start.primary() };
     div()
         .w(px(WORDS))
         .flex()
@@ -582,11 +590,12 @@ fn intro(signed_out: bool, cx: &App) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(
-                    wide("friends-start", "friends.start")
+                .children(back.then(|| {
+                    wide("friends-back", "friends.sign_in_again")
                         .primary()
-                        .on_click(|_, window, cx| profile::open_setup(None, window, cx)),
-                )
+                        .on_click(|_, _, cx| come_back(cx))
+                }))
+                .child(start.on_click(|_, window, cx| profile::open_setup(None, window, cx)))
                 .child(
                     wide("friends-have", "friends.have_profile")
                         .custom(ghost(muted, cx))

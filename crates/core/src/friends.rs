@@ -58,13 +58,30 @@ const SILENCE: Duration = Duration::from_secs(110);
 /// What a request failed with: a code from the server, `offline`, or `internal`.
 pub type Res<T> = Result<T, String>;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Account {
+    /// Empty once the server signed this device out: what is left is the way back in.
+    #[serde(default)]
     key: String,
     /// Shown again in the profile window. A device signed in with a code has none until it asks
     /// for a new one.
     #[serde(default)]
     recovery: Option<String>,
+    /// Out of a backup, so the key is another device's too ([`FriendsSession::own_key`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    copied: bool,
+}
+
+/// The [`SETTING`] row of a backup as it is restored here, over the row that is here now.
+pub(crate) fn restored(row: &str, here: Option<&str>) -> String {
+    let read = |s: &str| serde_json::from_str::<Account>(s).ok();
+    match read(row) {
+        // Without the code there is no other key to be had, and our own needs none.
+        Some(a) if a.recovery.is_some() && here.and_then(read).is_none_or(|h| h.key != a.key) => {
+            serde_json::to_string(&Account { copied: true, ..a }).unwrap_or_default()
+        }
+        _ => row.into(),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -95,8 +112,11 @@ pub struct View {
     pub asked: HashMap<String, i64>,
     /// How many of `items` are new since the user last looked.
     pub unseen: usize,
-    /// This device was signed out from another one, or the profile is gone.
+    /// The server does not know this device any more: signed out from another one, or the profile is
+    /// gone, or the server made a mistake.
     pub signed_out: bool,
+    /// The recovery code is still here: [`FriendsSession::come_back`].
+    pub way_back: bool,
 }
 
 impl View {
@@ -262,6 +282,8 @@ enum End {
 #[derive(Default)]
 struct Inner {
     account: Option<Account>,
+    /// The recovery code of the profile the server signed this device out of.
+    back: Option<String>,
     view: View,
     presence: Presence,
     out: Option<mpsc::UnboundedSender<ClientMessage>>,
@@ -329,7 +351,13 @@ impl FriendsSession {
     fn on(app: App, db: Arc<Db>, data_dir: &std::path::Path, server: String) -> Arc<Self> {
         let account: Option<Account> =
             db.get_setting(SETTING).and_then(|s| serde_json::from_str(&s).ok());
-        let mut inner = Inner { account, ..Inner::default() };
+        let (account, back) = match account {
+            Some(a) if a.key.is_empty() => (None, a.recovery),
+            a => (a, None),
+        };
+        let mut inner = Inner { account, back, ..Inner::default() };
+        inner.view.way_back = inner.back.is_some();
+        inner.view.signed_out = inner.view.way_back;
         inner.presence.private = db.private_session();
         inner.seen = db.get_setting(SEEN).and_then(|s| s.parse().ok()).unwrap_or(0);
         if inner.account.is_some() {
@@ -375,7 +403,8 @@ impl FriendsSession {
     }
 
     pub fn recovery(&self) -> Option<String> {
-        self.lock().account.as_ref()?.recovery.clone()
+        let i = self.lock();
+        i.account.as_ref().and_then(|a| a.recovery.clone()).or_else(|| i.back.clone())
     }
 
     fn emit(&self) {
@@ -462,6 +491,7 @@ impl FriendsSession {
     async fn run(self: Arc<Self>, gen: u64) {
         let mut fails = 0;
         loop {
+            self.own_key().await;
             let Some(key) = self.lock().account.as_ref().map(|a| a.key.clone()) else { return };
             let url = self.server.replacen("http", "ws", 1) + "/ws";
             // shortcut: straight to the server even with a proxy set, as Listen Together does.
@@ -503,6 +533,32 @@ impl FriendsSession {
                 return;
             }
         }
+    }
+
+    /// A backup carries the key of the device it was made on. Two devices on one key are one to the
+    /// server, and signing out on the old one would end this one too: ask for a key of our own first.
+    /// Out of reach, the copied one works for now and this is asked again at the next connection.
+    async fn own_key(&self) {
+        let code = {
+            let i = self.lock();
+            i.account.as_ref().filter(|a| a.copied).and_then(|a| a.recovery.clone())
+        };
+        let Some(code) = code else { return };
+        let c = Code { code, device: Some(device_name().into()) };
+        let key = match self.get::<SignedIn>(Method::POST, "/v1/recover", c).await {
+            Ok(s) => Some(s.key),
+            // The code is an old one: the copied key is what there is.
+            Err(e) if e == "gone" => None,
+            Err(_) => return,
+        };
+        let row = {
+            let mut i = self.lock();
+            let Some(a) = &mut i.account else { return };
+            a.copied = false;
+            a.key = key.unwrap_or_else(|| a.key.clone());
+            serde_json::to_string(a).unwrap_or_default()
+        };
+        self.db.set_setting(SETTING, &row);
     }
 
     /// One socket, until it ends. Whether it ever got as far as `state` comes with how it ended.
@@ -729,11 +785,13 @@ impl FriendsSession {
     // --- The profile --------------------------------------------------------------------------
 
     fn sign_in(self: &Arc<Self>, s: SignedIn, recovery: Option<String>) {
-        let account = Account { key: s.key, recovery: s.recovery.or(recovery) };
+        let account =
+            Account { key: s.key, recovery: s.recovery.or(recovery), ..Account::default() };
         self.db.set_setting(SETTING, &serde_json::to_string(&account).unwrap_or_default());
         self.db.set_setting(SEEN, "0");
         self.change(true, |i| {
             i.account = Some(account);
+            i.back = None;
             i.seen = 0;
             i.gone.clear();
             i.view = View { phase: Phase::Connecting, me: s.me, ..View::default() };
@@ -770,6 +828,14 @@ impl FriendsSession {
         let s: SignedIn = self.get(Method::POST, "/v1/recover", c).await?;
         self.sign_in(s, Some(clean_code(code)));
         Ok(())
+    }
+
+    /// Back in after the server signed this device out. The code stays whatever the answer is: one
+    /// that is on the wrong database knows nobody.
+    pub async fn come_back(self: &Arc<Self>) -> Res<()> {
+        let code = self.lock().back.clone().ok_or("signed_out")?;
+        let done = self.recover(&code).await;
+        done.map_err(|e| if e == "gone" { "no_way_back".into() } else { e })
     }
 
     /// Into the profile of another device, with the code it shows.
@@ -841,7 +907,12 @@ impl FriendsSession {
         self.get(Method::GET, "/v1/me/devices", ()).await
     }
 
-    pub async fn end_device(&self, id: &str) -> Res<()> {
+    /// Sign another device out. `new_code` for one that is lost: the recovery code on it would still
+    /// work, so there is a new one before it hears anything.
+    pub async fn end_device(&self, id: &str, new_code: bool) -> Res<()> {
+        if new_code {
+            self.new_recovery().await?;
+        }
         self.call(Method::DELETE, &format!("/v1/me/devices/{id}"), ()).await
     }
 
@@ -869,9 +940,14 @@ impl FriendsSession {
 
     /// Sign this device out. The profile stays, for the others and for the recovery code.
     pub async fn sign_out(&self) -> Res<()> {
+        // The server did that already: what is left to forget is the code.
+        if !self.signed_in() {
+            self.forget_account(false);
+            return Ok(());
+        }
         let mine = self.devices().await?.into_iter().find(|d| d.this);
         if let Some(d) = mine {
-            self.end_device(&d.id).await?;
+            self.end_device(&d.id, false).await?;
         }
         self.forget_account(false);
         Ok(())
@@ -884,16 +960,26 @@ impl FriendsSession {
         Ok(())
     }
 
+    /// The profile leaves this computer. `signed_out`: it was the server that said so, and not the user.
+    /// The recovery code stays then. It may be a mistake, or another device's doing, and the code can be
+    /// the only way back into the profile.
     fn forget_account(&self, signed_out: bool) {
         self.gen.fetch_add(1, Ordering::SeqCst);
-        for key in KEYS {
-            self.db.delete_setting(key);
+        let back = self.lock().account.take().and_then(|a| a.recovery).filter(|_| signed_out);
+        match back.clone() {
+            Some(code) => {
+                let left = Account { recovery: Some(code), ..Account::default() };
+                self.db.set_setting(SETTING, &serde_json::to_string(&left).unwrap_or_default());
+            }
+            None => self.db.delete_setting(SETTING),
         }
+        self.db.delete_setting(CACHE);
+        self.db.delete_setting(SEEN);
         let _ = std::fs::remove_dir_all(&self.photos);
         self.change(false, |i| {
-            i.account = None;
             i.gone.clear();
-            i.view = View { signed_out, ..View::default() };
+            i.view = View { signed_out, way_back: back.is_some(), ..View::default() };
+            i.back = back;
         });
     }
 

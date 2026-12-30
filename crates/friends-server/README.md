@@ -4,7 +4,8 @@ The server behind Friends in the app: who is friends with whom, what they play r
 songs they send each other. The app works without it.
 
 ```bash
-cargo run -p friends-server --bin limusic-friends            # http://127.0.0.1:8082, ./friends.db
+cargo run -p friends-server --bin limusic-friends -- admin new   # once: makes ./friends.db
+cargo run -p friends-server --bin limusic-friends            # http://127.0.0.1:8082
 cargo run -p friends-server --example bots -- <your code>    # five friends to try it with
 cargo test -p friends-protocol -p friends-server
 ```
@@ -23,3 +24,6 @@ limits. **What is nowhere:** YouTube accounts, email addresses, a listening hist
 
 The messages are in `crates/friends-protocol`. A released app speaks them for as long as someone
 runs it: add a field or a type, never change one.
+
+An app that hears `signed_out` forgets its key. So the server says it only about a key nobody has: not when it is
+full or switched off (`MAX_ONLINE=0`), not after a database error, and it does not start without its database.

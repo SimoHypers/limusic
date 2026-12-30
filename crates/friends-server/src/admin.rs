@@ -5,7 +5,8 @@ use rusqlite::{Connection, Result};
 
 use crate::{now_secs, store, Config};
 
-pub const USAGE: &str = "usage: limusic-friends [admin stats|reports|photo <id> <file>|clear <id>|delete <id>|backup <file>|wipe --yes]
+pub const USAGE: &str = "usage: limusic-friends [admin new|stats|reports|photo <id> <file>|clear <id>|delete <id>|backup <file>|wipe --yes]
+  new            make the database, before the first start ever
   stats          totals
   reports        names and pictures people reported, newest first
   photo          write someone's picture to a file, to look at a report
@@ -16,8 +17,11 @@ pub const USAGE: &str = "usage: limusic-friends [admin stats|reports|photo <id> 
 Friends' apps show a change made here the next time they connect.";
 
 pub fn run(cfg: &Config, args: &[String]) -> std::result::Result<(), String> {
-    let conn = store::open(&cfg.db_path).map_err(|e| e.to_string())?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    if args == ["new"] {
+        return store::create(&cfg.db_path).map(|_| println!("done")).map_err(|e| e.to_string());
+    }
+    let conn = store::open(&cfg.db_path)?;
     act(&conn, &args).map_err(|e| e.to_string())?.map(|out| print!("{out}")).ok_or(USAGE.into())
 }
 
