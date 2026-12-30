@@ -61,7 +61,7 @@ the pinned crate.
 | A setting of the native app's own (a `native_` key) | Named in core's `backup::NATIVE_KEYS` when it is a preference a backup should carry, `NATIVE_INTERNAL_KEYS` when it is where the app got to or a cache; a test fails on one in neither (D97) |
 | Lyrics anywhere new | `LyricsView`, made for its `Place` (`new`, `preview`, `mini`), never a second list of lines (D186) |
 | When a lyric is sung | `late(ly, pb, cx)` in `ui/lyrics.rs` off the song's time: the song's own nudge and the one for every song (D187) |
-| Which lines are being sung | `voices::sung_at`: more than one when singers overlap, each until its last word ends (D214) |
+| Which lines are being sung | `voices::sung_at`: more than one when singers overlap, each until its last word ends (D215) |
 | Translated lyrics | `NowLyrics::translate` asks, `LyricLine::translation` is drawn; lit with the singing by `spread`; settings in `settings/translate.rs`, and `translate::again(cx)` after changing one (D185) |
 | A lyric setting (`LyricsSourcesSettings`, whole lines, the cover line's reading) | How lyrics draw: a field of `lyrics::Prefs`, set with `cx.set_global` so every lyrics view and the cover line follow, its control a row of `lyrics::Look`, the one panel the footer's display popover and Settings › Playback both show (D151); the player's layout (the cover line on or off): `Panels`. The sources list is `settings/sources.rs`. `EnhancedLyricsSettings` is `Look` too |
 | Something the listener should learn of later (a release, an update, a reviewer's note) | A notice in the bell (`bell.rs`): an `Item` kept on disk, or an `Entry` drawn from state another module keeps; never a YouTube request of its own (D88) |
@@ -142,6 +142,8 @@ the pinned crate.
 | Starting or queueing songs from a page with a picture | `queue::remember_art(name, picture, cx)` beside `play_tracks`, `play_next` or `add_to_queue`, with the name it passes as `source_name` or `from` (D64) |
 | A repeat button | `bar::repeat_step(&repeat)`: icon, next mode, label (D64) |
 | A player bar control | Grouped by kind (D72): a mode that stays on is `bar::mode` (primary + dot), a view it opens is `bar::view_chip` in the views' well, anything with an app-wide key wraps in `bar::hint(id, label, Some(keys), el)` (the kit's key chip in the tooltip) |
+| A person in a Listen Together room | `face::face(&face, name, side)`, a circle at any size; who added a queued song is `together::adder(song, cx)`, None outside a room (D213) |
+| A bundled picture drawn small (128 px in a 14 px box) | Shrink it to the box once and keep it with `covers::bake` under a `Key::Baked` of its own (`face::pic`): the GPU's own shrinking is rough past half the size |
 | A setting of the sound the listener shapes by hand (the equalizer) | A dialog from the ⋮ menu, ticked while on, like the effects (D72). Its graph is `equalizer/graph.rs` for the sums (tested without a window) and one canvas in `equalizer.rs` that takes the mouse, the wheel and a finger; the change is heard while it is made: `AppState::set_equalizer(eq, false)` during a drag, one call in flight at a time, `true` at its end (D150) |
 | Something that runs for a while and ends by itself (the sleep timer) | Its entry is in the ⋮ menu, ticked while it runs, and the bar shows a pill only then (`sleep::pill`), over the song's length and out of the flow; its panel is one view (`sleep::Panel`), in a dialog from the menu and in a popover from the pill (D145) |
 | The sidebar's width in a page's sums (240 before D73) | `sidebar::width(window)`, or `sidebar::width_in(w)` from a window width: 64 on the rail (D73) |
@@ -699,6 +701,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   activation calls `window.refresh()`, so a view that reads `window.is_window_active()` in render
   and stops scheduling ticks when it is false needs no focus listener. A probe window never has
   focus, so a probe that measures such an animation forces it on (Home's light, 2026-12-10).
+- **Resume video on window visibility, even without focus.** A Wayland workspace can come back
+  without activating the window. Bind the observers on each main window, since the picture
+  survives a trip to the tray (`video::watch_window`).
 - **A view that ticks under the page costs the shell's redraw per tick, not its own paint.** Home's
   light at ten ticks a second measured about 42M user instructions a second over a still page,
   about 4M a tick, nearly all of it the shell re-rendering above it (D23). Keep such ticks rare and

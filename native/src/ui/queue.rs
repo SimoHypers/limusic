@@ -874,8 +874,11 @@ impl QueueList {
                 let from = |n: &str| tf("player.from_source", &[("name", n)]);
                 let (title, sub, name) = match block(&q.items[i]) {
                     Block::Added(Some(n)) => (t("player.up_next"), Some(from(n)), Some(n)),
+                    // In a room each row says who added it.
                     Block::Added(None) => {
-                        (t("player.up_next"), Some(t("player.added_by_you")), None)
+                        let room = super::together::model(cx).read(cx).in_room();
+                        let by = if room { "player.added_by_room" } else { "player.added_by_you" };
+                        (t("player.up_next"), Some(t(by)), None)
                     }
                     Block::Own => {
                         let n = q.source_name.as_deref();

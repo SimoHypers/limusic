@@ -739,9 +739,11 @@ buttons) or by a later sibling (the flash, fullscreen's way out); a per-frame up
 notifies a view in a page or the stage. A room or glow change during a video rides a video frame.
 Theater mode, when it comes, hosts the picture through `full_at` (the shell decides which box).
 Unverified: VA-API zero-copy on Intel/AMD (only NVDEC here), Windows and macOS beyond a
-cross-target `cargo check` of the player crate, a minimized window on X11, Windows and macOS (a
-frame arriving with nothing painted for a second stops the decoding; Wayland stops painting a
-hidden window, the others may not), crossfade decks with two videos.
+cross-target `cargo check` of the player crate, a minimized window on X11, Windows and macOS,
+crossfade decks with two videos.
+**Refined (2026-12-30, #1038):** the window's visibility drives the decoding (`video::watch_window`):
+hidden stops it at once, visible starts it without waiting for a paint, focus alone changes nothing. A
+frame arriving with nothing painted for a second still stops it, for a compositor that never says hidden.
 
 ### D45. A browse grid is one route, `Page::Grid { id, params, title }`; mood tiles move in their hover copy (2026-12-04, Search typeahead, recents, Moods & Genres)
 
@@ -3970,7 +3972,27 @@ sold with it would need the service's permission first.
 **Binds:** what decides is `limusic_core::offtopic`, tested without a player; `AppState::skip_offtopic` only moves it. A seek by the listener
 goes through `user_seek`, which is how it knows one.
 
-### D214. Every line being sung is lit, however many there are (2026-12-31, #926)
+### D213. A room shows who is in it and who added what, and a face is never uploaded (2026-12-30, maintainer's ask)
+**Decision:** everyone in a Listen Together room has a face, drawn by `face::face`: a cover from their own music, or one of 23 bundled
+pictures, or their first letter, the last two on one of eight colours. In the queue it sits on the cover of each song they added, with their
+name before the artist.
+- **No picture is uploaded.** A face is a few words in the room's messages (`listen_protocol::Face`): a colour's number, a bundled picture's
+  name, or the address of a cover on Google's image hosts, the rule song covers already have. So the server stores nothing and there is nothing
+  to moderate that a song could not already show. A name this build does not have draws as the letter.
+- **The pictures are Fluent Emoji** (MIT): animals, and things of music. Characters out of anime, films or games belong to somebody, and an
+  app people install cannot carry them.
+- **Nobody has to pick:** without a choice the letter takes its colour from the name, so a room is not a column of grey circles. Picking is a
+  page of the room's own dialog, from the face beside the name, before or during a room, and is worn at once.
+- **The name is on the row, the face on the cover.** The queue's column has about 115 px for text: a pill after the title, as in the Tauri app,
+  took the title's place. The songs of the list the host started with have nobody. Outside a room nothing of it shows.
+- **A song keeps the face of who added it after they left**, for as long as the room lasts.
+- **The list is who is here.** Leaving, closing the app included, takes a name out at once; a dropped connection reads "Reconnecting…" and is
+  not counted, until the server gives the place up after two minutes and says so. Two of the same name are told apart by the server ("Ann 2"),
+  since songs name who added them.
+**Binds:** whatever shows a person of a room uses `face::face` and `together::adder`. A bundled picture is never renamed: other people's apps
+know it by its name.
+
+### D215. Every line being sung is lit, however many there are (2026-12-31, #926)
 **Decision:** a line stays lit, sweeping, until its last word ends, whoever sings it and whatever started meanwhile. The last line to start
 also stays lit until the next one does, as before. Before, only the newest line was: the first of two singers went dark the moment the
 second came in, unless the overlap was written as background vocals.

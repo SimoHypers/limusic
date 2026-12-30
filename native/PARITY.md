@@ -604,6 +604,10 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Room links from outside (`limusic://listen/...`), an invite page's Open in Limusic: the Windows
       setup and the .deb and .rpm register them, as the macOS bundle did; an AppImage has them once a
       launcher tool adds it to the menu, as in the Tauri app
+- [x] Who added each song in the room's queue, with the names of the Tauri app's pills and, past it,
+      a face for everyone: bundled pictures, their own covers or a colour (D213)
+- [x] The list of people is who is here: closing the app leaves the room, and the server says when a
+      dropped connection's place is given up
 
 ### Spotify import
 

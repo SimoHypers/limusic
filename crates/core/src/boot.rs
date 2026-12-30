@@ -200,8 +200,14 @@ pub fn build(
     let lt_url = db.get_setting("lt_server_url").unwrap_or_default();
     let lt_auto_admit = db.get_setting("lt_auto_admit").as_deref() == Some("1");
     let lt_allow_guests = db.get_setting("lt_guest_control").as_deref() == Some("1");
-    let (lt, lt_sync_rx) =
-        listentogether::LtSession::new(front.clone(), lt_url, lt_auto_admit, lt_allow_guests);
+    let lt_face = db.get_setting(listentogether::FACE_KEY).unwrap_or_default();
+    let (lt, lt_sync_rx) = listentogether::LtSession::new(
+        front.clone(),
+        lt_url,
+        lt_auto_admit,
+        lt_allow_guests,
+        serde_json::from_str(&lt_face).unwrap_or_default(),
+    );
     // Device link: opens a socket only once the user has linked a device.
     let (link, link_rx) = devicelink::LinkSession::new(front.clone(), db.clone());
 
@@ -634,7 +640,14 @@ pub(crate) mod tests {
             db.clone(),
             app.clone(),
             Arc::new(crate::orchestrator::tests::orchestrator()),
-            listentogether::LtSession::new(app.clone(), String::new(), false, false).0,
+            listentogether::LtSession::new(
+                app.clone(),
+                String::new(),
+                false,
+                false,
+                Default::default(),
+            )
+            .0,
             devicelink::LinkSession::new(app.clone(), db).0,
             dir.clone(),
             dir,
