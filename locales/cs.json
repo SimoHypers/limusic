@@ -103,19 +103,30 @@
 		"shuffle_all": "Přehrát vše náhodně",
 		"play_all": "Přehrát vše",
 		"top_result": "Nejlepší výsledek",
-		"all_results_for": "Všechny výsledky pro „{query}“"
+		"all_results_for": "Všechny výsledky pro „{query}“",
+		"cut": "Vyjmout",
+		"paste": "Vložit",
+		"private": "Soukromé",
+		"unlisted": "Neuvedeno",
+		"played_once": "Přehráno jednou",
+		"played_times": "Přehráno {count} krát",
+		"updated_on": "Aktualizováno {date}"
 	},
 	"search": {
 		"recent": "Nedávná hledání",
 		"clear_recent": "Smazat",
 		"forget": "Odebrat „{query}“ z nedávných hledání",
-		"filters": "Typy výsledků"
+		"filters": "Typy výsledků",
+		"no_results_hint": "Zkontrolujte pravopis, nebo zkuste méně slov."
 	},
 	"errors": {
 		"unreachable": "Nelze se připojit k YouTube Music. Zkontrolujte připojení.",
 		"offline_title": "Žádné připojení",
 		"offline_body": "Limusic se nemůže připojit k YouTube Music. Zkontrolujte připojení k internetu a zkuste to znovu.",
-		"generic_title": "Něco se pokazilo"
+		"generic_title": "Něco se pokazilo",
+		"streams_unreachable": "Zvukové servery YouTube neodpověděly. Zkontrolujte připojení, VPN nebo firewall a pak stiskněte přehrávání.",
+		"not_offered": "YouTube Music se zdá být nepřístupný z vašeho připojení, pravděpodobně kvůli vaší zemi nebo VPN.",
+		"not_offered_skip": "YouTube Music se zdá být nepřístupný, pravděpodobně kvůli vaší zemi nebo VPN. Přeskočeno {title}."
 	},
 	"nav": {
 		"home": "Domů",
@@ -139,7 +150,8 @@
 		"saved_accounts_hint": "Vyberte uložený účet pro přepnutí.",
 		"history": "Historie",
 		"stats": "Statistiky",
-		"no_channels": "YouTube nevrátil žádné volitelné kanály."
+		"no_channels": "YouTube nevrátil žádné volitelné kanály.",
+		"discord": "Připojte se na Limusic Discord"
 	},
 	"player": {
 		"play": "Přehrát",
@@ -240,7 +252,21 @@
 		"devices_manage": "Správa zařízení",
 		"devices_link": "Propojit zařízení",
 		"devices_link_hint": "Telefon nebo jiný počítač",
-		"devices_unlinked": "Propojte telefon nebo jiný počítač pro přehrávání a ovládejte je odsud."
+		"devices_unlinked": "Propojte telefon nebo jiný počítač pro přehrávání a ovládejte je odsud.",
+		"link_playing_on": "Přehrává na {name}",
+		"devices_title": "Přehrát na",
+		"devices_hint": "Vyberte, kde bude hrát hudba.",
+		"devices_settings": "Nastavení zařízení",
+		"this_computer": "Tento počítač",
+		"devices_paused": "Pozastaveno",
+		"devices_this_computer_hint": "Přehrává zde",
+		"devices_playing_here": "Přehrává zde",
+		"shuffle_hint": "Tyto skladby v náhodném pořadí",
+		"dynamic_shuffle": "Dynamické promíchání",
+		"dynamic_shuffle_hint": "Namícháno se skladbami, které by se vám mohly líbit",
+		"karaoke": "Karaoke: odebrat vokály",
+		"suggested": "Navrženo skrz dynamické promíchání",
+		"left_until": "až do {time}"
 	},
 	"home": {
 		"good_morning": "Dobré ráno",
@@ -506,7 +532,10 @@
 			"discord_links": "Odkazy",
 			"discord_buttons": "Tlačítka",
 			"colors": "Barvy",
-			"interface": "Rozhraní"
+			"interface": "Rozhraní",
+			"translation": "Překlad textu písně",
+			"ai_music": "AI-vygenerovaná hudba",
+			"backup": "Zálohy"
 		},
 		"general": {
 			"language": "Jazyk rozhraní",
@@ -1045,6 +1074,10 @@
 			"device_desc": "Není potřeba účet, zůstane v tomto počítači",
 			"device_only": "Zůstane v tomto počítači, účet není potřeba. Chcete-li vytvářet playlisty na YouTube Music, přihlaste se.",
 			"local_files": "Skladby z vašeho počítače lze přidat pouze do playlistu v tomto zařízení."
+		},
+		"equalizer": {
+			"title": "Ekvalizér",
+			"desc": "Upravujte zvuk všeho, co hrajete. Změny uslyšíte okamžitě a zůstanou zachovány, dokud je sami nezměníte."
 		}
 	},
 	"integrations": {
@@ -1426,7 +1459,7 @@
 			"runtime": "The ONNX Runtime (Microsoft, MIT License) bylo staženo také z oficiálního GitHub vydání.",
 			"credit": "UVR-MDX-NET-Inst_HQ_3, UVR-MDX-NET-Inst_Main a UVR_MDXNET_3_9662, z Ultimate Vocal Remover od Anjok07 a aufr33, MIT License.",
 			"redownload": "Pro přípravu skladby stáhne Limusic zvuk ještě jednou.",
-			"directml": "Na grafické kartě, karaoke běží skrz Microsoft DirectML, což může vést k posílaní dat o využití."
+			"directml": "Na grafické kartě, karaoke běží přes Microsoft DirectML, který může odesílat data o použití do Microsoftu."
 		},
 		"experimental_tooltip": "Stále se upravované. Lehké může nechat trochu vokálů, and Nejlepší je pomalé bez grafické karty. Pokud se proces nezdaří, oznamte to.",
 		"button": {
@@ -1476,7 +1509,59 @@
 			"load_failed": "Karaoke se nepodařilo spustit na tomto počítači.",
 			"proxy": "Karaoke není k dispozici, dokud je nastavená proxy.",
 			"stopped": "Karaoke se nečekaně zastavilo. Restartujte Limusic a zkuste to znovu."
-		}
+		},
+		"error": {
+			"incomplete_download": "Stahování zvukové stopy skladby nebylo dokončeno. Za chvíli proběhne nový pokus.",
+			"failed": "Z této skladby se nepodařilo odstranit vokály."
+		},
+		"download_error": {
+			"network": "Stahování selhalo. Zkontrolujte připojení a zkuste to znovu.",
+			"verify": "Stažený soubor neodpovídal očekávání. Zkuste to znovu.",
+			"disk": "Soubor se nepodařilo uložit. Zkontrolujte volné místo na disku a zkuste to znovu.",
+			"failed": "Stahování selhalo. Zkuste to znovu."
+		},
+		"download": "Stáhnout",
+		"cancel": "Zrušit",
+		"retry": "Opakovat",
+		"not_now": "Teď ne",
+		"settings": {
+			"title_hint": "Nastavení odstranění vokálů",
+			"model_desc": "Vyberte úroveň modelu pro odstranění vokálů. Stačí stáhnout jednou, funguje offline.",
+			"model_light": "Lehký",
+			"model_light_desc": "Nejrychlejší, ale může ponechat trochu vokálů. Stíhá přehrávat na procesoru.",
+			"model_balanced": "Vyrovnaný",
+			"model_balanced_desc": "Téměř stejně čistý jako Nejlepší, ale rychlejší. Stíhá přehrávat na rychlejším procesoru.",
+			"model_best": "Nejlepší",
+			"model_best_desc": "Nejlepší kvalita, ale pomalý. Je určen pro grafickou kartu, na procesoru nestíhá přehrávat.",
+			"model_installed": "Nainstalováno ({size})",
+			"model_missing": "Není nainstalováno",
+			"cache_limit": "Limit velikosti mezipaměti",
+			"cache_limit_desc": "Připravené verze karaoke se ukládají do mezipaměti na disku. Ty nejstarší se odstraní při překročení limitu.",
+			"cache_custom": "Vlastní ({n} MB)",
+			"cache_used": "Využitá mezipaměť",
+			"cache_used_desc": "Využité místo připravenými karaoke verzemi.",
+			"clear": "Vyčistit mezipaměť",
+			"clear_confirm": "Klikněte znovu pro potvrzení",
+			"cleared": "Mezipaměť vyčištěna",
+			"delete": "Smazat model",
+			"delete_confirm": "Klikněte znovu pro potvrzení",
+			"deleted": "Model smazán",
+			"delete_in_use": "Aktivní model nelze smazat, když je zapnuté karaoke",
+			"delete_failed": "Selhalo smazání modelu",
+			"status_desc": "Kde běží karaoke, nebo proč nemůže.",
+			"device": "Procesor",
+			"device_desc": "Na čem běží karaoke model. Auto používá grafickou kartu, pokud má dostatek paměti, jinak využívá procesor.",
+			"device_desc_opt_in": "Na čem běží karaoke model. Grafická karta je často rychlejší, a pokud ji nelze použít, tak karaoke běží na procesoru.",
+			"device_cpu": "Procesor",
+			"device_gpu": "Grafická karta",
+			"device_failed": "Nebylo možné změnit nastavení procesoru.",
+			"processor_gpu": "Běží na grafické kartě",
+			"processor_cpu": "Běží na procesoru",
+			"not_started": "Zatím nepoužito v tomto sezení",
+			"get_vc_redist": "Získejte od Microsoftu",
+			"credit": "Autoři modelu"
+		},
+		"lyrics_hint": "Texty písní. Karaoke je zapnuté a jeho vypínač je dole pod textem."
 	},
 	"recap": {
 		"banner_title": "Tvoje shrnutí za rok {year} je zde",
@@ -1522,5 +1607,66 @@
 		"in_folder": "V {name}",
 		"added": "Přidáno {count} do {name}",
 		"all_here": "Vše ve vaší knihovně je již v této složce."
+	},
+	"engine": {
+		"skipped": "Přeskočeno (nedostupné): {title}",
+		"skipped_sign_in": "Přeskočeno (vyžaduje přihlášení): {title}",
+		"skipped_silent": "Přeskočeno (server neodpověděl): {title}",
+		"file_gone": "{title} již není na vašem disku",
+		"file_missing": "tento soubor již není na vašem disku: {id}",
+		"no_stream": "žádný klient nedokázal získat přehratelný stream pro {id}"
+	},
+	"sidebar": {
+		"your_library": "Vaše knihovna",
+		"pinned": "Připnuté",
+		"recent": "Nedávno přehrané",
+		"find": "Hledat ve vaší knihovně",
+		"find_placeholder": "Hledat ve vaší knihovně…",
+		"sort_library": "Pořadí knihoven",
+		"sort_recent": "Nedávno přehrané",
+		"sort_az": "A až Z",
+		"sort_own": "Moje pořadí",
+		"customize": "Upravit postranní panel",
+		"customize_hint": "Změny se hned zobrazí v postranním panelu. Řádek můžete posunout přetažením. Cokoliv vypnete, zůstane v knihovně a funkce Najít je stále najde.",
+		"links": "Odkazy",
+		"buttons": "Tlačítka",
+		"light_dark": "Světlý nebo tmavý",
+		"filters": "Filtry knihovny",
+		"settings_stays": "Vždy zobrazeno, abyste se sem mohli vrátit",
+		"hidden_cards": "Skryté",
+		"hidden_cards_hint": "Chcete-li skrýt jeden seznam skladeb, album nebo interpreta, klikněte na něj pravým tlačítkem myši v postranním panelu. Je zde uveden, dokud jej znovu nezobrazíte.",
+		"show": "Zobrazit",
+		"show_named": "Zobrazit {name} v postranním panelu",
+		"hide_named": "Skrýt {name}",
+		"hide_card": "Skrýt z postranního panelu",
+		"show_card": "Zobrazit na postranním panelu",
+		"hidden_toast": "{name} je skrytý. Vrátíte jej přes přizpůsobení postranního panelu."
+	},
+	"customize": {
+		"title": "Přizpůsobit rozvržení",
+		"sidebar": "Postranní panel",
+		"topbar": "Horní lišta",
+		"topbar_menu": "Přizpůsobit horní lištu",
+		"topbar_hint": "Změny se hned zobrazí v horní liště. Ikony můžete libovolně přemisťovat podél lišty, přesunutím z lišty ji odeberete.",
+		"pick": "Klikněte na ikonu výše pro zobrazení jejích možností",
+		"add": "Přidat do lišty",
+		"add_named": "Přidat {name}",
+		"move_left": "Posunout doleva",
+		"move_right": "Posunout doprava",
+		"take_off": "Odebrat z lišty",
+		"always": "Vždy zobrazit",
+		"when_discord": "Zobrazuje se, když máte zapnuté Discord aktivity",
+		"when_connected": "Zobrazuje se, když je váš účet připojen",
+		"always_on": "Zobrazuje se, i když je vypnutý",
+		"account_stays": "Vždy na liště, abyste se mohli přihlásit a odhlásit",
+		"search_stays": "Vždy uprostřed. Úzké okénko složené do tlačítka.",
+		"divider_between": "Zobrazí se pouze mezi dvěma ikonami",
+		"narrow": "V úzkém okně se jako první skrývají ikony nejblíže středu.",
+		"search_field": "Vyhledávací pole",
+		"mini_player": "Mini přehrávač",
+		"divider": "Oddělovač",
+		"hidden_toast": "{name} už není v horní liště. Přes přizpůsobení rozvržení jej můžete vrátit zpět.",
+		"reset_sidebar": "Vrátí odkazy, sekce a tlačítka do původního stavu",
+		"reset_topbar": "Vrátí horní lištu do původního stavu"
 	}
 }
