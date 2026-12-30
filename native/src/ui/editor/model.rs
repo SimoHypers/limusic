@@ -754,14 +754,25 @@ pub fn start_of(line: &Line) -> Option<Ms> {
     line.time.or_else(|| line.words.iter().filter_map(|w| w.start).min())
 }
 
-/// The line's extent in song ms, `None` before it has a start. `spill` (timing background vocals,
-/// which often run over the next line's start) reaches to the end of the next line too.
+/// The first line after `i` to start later than it.
+fn next_start(lines: &[Line], i: usize) -> Option<usize> {
+    let start = start_of(&lines[i])?;
+    (i + 1..lines.len()).find(|&k| lines[k].time.is_some_and(|t| t > start))
+}
+
+/// Another singer has the line after `i`, and may come in before `i` is over.
+pub fn answered(lines: &[Line], i: usize) -> bool {
+    next_start(lines, i).is_some_and(|j| !lines[j].gap && lines[j].agent != lines[i].agent)
+}
+
+/// The line's extent in song ms, `None` before it has a start. `spill` (timing what is often sung
+/// over the next line's start) reaches to the end of the next line too.
 pub fn line_span(lines: &[Line], i: usize, duration: Ms, spill: bool) -> Option<Range> {
     let line = lines.get(i)?;
     let start = start_of(line)?;
     let mut end =
         line.words.iter().filter_map(|w| w.end).max().unwrap_or(0).max(line.end.unwrap_or(0));
-    let j = (i + 1..lines.len()).find(|&k| lines[k].time.is_some_and(|t| t > start));
+    let j = next_start(lines, i);
     if end <= start {
         end = match j.and_then(|j| lines[j].time) {
             None => start + OPEN_LINE_MS,
@@ -1292,6 +1303,29 @@ mod tests {
         assert_eq!(w, ["danc", "ing ", "in ", "the", "dark"]);
         let words: Vec<Word> = w.into_iter().map(Word::new).collect();
         assert_eq!(field_text(&words), "danc|ing in the|dark");
+    }
+
+    #[test]
+    fn a_line_another_singer_answers_can_run_over_theirs() {
+        let sung = |a: &str, words: Vec<Word>| Line { agent: Some(a.into()), ..line(words) };
+        let open = Line { time: Some(1000), ..sung("v1", vec![Word::new("held ")]) };
+        let mut lines = vec![open, sung("v2", vec![timed("over", 3000, 6000)])];
+        assert!(answered(&lines, 0));
+        assert!(!answered(&lines, 1), "nobody after the last line");
+        assert_eq!(loop_range(&lines, 0, 0, false).unwrap().end, 3000 + LEAD_OUT_MS);
+        assert_eq!(loop_range(&lines, 0, 0, true).unwrap().end, 6000 + LEAD_OUT_MS);
+        // The tap that ends its last word may come after the other singer's start, and it goes out.
+        let taps = [Some(1000), Some(4500)];
+        lines[0] = with_words(
+            &lines[0],
+            words_from_pass(&lines[0].words, &[0], &taps, Some(3000)).unwrap(),
+        );
+        let out = build_lines(&lines);
+        assert_eq!((out[0].end_time_ms, out[1].time_ms), (Some(4500), Some(3000)));
+        lines[1].agent = Some("v1".into());
+        assert!(!answered(&lines, 0), "one singer is never over themself");
+        lines[1] = gap_line(2, Some(3000));
+        assert!(!answered(&lines, 0), "a break is nobody");
     }
 
     #[test]
