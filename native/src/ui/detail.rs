@@ -423,8 +423,7 @@ impl DetailPage {
                 // A sort kept here (Most played, a reversed own order) covers the whole list, as
                 // picking it does.
                 if this.sorting() {
-                    this.walk = true;
-                    this.load_more(cx);
+                    this.load_rest(cx);
                 }
                 cx.notify();
             },
@@ -570,6 +569,22 @@ impl DetailPage {
         }
     }
 
+    /// Whether pages worth waiting for are still to come. Ask this, not the token: a mix always has
+    /// a next page (`endless`), and what is loaded of it is all of it, as the engine's play has it.
+    fn rest(&self) -> bool {
+        let Page::Playlist(id) = &self.page else { return false };
+        matches!(&self.data, Some(Data::Playlist(p)) if p.continuation.is_some()) && !endless(id)
+    }
+
+    /// Every page still to come, one after the other.
+    fn load_rest(&mut self, cx: &mut Context<Self>) {
+        if matches!(&self.page, Page::Playlist(id) if endless(id)) {
+            return;
+        }
+        self.walk = true;
+        self.load_more(cx);
+    }
+
     /// The next page of a long playlist, as its end comes into view.
     fn load_more(&mut self, cx: &mut Context<Self>) {
         let Some(Data::Playlist(p)) = &self.data else { return };
@@ -658,8 +673,7 @@ impl DetailPage {
                     this.load_more(cx);
                 }
                 // A walk that gives up short selects what did arrive rather than nothing.
-                let done =
-                    !matches!(&this.data, Some(Data::Playlist(p)) if p.continuation.is_some());
+                let done = !this.rest();
                 if this.select_all && (failed || done) {
                     this.finish_select_all();
                 }
@@ -1150,8 +1164,7 @@ impl DetailPage {
             self.pending = Some(song.map(|s| (s.video_id.clone(), s.set_video_id.clone())));
             self.pending_mode = (shuffle, dynamic);
             self.more_failed = false; // an explicit play gives a failed page another go
-            self.walk = true;
-            self.load_more(cx);
+            self.load_rest(cx);
             return cx.notify();
         }
         // The newest play wins: a Play still waiting on the list must not replace it later.
@@ -1191,8 +1204,7 @@ impl DetailPage {
     /// what is folded away. It waits for every page where that takes them all, and for Play next
     /// always: the engine walks a list's rest in at the queue's end, not after the songs it added.
     fn queue_page(&mut self, next: bool, cx: &mut Context<Self>) {
-        let rest = matches!(&self.data, Some(Data::Playlist(p)) if p.continuation.is_some());
-        if self.resorting || !self.ready() || (next && rest) {
+        if self.resorting || !self.ready() || (next && self.rest()) {
             super::toast::info(cx, t("common.loading"));
             if !self.once_loaded(Then::Queue(next), cx) {
                 self.then.push(Then::Queue(next)); // the play counts, or YouTube's sort
@@ -1210,13 +1222,12 @@ impl DetailPage {
 
     /// Keeps `then` until every page is in, fetching them. False, and nothing kept, when they are.
     fn once_loaded(&mut self, then: Then, cx: &mut Context<Self>) -> bool {
-        if !matches!(&self.data, Some(Data::Playlist(p)) if p.continuation.is_some()) {
+        if !self.rest() {
             return false;
         }
         self.then.push(then);
         self.more_failed = false; // asked for, so a failed page gets another go
-        self.walk = true;
-        self.load_more(cx);
+        self.load_rest(cx);
         cx.notify();
         true
     }
@@ -1225,8 +1236,7 @@ impl DetailPage {
     /// that did, a queue takes what is there and says so, and a move to the bottom is dropped: that
     /// is not where the bottom is.
     fn run_then(&mut self, failed: bool, cx: &mut Context<Self>) {
-        let rest = matches!(&self.data, Some(Data::Playlist(p)) if p.continuation.is_some());
-        if self.then.is_empty() || (!failed && (rest || self.resorting || !self.ready())) {
+        if self.then.is_empty() || (!failed && (self.rest() || self.resorting || !self.ready())) {
             return;
         }
         for then in std::mem::take(&mut self.then) {
@@ -1252,7 +1262,7 @@ impl DetailPage {
     /// Whether a play can start in the sort on screen: nothing ordered here, or every page and
     /// the play counts it ranks by are in.
     fn ready(&self) -> bool {
-        let rest = matches!(&self.data, Some(Data::Playlist(p)) if p.continuation.is_some());
+        let rest = self.rest();
         // Folded songs stay out of the queue only if the engine walks nothing in after it.
         if rest && self.folds() {
             return false;
@@ -1334,8 +1344,7 @@ impl DetailPage {
         self.held = None;
         self.relayout();
         if self.sorting() || self.walk || !self.then.is_empty() {
-            self.walk = true;
-            self.load_more(cx);
+            self.load_rest(cx);
         }
         self.play_pending(false, cx);
     }
@@ -1455,8 +1464,7 @@ impl DetailPage {
             _ => {
                 self.relayout();
                 if self.sorting() {
-                    self.walk = true;
-                    self.load_more(cx);
+                    self.load_rest(cx);
                 }
                 // What waited on the request this pick replaced.
                 self.play_pending(false, cx);
@@ -1614,10 +1622,7 @@ impl DetailPage {
                 let sub = cx.subscribe(&input, |this, input, ev: &InputEvent, cx| match ev {
                     InputEvent::Change => this.set_query(input.read(cx).value().to_string(), cx),
                     // The walk starts when the box takes focus, so it runs while the query is typed.
-                    InputEvent::Focus => {
-                        this.walk = true;
-                        this.load_more(cx);
-                    }
+                    InputEvent::Focus => this.load_rest(cx),
                     _ => {}
                 });
                 self.filter = Some((input.clone(), sub));
@@ -1647,9 +1652,8 @@ impl DetailPage {
             return;
         }
         self.query = query;
-        self.walk = true;
         self.layout();
-        self.load_more(cx);
+        self.load_rest(cx);
         cx.notify();
     }
 
@@ -3697,6 +3701,12 @@ fn shuffle_now(queue: &Queue, source: Option<&str>) -> Option<Shuffle> {
     })
 }
 
+/// Whether YouTube hands out another page of this playlist for as long as it is asked: the mixes it
+/// makes for a listener (#1091). The playlists its editors make carry a mix's prefix, and end.
+fn endless(id: &str) -> bool {
+    is_mix(Some(id)) && !id.strip_prefix("VL").unwrap_or(id).starts_with("RDCLAK5uy_")
+}
+
 /// Whether a page can offer dynamic shuffle: it needs a YouTube playlist behind it to seed the
 /// radio from. A playlist on this machine, On Repeat, an album on this machine and a mix (`VLRD…`)
 /// have none, the same rule core's `QueueState::dynamic_allowed` applies to the queue.
@@ -3818,7 +3828,7 @@ impl Picking for DetailPage {
     /// What the bar shows.
     fn bar_state(&self, cx: &App) -> select::Bar {
         let shown = self.shown();
-        let complete = !matches!(&self.data, Some(Data::Playlist(p)) if p.continuation.is_some());
+        let complete = !self.rest();
         let all =
             complete && !shown.is_empty() && shown.iter().all(|k| self.picked.keys.contains(k));
         // Until the last page is in, the rows on screen are not the number to offer: YouTube's own
@@ -3866,10 +3876,9 @@ impl Picking for DetailPage {
             return;
         }
         match &self.data {
-            Some(Data::Playlist(p)) if p.continuation.is_some() && !self.more_failed => {
+            Some(Data::Playlist(_)) if self.rest() && !self.more_failed => {
                 self.select_all = true;
-                self.walk = true;
-                self.load_more(cx);
+                self.load_rest(cx);
             }
             _ => self.finish_select_all(),
         }
@@ -4070,6 +4079,16 @@ mod tests {
     fn at(mut q: Queue, current: usize) -> Queue {
         q.current = current;
         q
+    }
+
+    #[test]
+    fn nothing_waits_for_the_end_of_a_mix() {
+        assert!(endless("VLRDTMAK5uy_mySupermix"));
+        assert!(endless("RDAMVMxyz"));
+        // An editors' playlist ends, so a play that leaves songs out still takes all of it.
+        assert!(!endless("VLRDCLAK5uy_abc"));
+        assert!(!endless("VLPL123"));
+        assert!(!endless(LIKED_MUSIC_ID));
     }
 
     #[test]
