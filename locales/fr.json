@@ -737,7 +737,9 @@
 			"translate_local_hint": "Aucune clé requise, et aucune parole ne quitte cet ordinateur. Démarrez {name} et choisissez un modèle disponible.",
 			"translate_other_hint": "Tout service compatible avec l'API de discussion OpenAI. La clé reste sur cet ordinateur et n'est incluse dans aucune sauvegarde.",
 			"translate_words": "Illuminer la traduction au rythme du chant",
-			"translate_words_hint": "Dans les morceaux minutés mot à mot. L'ordre des mots diffère selon les langues, cela suit donc le chanteur de près, et non mot à mot."
+			"translate_words_hint": "Dans les morceaux minutés mot à mot. L'ordre des mots diffère selon les langues, cela suit donc le chanteur de près, et non mot à mot.",
+			"skip_offtopic": "Ignorer les passages hors musique",
+			"skip_offtopic_hint": "Passe les dialogues et les scènes hors clip dans les clips musicaux. Ces passages proviennent de SponsorBlock (sponsor.ajay.app), qui reçoit un code court partagé par de nombreuses vidéos, et non la vidéo elle-même."
 		},
 		"data": {
 			"clear_cache_button": "Vider le cache",
@@ -774,8 +776,8 @@
 			"models": "Modèles de karaoké",
 			"models_hint": "Les modèles de suppression des voix que vous avez téléchargés, et le moteur qui les exécute.",
 			"manage": "Gérer",
-			"web": "Images et cache web",
-			"web_hint": "Illustrations et autres fichiers chargés par la fenêtre de l'application, conservés par le moteur web de votre système.",
+			"web": "Fenêtre de connexion",
+			"web_hint": "Conservés par la fenêtre de connexion, ainsi que les fichiers restants d'avant la version 2.0.",
 			"other": "Autre",
 			"other_hint": "Journaux, illustrations issues de vos fichiers locaux et petits fichiers dont Limusic a besoin pour lire les morceaux.",
 			"auto_backup_open": "Ouvrir le dossier",
