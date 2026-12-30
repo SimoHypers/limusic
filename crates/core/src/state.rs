@@ -198,6 +198,9 @@ pub struct AppState {
     remote_sent: std::sync::Mutex<(String, String)>,
     /// A seek sent to the other device: its old position isn't ticked over the new one until then.
     remote_hold: std::sync::Mutex<Option<std::time::Instant>>,
+    /// A file opened and its sound hasn't started yet. Its track was published to the linked
+    /// devices before that, so they are checked against the first moving position (`on_position`).
+    link_unheard: AtomicBool,
     /// Latest mpv position (f64 bits) + wall-clock secs of the last DB write, for throttled
     /// resume-position persistence.
     latest_position: AtomicU64,
@@ -554,10 +557,10 @@ struct QueueState {
     /// The client that served the primed lookahead track — promoted to `current_client` on a
     /// gapless advance so the failure feedback still knows the client.
     lookahead_client: Option<String>,
-    /// Raw `loudnessDb` of the currently-loaded track, kept so toggling normalization can retune
-    /// what is already playing instead of waiting for the next one (#298).
+    /// [`PlaybackData::loudness_db`] of the currently-loaded track, kept so toggling normalization
+    /// can retune what is already playing instead of waiting for the next one (#298).
     current_loudness_db: Option<f64>,
-    /// Raw `loudnessDb` for the primed lookahead. mpv's `af` is global, so the gain can't ride
+    /// The same for the primed lookahead. mpv's `af` is global, so the gain can't ride
     /// along with the appended entry: it's computed and applied when the gapless advance is
     /// observed. Outer `Option` is "a lookahead is primed", inner is "YouTube told us a loudness".
     lookahead_loudness_db: Option<Option<f64>>,
@@ -1096,6 +1099,7 @@ impl AppState {
             remote_gen: AtomicU64::new(0),
             remote_sent: std::sync::Mutex::default(),
             remote_hold: std::sync::Mutex::default(),
+            link_unheard: AtomicBool::new(false),
             generation: AtomicU64::new(0),
             rate_epoch: AtomicU64::new(0),
             comments: std::sync::Mutex::new(innertube::CommentsSession::default()),
@@ -5307,9 +5311,15 @@ impl AppState {
     /// gated on the `enable_history` setting + being logged in. Best-effort (errors logged).
     /// Every tick also feeds the play's watch time, reported once the ping is out (#764).
     pub async fn on_position(&self, pos: f64) {
+        let moved = pos - self.current_position();
         self.record_position(pos);
         self.hear(pos);
         let playing = self.is_playing.load(Ordering::Relaxed);
+        // The first tick only says where the file starts, sound or not. One that moved on is heard.
+        if playing && moved > 0.0 && moved < 1.0 && self.link_unheard.swap(false, Ordering::Relaxed)
+        {
+            self.link.publish_heard((pos * 1000.0) as i64);
+        }
         let due = self.watch.lock().unwrap().tick(
             pos,
             playing,
@@ -5465,6 +5475,8 @@ impl AppState {
     /// Latest mpv-reported track duration (secs), feeding the history-ping threshold + OS scrubber.
     pub async fn on_duration(&self, secs: f64) {
         if secs.is_finite() && secs > 0.0 {
+            // A file reports this once it is open, after the last position of the one before it.
+            self.link_unheard.store(true, Ordering::Relaxed);
             self.queue.lock().await.duration = secs;
             let speed = self.player.speed();
             if let Some(m) = &self.media {
@@ -5957,6 +5969,9 @@ impl AppState {
             self.new_play(&mut q);
             q.duration
         };
+        // The linked devices are told, or they stay at the end of the song. A Listen Together
+        // room is not: its guests loop too (`lt_apply_modes`).
+        self.link.publish_heard(0);
         if let Some(item) = self.current_item().await {
             self.lastfm.set_track(&item);
             self.lastfm.set_duration(duration);
@@ -8713,15 +8728,9 @@ pub(crate) fn history_threshold(duration: f64) -> f64 {
     }
 }
 
-/// Per-track loudness gain (dB) from YouTube's `loudnessDb` (context/03, context/14), toward the
-/// -7 LUFS target: loud masters get pulled down, quiet ones get lifted (#237). The player adds a
-/// limiter whenever the gain is positive, so a lifted track can't clip.
-///
-/// `loudnessDb` is measured against **-14 LUFS** (YouTube's own response proves it:
-/// `perceptualLoudnessDb == loudnessDb - 14`, i.e. the track's absolute LUFS). Applying it raw
-/// normalizes to -14 like the *video* site, but YouTube **Music** only pulls down what exceeds
-/// **-7 LUFS**, so raw made us ~6 dB quieter than YTM web on a typical modern master. Normalize to
-/// the same -7 target.
+/// Per-track loudness gain (dB) for a track `loudness_db` over what YouTube Music plays at
+/// ([`PlaybackData::loudness_db`]): loud masters get pulled down to that, quiet ones get lifted
+/// (#237). The player adds a limiter whenever the gain is positive, so a lifted track can't clip.
 ///
 /// YTM itself never boosts, which left older, quieter masters ~6 dB under their neighbours. Here
 /// they are lifted by at most [`MAX_BOOST_DB`].
@@ -8732,7 +8741,7 @@ pub(crate) fn history_threshold(duration: f64) -> f64 {
 // ponytail: no peak data from YouTube, so the boost cap is a guess at how much limiting a dynamic
 // master tolerates. Lower MAX_BOOST_DB if classical/jazz sounds squashed.
 fn loudness_gain(loudness_db: Option<f64>) -> Option<f64> {
-    let gain = (TARGET_LUFS - (loudness_db? - 14.0)).clamp(-24.0, MAX_BOOST_DB);
+    let gain = (-loudness_db?).clamp(-24.0, MAX_BOOST_DB);
     (gain.abs() >= 0.05).then_some(gain)
 }
 
@@ -8790,12 +8799,9 @@ fn karaoke_prepare_request(
     }
 }
 
-/// Loudness target, matching YouTube Music's own player rather than the video site's -14.
-const TARGET_LUFS: f64 = -7.0;
-
-/// Most a quiet track is lifted toward [`TARGET_LUFS`]. Every dB of boost is a dB the limiter may
-/// have to take back off the peaks, so this is a dynamics budget, not a loudness one: +6 flattened
-/// dynamic masters audibly (#298, #300), while +3 still closes most of the gap #237 reported.
+/// Most a quiet track is lifted. Every dB of boost is a dB the limiter may have to take back off
+/// the peaks, so this is a dynamics budget, not a loudness one: +6 flattened dynamic masters
+/// audibly (#298, #300), while +3 still closes most of the gap #237 reported.
 const MAX_BOOST_DB: f64 = 3.0;
 
 /// Fingerprint of a queue's track list: what `emit_queue` compares to decide whether the UI
@@ -8886,6 +8892,79 @@ mod tests {
         assert_eq!(super::sleep_gain(super::SLEEP_FADE_MS * 9), 1.);
         assert_eq!(super::sleep_gain(super::SLEEP_FADE_MS / 2), 0.25);
         assert_eq!(super::sleep_gain(0), 0.);
+    }
+
+    /// The linked devices go by what was published last, so a loop and a start that took a while
+    /// each reach them as one seek. An ordinary start sends nothing.
+    #[test]
+    fn linked_devices_hear_of_a_loop_and_of_a_slow_start() {
+        use super::{AppState, Arc, Clients, InnerTube, LinkSession, Player};
+        use listen_protocol::{ClientMessage, Playback, PlaybackKind};
+        struct NoWindow;
+        impl crate::host::Frontend for NoWindow {
+            fn emit_json(&self, _event: &str, _json: String) {}
+        }
+        crate::rt::block_on(async {
+            let app = crate::host::App::new(NoWindow);
+            let dir = std::env::temp_dir().join(format!("limusic-link-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let db = Arc::new(crate::db::Db::open(std::path::Path::new(":memory:")).unwrap());
+            let (link, mut sent) = LinkSession::joined_as_player(app.clone(), db.clone());
+            let lastfm = crate::lastfm::spawn(app.clone(), None, None, Default::default());
+            let state = AppState::new(
+                InnerTube::new(Default::default(), None).unwrap(),
+                Clients::bundled(),
+                Player::new(&dir.to_string_lossy()).unwrap(),
+                db,
+                app.clone(),
+                Arc::new(crate::orchestrator::tests::orchestrator()),
+                crate::listentogether::LtSession::new(app, String::new(), false, false).0,
+                link,
+                dir.clone(),
+                dir.clone(),
+                None,
+                None,
+                lastfm,
+            );
+            state.is_playing.store(true, Ordering::Relaxed);
+            let mut seeks = || {
+                std::iter::from_fn(|| sent.try_recv().ok())
+                    .filter_map(|m| match m {
+                        ClientMessage::Playback(p) if p.kind == PlaybackKind::Seek => {
+                            Some(p.position_ms)
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            // Where the other devices are when this one's file opens.
+            let shown = |position_ms| {
+                let mut p = Playback::at(PlaybackKind::ChangeTrack, position_ms);
+                p.playing = true;
+                state.link.publish(p);
+            };
+
+            shown(0);
+            state.on_duration(180.0).await;
+            for pos in [0.0, 0.25, 0.5] {
+                state.on_position(pos).await;
+            }
+            assert_eq!(seeks(), [0i64; 0], "an ordinary start");
+
+            shown(5_000);
+            state.on_duration(200.0).await;
+            state.on_position(0.0).await;
+            assert_eq!(seeks(), [0i64; 0], "nothing is heard yet");
+            for pos in [0.25, 0.5] {
+                state.on_position(pos).await;
+            }
+            assert_eq!(seeks(), [250], "a start five seconds late");
+
+            shown(199_000);
+            state.on_looped().await;
+            assert_eq!(seeks(), [0], "repeat one");
+            let _ = std::fs::remove_dir_all(&dir);
+        });
     }
 
     /// Add account must not carry the signed-in account's channel onto the new one: forced through
@@ -10830,15 +10909,15 @@ mod tests {
 
     #[test]
     fn loudness_gain_moves_toward_the_target() {
-        // "As It Was" measures loudnessDb 7.77 ⇒ -6.23 LUFS, 0.77 dB over the -7 target.
-        assert_eq!(loudness_gain(Some(7.77)).map(|g| (g * 100.0).round()), Some(-77.0));
+        // "As It Was" is at -6.23 LUFS, 0.77 dB over what YouTube Music plays at.
+        assert_eq!(loudness_gain(Some(0.77)), Some(-0.77));
+        assert_eq!(loudness_gain(Some(5.0)), Some(-5.0));
         // Exactly on target gets no filter at all.
-        assert_eq!(loudness_gain(Some(7.0)), None);
-        // Quieter masters are lifted: "Shape of You" 6.35 ⇒ +0.65 dB.
-        assert_eq!(loudness_gain(Some(6.35)).map(|g| (g * 100.0).round()), Some(65.0));
-        // ...but by no more than the cap ("bad guy" 0.11 would want +6.89).
-        assert_eq!(loudness_gain(Some(0.11)), Some(MAX_BOOST_DB));
-        assert_eq!(loudness_gain(Some(-5.0)), Some(MAX_BOOST_DB));
+        assert_eq!(loudness_gain(Some(0.0)), None);
+        // Quieter masters are lifted: "Shape of You" is 0.65 dB under.
+        assert_eq!(loudness_gain(Some(-0.65)), Some(0.65));
+        // ...but by no more than the cap.
+        assert_eq!(loudness_gain(Some(-8.0)), Some(MAX_BOOST_DB));
         // Extreme loudness clamps at −24 dB.
         assert_eq!(loudness_gain(Some(40.0)), Some(-24.0));
         // No metadata → no filter.

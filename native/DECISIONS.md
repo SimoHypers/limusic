@@ -3908,3 +3908,14 @@ renewed like any other request. `docs/SIGN-IN-SESSIONS.md` has the order of even
 - **Half-hourly is a `sleep`, not an `interval`:** Windows' clock counts the time asleep, and an interval sends everything it missed at once.
 **Binds:** a request made in that loop goes through `innertube::without_healing`. Anything on a timer that asks a server sleeps between
 requests.
+### D208. A track's loudness is the absolute one, never YouTube's `loudnessDb` (2026-12-30)
+**Decision:** "Same volume for every song" reads the loudness in LUFS (`trackAbsoluteLoudnessLkfs` of the format that plays, else
+`perceptualLoudnessDb`), and `PlaybackData::loudness_db` is that over -7 LUFS, whichever client answered. The target stays -7 LUFS, YouTube
+Music's own, and the lift at most 3 dB with the limiter behind it.
+- **Why:** `loudnessDb` counts from a reference that belongs to the client. In August it was read off VISIONOS, ANDROID_VR and IOS replies as
+  -14 LUFS, which is right for those. WEB_REMIX, which serves nearly every song, counts from -7: a saved reply of it says
+  `loudnessDb -6.58, trackAbsoluteLoudnessLkfs -13.58, loudnessTargetLkfs -7`. So every song was taken for 7 dB quieter than it is: in a sample
+  of 64 all got the full 3 dB lift and the limiter, the loud ones too, and none was levelled.
+- **Now:** a song at -2 LUFS goes down 5 dB (was up 2), one at -7 is left alone (was up 3), one at -15 goes up 3 (as before).
+- **rustypipe** hands on only the raw value. It asks as IOS or TV, so it still counts from -14.
+**Binds:** nothing reads `loudnessDb` of a client without its reference. A change of target is a change of `loudness_gain` alone.
