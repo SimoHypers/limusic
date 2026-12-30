@@ -1052,6 +1052,13 @@ async fn connect_first(addrs: &[SocketAddr]) -> std::io::Result<TcpStream> {
 mod tests {
     use super::*;
 
+    impl LtSession {
+        /// As if a room had let this app in.
+        pub(crate) async fn be_a_guest(&self) {
+            self.inner.lock().await.role = Role::Guest;
+        }
+    }
+
     fn track(id: &str) -> Track {
         Track {
             id: id.into(),

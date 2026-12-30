@@ -168,6 +168,13 @@ impl Inner {
             let _ = tx.send(m);
         }
     }
+    /// The room as the server describes it. It brings the position up to now before it sends, by its
+    /// own clock: stamped with that, a computer whose clock differs shows another place in the song.
+    fn set_room(&mut self, mut state: RoomState) {
+        state.queue.retain(shareable);
+        state.last_update_ms = now_ms();
+        self.room = state;
+    }
     fn others(&self) -> usize {
         self.room.users.iter().filter(|u| u.user_id != self.me()).count()
     }
@@ -228,6 +235,28 @@ impl LinkSession {
         (s, cmd_rx)
     }
 
+    /// A session in its room as the player, with what it sends instead of a socket.
+    #[cfg(test)]
+    pub(crate) fn joined_as_player(
+        app: App,
+        db: Arc<Db>,
+    ) -> (Arc<Self>, mpsc::UnboundedReceiver<ClientMessage>) {
+        let (s, _) = Self::new(app, db);
+        let (tx, sent) = mpsc::unbounded_channel();
+        {
+            let mut inner = s.lock();
+            inner.config = Some(LinkConfig {
+                secret: String::new(),
+                server: String::new(),
+                device_id: "me".into(),
+            });
+            inner.room.host_id = "me".into();
+            inner.joined = true;
+            inner.outbound = Some(tx);
+        }
+        (s, sent)
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -261,6 +290,15 @@ impl LinkSession {
             self.emit_state();
         }
         decision
+    }
+
+    /// Our song is heard at `position_ms`. Says so as a seek when the other devices, going by what
+    /// was published last, are more than a second off, and sends nothing otherwise.
+    pub fn publish_heard(&self, position_ms: i64) {
+        let shown = self.lock().room.live_position_ms(now_ms());
+        if (shown - position_ms).abs() > 1000 {
+            self.publish(Playback::at(PlaybackKind::Seek, position_ms));
+        }
     }
 
     /// Our queue for the other devices, while we are the player. Local files keep their place in
@@ -765,11 +803,10 @@ impl LinkSession {
         {
             let mut inner = self.lock();
             match sm {
-                ServerMessage::LinkJoined { mut state, status } => {
-                    state.queue.retain(shareable);
+                ServerMessage::LinkJoined { state, status } => {
                     // Another device took over while our socket was down: it stays the player.
                     let other_player = !state.host_id.is_empty() && state.host_id != inner.me();
-                    inner.room = state;
+                    inner.set_room(state);
                     inner.lost_at = None;
                     inner.host_lost_at = None;
                     inner.status = status.and_then(|s| serde_json::from_value(s).ok());
@@ -858,10 +895,7 @@ impl LinkSession {
                     }
                     apply_playback(&mut inner.room, &p, now_ms());
                 }
-                ServerMessage::SyncState { mut state } => {
-                    state.queue.retain(shareable);
-                    inner.room = state;
-                }
+                ServerMessage::SyncState { state } => inner.set_room(state),
                 ServerMessage::LinkStatus { status } => {
                     inner.status = serde_json::from_value(status).ok();
                 }
@@ -1148,6 +1182,24 @@ mod tests {
         v.volume = 0.4;
         apply_playback(&mut room, &v, 0);
         assert_eq!(room.volume, 0.4);
+    }
+
+    /// The server's clock and ours differ by whatever the two computers' do.
+    #[test]
+    fn a_room_joined_late_reads_its_own_position_whatever_the_clocks_say() {
+        for off in [-30_000, 0, 30_000] {
+            let mut inner = Inner::default();
+            inner.set_room(RoomState {
+                is_playing: true,
+                position_ms: 60_000,
+                last_update_ms: now_ms() + off,
+                ..RoomState::default()
+            });
+            let at = inner.room.live_position_ms(now_ms());
+            assert!((60_000..61_000).contains(&at), "{at} with the clocks {off} ms apart");
+            let later = inner.room.live_position_ms(now_ms() + 5_000);
+            assert!((65_000..66_000).contains(&later), "{later} with the clocks {off} ms apart");
+        }
     }
 
     #[test]

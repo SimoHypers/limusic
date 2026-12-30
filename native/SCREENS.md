@@ -116,7 +116,8 @@ the pinned crate.
 | Three-stop gradient | Two two-stop `linear_gradient`s (`detail::fade`); GPUI takes two stops |
 | `{#each}` over many items | `list(ListState, ..)` or `uniform_list`; every row's root sets `w_full()` (D20) |
 | `<SomeIcon />` (HugeIcons) | `widgets::icon("SomeIcon").size(px(16.)).text_color(c)`; always a colour, an svg inherits none (D40). In kit widgets: `Icon::new(Hi("SomeIcon"))`. Missing: `cd native && node icons.mjs SomeIcon` (after `pnpm install` there), add the name to `icons!` in `front.rs`, commit the svg. `PlayIcon` is drawn 1.2 units right of HugeIcons' own (`nudge` in `icons.mjs`), so it looks centered in a round button: never offset it again at a call site. A name used but never exported draws an empty box with no error; `cargo test` (`every_named_icon_is_exported`) now fails on it. YouTube's explicit mark is not a HugeIcon: `widgets::explicit_mark(px, colour)` draws `icons/ExplicitIcon.svg`, the web's own `ExplicitIcon.svelte`; `DiscordIcon.svg` is the web's filled `DiscordIcon.svelte` too, never re-exported by `icons.mjs` (D77) |
-| `focus-visible:ring-*` (a focus ring) | Nothing to add: the kit's controls tint a field's border and show a 1 px line on keyboard focus; no halo, ever (D74) |
+| `focus-visible:ring-*` (a focus ring) | The kit's controls tint a field's border and show a 1 px line on keyboard focus; no halo, ever (D74). A row of a list: `RowOpts.ring` on the one the cursor is on (rule 24) |
+| `tabindex`, `onkeydown` on a row, a list walked with the keyboard | `rows::Cursor` in the page and its `stop` drawn beside the list; `detail/cursor.rs` is the example (rule 24, D210) |
 | A keyboard shortcut | A `Shortcut` variant in `ui/keys.rs` and its row in the list, never another key listener (D46). The listener may have changed its keys: show `keys::current(..)` or `keys::caps`, never a literal (D175) |
 | A system-wide key (`hotkeys.svelte.ts`, `GlobalHotkeysSettings.svelte`) | A `ui::hotkeys::Action`: `fire` runs it through the in-app shortcut's code and the card (`osd.rs`) says what it did; its key lives in `native_hotkeys` unless core's `HotkeyAction` already names it, which never grows (D104) |
 | The app's own logo in the app, or a new window | `img(crate::appicon::logo())`, never the bundled picture: the listener may have picked their own (D147). A window that opens calls `crate::appicon::dress(window)` and takes `crate::APP_ID` as its `app_id` |
@@ -301,6 +302,37 @@ the pinned crate.
     pointer. The step that commits stays the filled `.danger()`. The off half of a toggle (unlike,
     Remove from shortcuts), Remove from queue in a song's menu and clearing a field or the selection
     stay as they are. A song's menu has one red entry at most: the one that loses something kept.
+
+24. **A list is one tab stop, and the keyboard moves a cursor in it** (D210). The page keeps a
+    `rows::Cursor` and draws its `stop` beside the list, never in it; no row gets a focus handle, or a
+    long list would keep the focused row built wherever it scrolls. Only a playlist's page has it so
+    far (`detail/cursor.rs`); the look is agreed there before the next page takes it.
+    - **What takes focus:** the kit's buttons, fields and selects by themselves, and each list once. Not
+      a hover-only control (a row's thumbs, its ⋯, its links): the row's menu has them all. Tab goes
+      in the order things are drawn. With nothing focused, Tab starts at the page's list, and Shift+Tab
+      from there goes to the page's buttons.
+    - **Where it lands:** the row it left, if that still shows, else the first whole row in view. Never
+      a scroll to somewhere else.
+    - **The ring** is the kit's focus line: 1 px of `theme.ring` inside the row's edge, no halo, no
+      fill. Only while the last input was a key, so a click or a moved mouse shows none. It is drawn by
+      the row's face, so the lit copy has it too.
+    - **Keys in a list:** Up and Down a row, Page Up and Page Down a view of rows, Home and End the first
+      and the last (Home shows the page's header too). They stop at the ends. An arrow scrolls at once
+      and only as far as shows the whole row; the others glide. Enter does what a click does (in select
+      mode it ticks), once however long it is held. The menu key or Shift+F10 opens the row's menu.
+      Esc closes what is open first (a panel, select mode), then lets go of the list.
+    - **What is not the list's:** Space plays and pauses and Left and Right seek wherever the focus is.
+      Up and Down are the volume again once the list lets go, and while the player view covers it.
+      In a text field none of this happens: a field has its own focus and the list's keys are bound to
+      the list's `key_context`.
+    - **A menu** opens with nothing picked: Down takes the first entry, Up the last, and they go round.
+      Left and Right walk the strip on top. Enter runs an entry or goes into a submenu, as does the
+      arrow that points at it; the other arrow comes back out. Esc closes all of it. **A dropdown**
+      opens with Enter on its button and is walked the same way.
+    - **Where focus goes after:** back to what had it when the menu, dropdown or dialog opened, a dialog
+      opened from a menu included. The cursor goes with its row through a sort or a filter; when the row
+      is taken out, or moved by its menu, the cursor stays in place on the next one. When what had the
+      focus is gone, the shell has it (`on_focus_lost`), never nothing.
 
 ## 5. Recipe: porting a page
 
@@ -1038,3 +1070,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **GPUI orders a shadow by its box, not by its blur.** Where the blur falls on something painted earlier that the box does not touch,
   a fill there can come out over the shadow, in patches. An empty `window.paint_layer(bounds, |_| ())` over the blur's reach, just
   before the shadow, puts it on top (the side panels, D206, 2026-12-29).
+- **A menu opened by a key is not a faked right-click.** `hover::menu_spot`'s press moves GPUI's pointer there and turns the
+  keyboard modality off, so the ring goes and the row under it lights. Build the `PopupMenu` with `action_context(focus)`, draw it in
+  a `deferred(anchored())` and it hands the focus back itself (`rows::Cursor`, D210, 2026-12-30).
+- **Reading an entity in a page's `render` ties the page to it.** The playlist's page asks `Panels` whether the player view covers it only
+  while the list has the focus: read every time, each panel opening would draw the page again (D210, 2026-12-30).
+- **A key that closes a dialog goes on to the shell's key-down**, and by then the focus is back where it was. Something the shell does with
+  Esc asks where the key was pressed (`DetailPage::leaving`), not where the focus is now, or one press does two things (D210, 2026-12-30).

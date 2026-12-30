@@ -171,6 +171,8 @@ pub struct AppState {
     listen: std::sync::Mutex<Listen>,
     /// The current play's watch time (#764). See [`crate::watchtime`].
     watch: std::sync::Mutex<Watch>,
+    /// The parts of a music video that are not music. See [`Self::skip_offtopic`].
+    pub(crate) offtopic: std::sync::Mutex<crate::offtopic::Skips>,
     /// Mirror of mpv's pause flag (set in `media_set_playing`). Position ticks must consult this
     /// instead of assuming "playing" — mpv fires `time-pos` on seeks while paused too.
     is_playing: AtomicBool,
@@ -198,6 +200,9 @@ pub struct AppState {
     remote_sent: std::sync::Mutex<(String, String)>,
     /// A seek sent to the other device: its old position isn't ticked over the new one until then.
     remote_hold: std::sync::Mutex<Option<std::time::Instant>>,
+    /// A file opened and its sound hasn't started yet. Its track was published to the linked
+    /// devices before that, so they are checked against the first moving position (`on_position`).
+    link_unheard: AtomicBool,
     /// Latest mpv position (f64 bits) + wall-clock secs of the last DB write, for throttled
     /// resume-position persistence.
     latest_position: AtomicU64,
@@ -554,10 +559,10 @@ struct QueueState {
     /// The client that served the primed lookahead track — promoted to `current_client` on a
     /// gapless advance so the failure feedback still knows the client.
     lookahead_client: Option<String>,
-    /// Raw `loudnessDb` of the currently-loaded track, kept so toggling normalization can retune
-    /// what is already playing instead of waiting for the next one (#298).
+    /// [`PlaybackData::loudness_db`] of the currently-loaded track, kept so toggling normalization
+    /// can retune what is already playing instead of waiting for the next one (#298).
     current_loudness_db: Option<f64>,
-    /// Raw `loudnessDb` for the primed lookahead. mpv's `af` is global, so the gain can't ride
+    /// The same for the primed lookahead. mpv's `af` is global, so the gain can't ride
     /// along with the appended entry: it's computed and applied when the gapless advance is
     /// observed. Outer `Option` is "a lookahead is primed", inner is "YouTube told us a loudness".
     lookahead_loudness_db: Option<Option<f64>>,
@@ -588,6 +593,9 @@ struct QueueState {
     /// during the walk used to stop it for good, leaving a shuffled 4,000-track playlist playing
     /// out of its first page or two (issue #316).
     epoch: u64,
+    /// How often [`AppState::play_tracks`] was asked. It can wait for a shuffle's first song before
+    /// it replaces the queue, and by then only the last one asked may ([`AppState::opener`]).
+    asked: u64,
     /// The ids a playlist `/next` has already paired in queue `.0`, so a playlist played in order
     /// asks once per window, not once per track (`refresh_playlist_twins`, #542).
     paired: (u64, HashSet<String>),
@@ -1082,6 +1090,7 @@ impl AppState {
             history_pinged: AtomicBool::new(false),
             listen: std::sync::Mutex::default(),
             watch: std::sync::Mutex::new(Watch::new(String::new(), std::time::Instant::now())),
+            offtopic: Default::default(),
             is_playing: AtomicBool::new(false),
             auto_pause_enabled: AtomicBool::new(false),
             external_audio: AtomicBool::new(false),
@@ -1093,6 +1102,7 @@ impl AppState {
             remote_gen: AtomicU64::new(0),
             remote_sent: std::sync::Mutex::default(),
             remote_hold: std::sync::Mutex::default(),
+            link_unheard: AtomicBool::new(false),
             generation: AtomicU64::new(0),
             rate_epoch: AtomicU64::new(0),
             comments: std::sync::Mutex::new(innertube::CommentsSession::default()),
@@ -2114,15 +2124,21 @@ impl AppState {
         // queues (issue #117: off by default, so an album opened while shuffle is on plays in
         // order).
         let (before, keep_shuffled) = {
-            let q = self.queue.lock().await;
-            (q.epoch, shuffle || (sticky && q.shuffle_orig.is_some()))
+            let mut q = self.queue.lock().await;
+            q.asked += 1;
+            ((q.epoch, q.asked), shuffle || (sticky && q.shuffle_orig.is_some()))
         };
         let opener = match &rest {
             Some(rest) if keep_shuffled && start.is_none() => {
                 let song = self.opener(rest).await;
-                if self.queue.lock().await.epoch != before {
-                    return; // something else was played while it was fetched
+                if self.lt.is_guest().await {
+                    return; // joined a room while it was fetched
                 }
+                let q = self.queue.lock().await;
+                if (q.epoch, q.asked) != before {
+                    return; // something else was played, or asked for, while it was fetched
+                }
+                drop(q);
                 song
             }
             _ => None,
@@ -3737,6 +3753,8 @@ impl AppState {
             );
             // Resolved now, minutes early, so the picture is there the moment the track starts.
             self.attach_video(&qi.video_id, qi.is_video, &url);
+            // As early, so that a video that opens on talk opens on the music.
+            crate::offtopic::ask(self, qi, data.live);
         }
         tracing::debug!(index = next_idx, "gapless lookahead primed");
     }
@@ -4661,6 +4679,7 @@ impl AppState {
         // on the user's public profile. Pressing play runs `start_current`, which lands here again.
         if stream_client != "restored" {
             self.lastfm.set_track(item);
+            crate::offtopic::playing(self, item, live);
         }
         // New track ⇒ let the next position tick through immediately instead of waiting out the
         // ~1s throttle, so a restored seek position (and the play-state self-heal) lands at once.
@@ -5298,9 +5317,15 @@ impl AppState {
     /// gated on the `enable_history` setting + being logged in. Best-effort (errors logged).
     /// Every tick also feeds the play's watch time, reported once the ping is out (#764).
     pub async fn on_position(&self, pos: f64) {
+        let moved = pos - self.current_position();
         self.record_position(pos);
         self.hear(pos);
         let playing = self.is_playing.load(Ordering::Relaxed);
+        // The first tick only says where the file starts, sound or not. One that moved on is heard.
+        if playing && moved > 0.0 && moved < 1.0 && self.link_unheard.swap(false, Ordering::Relaxed)
+        {
+            self.link.publish_heard((pos * 1000.0) as i64);
+        }
         let due = self.watch.lock().unwrap().tick(
             pos,
             playing,
@@ -5324,6 +5349,7 @@ impl AppState {
                 }
             }
         }
+        self.skip_offtopic(pos).await;
         // Latched: nothing below can fire again for this play, so don't queue up behind the
         // queue mutex on every tick just to be told so. See `AppState::history_pinged`.
         if self.history_pinged.load(Ordering::Relaxed) {
@@ -5331,10 +5357,12 @@ impl AppState {
         }
         let crossed = {
             let mut q = self.queue.lock().await;
+            // What was jumped over was not heard: the music alone counts.
+            let skipped = self.offtopic.lock().unwrap().skipped();
             // `swap` and not a store: the early-return above reads the flag outside the lock,
             // so the latch has to be the thing that decides, not the read. Latches even if the
             // ping below is missing or fails, so it is never retried.
-            if pos >= history_threshold(q.duration)
+            if pos - skipped >= history_threshold(q.duration - skipped)
                 && !self.history_pinged.swap(true, Ordering::Relaxed)
             {
                 // Taken, not cloned: a tracking block is good for one play, so a Repeat One loop
@@ -5382,6 +5410,45 @@ impl AppState {
             return;
         };
         crate::rt::spawn(async move { me.register_play(&video_id, ping, &cpn).await });
+    }
+
+    /// Playback runs into a part of a music video that is not music ([`crate::offtopic`]): on past
+    /// it, once. Like the listener's own seek to whoever follows this player, a room it hosts and
+    /// linked devices. A guest's timeline is the host's, so a guest never does.
+    async fn skip_offtopic(&self, pos: f64) {
+        let due = self.offtopic.lock().unwrap().due(pos);
+        // The lyric editor and /review need the whole song, talk included.
+        let held = self.crossfade_hold.load(Ordering::Relaxed);
+        if !due || held || !self.is_playing.load(Ordering::Relaxed) || self.lt.is_guest().await {
+            return;
+        }
+        // mpv's own word for where it is: this tick can be the file's before.
+        let Some(now) = self.player.clock() else { return };
+        let to = {
+            let q = self.queue.lock().await;
+            // The queue has left the file that still plays.
+            let Some(item) = q.items.get(q.current).filter(|_| !self.current_loading()) else {
+                return;
+            };
+            let secs = if q.duration > 0.0 { q.duration } else { row_secs(item) };
+            self.offtopic.lock().unwrap().skip(&item.video_id, now, secs)
+        };
+        let Some(to) = to else { return };
+        tracing::info!(from = now, to, "skipping a part that is not music");
+        if let Err(e) = self.player.seek_on(to) {
+            tracing::warn!(error = %e, "could not skip it");
+            return;
+        }
+        self.latest_position.store(to.to_bits(), Ordering::SeqCst);
+        self.announce_seek(to).await;
+    }
+
+    /// The switch in Settings, for the track already playing.
+    pub async fn offtopic_changed(&self) {
+        let live = self.queue.lock().await.live;
+        if let Some(item) = self.current_item().await.filter(|_| !self.player.is_idle()) {
+            crate::offtopic::playing(self, &item, live);
+        }
     }
 
     /// Register a play in watch history, then report its watch time from here on (#764).
@@ -5456,6 +5523,8 @@ impl AppState {
     /// Latest mpv-reported track duration (secs), feeding the history-ping threshold + OS scrubber.
     pub async fn on_duration(&self, secs: f64) {
         if secs.is_finite() && secs > 0.0 {
+            // A file reports this once it is open, after the last position of the one before it.
+            self.link_unheard.store(true, Ordering::Relaxed);
             self.queue.lock().await.duration = secs;
             let speed = self.player.speed();
             if let Some(m) = &self.media {
@@ -5948,6 +6017,9 @@ impl AppState {
             self.new_play(&mut q);
             q.duration
         };
+        // The linked devices are told, or they stay at the end of the song. A Listen Together
+        // room is not: its guests loop too (`lt_apply_modes`).
+        self.link.publish_heard(0);
         if let Some(item) = self.current_item().await {
             self.lastfm.set_track(&item);
             self.lastfm.set_duration(duration);
@@ -6000,6 +6072,7 @@ impl AppState {
     fn new_play(&self, q: &mut QueueState) {
         q.cpn = innertube::generate_cpn();
         self.history_pinged.store(false, Ordering::Relaxed);
+        self.offtopic.lock().unwrap().new_play();
         self.end_listen();
         let now = std::time::Instant::now();
         let old =
@@ -6516,13 +6589,19 @@ impl AppState {
             }
             return Ok(());
         }
+        self.offtopic.lock().unwrap().went_to(position);
         self.player.seek(position).map_err(|e| e.to_string())?;
+        self.announce_seek(position).await;
+        Ok(())
+    }
+
+    /// Tell who follows this player, linked devices and a room it hosts, that it moved.
+    async fn announce_seek(&self, position: f64) {
         let p = Playback::at(PlaybackKind::Seek, (position * 1000.0) as i64);
         self.link.publish(p.clone());
         if self.lt.is_host().await {
             self.lt.broadcast_playback(p).await;
         }
-        Ok(())
     }
 
     /// The shuffle button: off, shuffle, dynamic shuffle, off again. Dynamic is skipped where the
@@ -8704,15 +8783,9 @@ pub(crate) fn history_threshold(duration: f64) -> f64 {
     }
 }
 
-/// Per-track loudness gain (dB) from YouTube's `loudnessDb` (context/03, context/14), toward the
-/// -7 LUFS target: loud masters get pulled down, quiet ones get lifted (#237). The player adds a
-/// limiter whenever the gain is positive, so a lifted track can't clip.
-///
-/// `loudnessDb` is measured against **-14 LUFS** (YouTube's own response proves it:
-/// `perceptualLoudnessDb == loudnessDb - 14`, i.e. the track's absolute LUFS). Applying it raw
-/// normalizes to -14 like the *video* site, but YouTube **Music** only pulls down what exceeds
-/// **-7 LUFS**, so raw made us ~6 dB quieter than YTM web on a typical modern master. Normalize to
-/// the same -7 target.
+/// Per-track loudness gain (dB) for a track `loudness_db` over what YouTube Music plays at
+/// ([`PlaybackData::loudness_db`]): loud masters get pulled down to that, quiet ones get lifted
+/// (#237). The player adds a limiter whenever the gain is positive, so a lifted track can't clip.
 ///
 /// YTM itself never boosts, which left older, quieter masters ~6 dB under their neighbours. Here
 /// they are lifted by at most [`MAX_BOOST_DB`].
@@ -8723,7 +8796,7 @@ pub(crate) fn history_threshold(duration: f64) -> f64 {
 // ponytail: no peak data from YouTube, so the boost cap is a guess at how much limiting a dynamic
 // master tolerates. Lower MAX_BOOST_DB if classical/jazz sounds squashed.
 fn loudness_gain(loudness_db: Option<f64>) -> Option<f64> {
-    let gain = (TARGET_LUFS - (loudness_db? - 14.0)).clamp(-24.0, MAX_BOOST_DB);
+    let gain = (-loudness_db?).clamp(-24.0, MAX_BOOST_DB);
     (gain.abs() >= 0.05).then_some(gain)
 }
 
@@ -8781,12 +8854,9 @@ fn karaoke_prepare_request(
     }
 }
 
-/// Loudness target, matching YouTube Music's own player rather than the video site's -14.
-const TARGET_LUFS: f64 = -7.0;
-
-/// Most a quiet track is lifted toward [`TARGET_LUFS`]. Every dB of boost is a dB the limiter may
-/// have to take back off the peaks, so this is a dynamics budget, not a loudness one: +6 flattened
-/// dynamic masters audibly (#298, #300), while +3 still closes most of the gap #237 reported.
+/// Most a quiet track is lifted. Every dB of boost is a dB the limiter may have to take back off
+/// the peaks, so this is a dynamics budget, not a loudness one: +6 flattened dynamic masters
+/// audibly (#298, #300), while +3 still closes most of the gap #237 reported.
 const MAX_BOOST_DB: f64 = 3.0;
 
 /// Fingerprint of a queue's track list: what `emit_queue` compares to decide whether the UI
@@ -8877,6 +8947,79 @@ mod tests {
         assert_eq!(super::sleep_gain(super::SLEEP_FADE_MS * 9), 1.);
         assert_eq!(super::sleep_gain(super::SLEEP_FADE_MS / 2), 0.25);
         assert_eq!(super::sleep_gain(0), 0.);
+    }
+
+    /// The linked devices go by what was published last, so a loop and a start that took a while
+    /// each reach them as one seek. An ordinary start sends nothing.
+    #[test]
+    fn linked_devices_hear_of_a_loop_and_of_a_slow_start() {
+        use super::{AppState, Arc, Clients, InnerTube, LinkSession, Player};
+        use listen_protocol::{ClientMessage, Playback, PlaybackKind};
+        struct NoWindow;
+        impl crate::host::Frontend for NoWindow {
+            fn emit_json(&self, _event: &str, _json: String) {}
+        }
+        crate::rt::block_on(async {
+            let app = crate::host::App::new(NoWindow);
+            let dir = std::env::temp_dir().join(format!("limusic-link-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let db = Arc::new(crate::db::Db::open(std::path::Path::new(":memory:")).unwrap());
+            let (link, mut sent) = LinkSession::joined_as_player(app.clone(), db.clone());
+            let lastfm = crate::lastfm::spawn(app.clone(), None, None, Default::default());
+            let state = AppState::new(
+                InnerTube::new(Default::default(), None).unwrap(),
+                Clients::bundled(),
+                Player::new(&dir.to_string_lossy()).unwrap(),
+                db,
+                app.clone(),
+                Arc::new(crate::orchestrator::tests::orchestrator()),
+                crate::listentogether::LtSession::new(app, String::new(), false, false).0,
+                link,
+                dir.clone(),
+                dir.clone(),
+                None,
+                None,
+                lastfm,
+            );
+            state.is_playing.store(true, Ordering::Relaxed);
+            let mut seeks = || {
+                std::iter::from_fn(|| sent.try_recv().ok())
+                    .filter_map(|m| match m {
+                        ClientMessage::Playback(p) if p.kind == PlaybackKind::Seek => {
+                            Some(p.position_ms)
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            // Where the other devices are when this one's file opens.
+            let shown = |position_ms| {
+                let mut p = Playback::at(PlaybackKind::ChangeTrack, position_ms);
+                p.playing = true;
+                state.link.publish(p);
+            };
+
+            shown(0);
+            state.on_duration(180.0).await;
+            for pos in [0.0, 0.25, 0.5] {
+                state.on_position(pos).await;
+            }
+            assert_eq!(seeks(), [0i64; 0], "an ordinary start");
+
+            shown(5_000);
+            state.on_duration(200.0).await;
+            state.on_position(0.0).await;
+            assert_eq!(seeks(), [0i64; 0], "nothing is heard yet");
+            for pos in [0.25, 0.5] {
+                state.on_position(pos).await;
+            }
+            assert_eq!(seeks(), [250], "a start five seconds late");
+
+            shown(199_000);
+            state.on_looped().await;
+            assert_eq!(seeks(), [0], "repeat one");
+            let _ = std::fs::remove_dir_all(&dir);
+        });
     }
 
     /// Add account must not carry the signed-in account's channel onto the new one: forced through
@@ -9362,6 +9505,52 @@ mod tests {
             queued: by.is_some(),
             queued_by: by.map(Into::into),
             ..Default::default()
+        }
+    }
+
+    /// A shuffle waits for its first song before it touches the queue. What was asked for last
+    /// plays, whichever song comes in first.
+    #[tokio::test]
+    async fn the_last_thing_asked_for_plays_while_a_shuffle_waits() {
+        use crate::boot::tests::{app_state, Server};
+        const SOON: std::time::Duration = std::time::Duration::from_secs(5);
+        const TOKEN: &str = "4qmFsgKHARIkVkxQTDVkRHg2ODFUNGJSN1pGMUl1V3pPdjFvbWxSYkU3UGlKGjplaDVRVkRwRFIyTnBSVVJCTTFGVlJrWlNWVlV3VWxWRmVFNXJSa1JSZWtXU0FRTUl1Z1R3QVFBJTNEmgIiUEw1ZER4NjgxVDRiUjdaRjFJdVd6T3Yxb21sUmJFN1BpSg%3D%3D";
+        for meanwhile in ["older answer first", "newer answer first", "a song", "a room"] {
+            let server = Server::start().await;
+            let st = app_state(server.client());
+            // A file that is gone: what plays never gets as far as asking YouTube for a stream.
+            let gone = || song("LOCAL:/nowhere/a.mp3", None);
+            let shuffle = |list: &str| {
+                let (st, id) = (st.clone(), Some(list.to_owned()));
+                // So long that the first song is all but surely not on the page that is here.
+                let rest = Some(super::Rest { token: TOKEN.into(), total: 1 << 40 });
+                tokio::spawn(async move {
+                    st.play_tracks(vec![gone()], None, id, None, true, rest, None).await
+                })
+            };
+            let mut waiting = vec![(shuffle("A"), server.next(SOON).await.expect("A's song"))];
+            let plays = match meanwhile {
+                "a song" => {
+                    st.play_song(gone()).await;
+                    None
+                }
+                "a room" => {
+                    st.lt.be_a_guest().await;
+                    None
+                }
+                _ => {
+                    waiting.push((shuffle("B"), server.next(SOON).await.expect("B's song")));
+                    Some("B")
+                }
+            };
+            if meanwhile == "newer answer first" {
+                waiting.reverse();
+            }
+            for (asked, request) in waiting {
+                request.answer(200, "{}").await;
+                asked.await.unwrap();
+            }
+            assert_eq!(st.queue.lock().await.source_id.as_deref(), plays, "{meanwhile}");
         }
     }
 
@@ -10775,15 +10964,15 @@ mod tests {
 
     #[test]
     fn loudness_gain_moves_toward_the_target() {
-        // "As It Was" measures loudnessDb 7.77 ⇒ -6.23 LUFS, 0.77 dB over the -7 target.
-        assert_eq!(loudness_gain(Some(7.77)).map(|g| (g * 100.0).round()), Some(-77.0));
+        // "As It Was" is at -6.23 LUFS, 0.77 dB over what YouTube Music plays at.
+        assert_eq!(loudness_gain(Some(0.77)), Some(-0.77));
+        assert_eq!(loudness_gain(Some(5.0)), Some(-5.0));
         // Exactly on target gets no filter at all.
-        assert_eq!(loudness_gain(Some(7.0)), None);
-        // Quieter masters are lifted: "Shape of You" 6.35 ⇒ +0.65 dB.
-        assert_eq!(loudness_gain(Some(6.35)).map(|g| (g * 100.0).round()), Some(65.0));
-        // ...but by no more than the cap ("bad guy" 0.11 would want +6.89).
-        assert_eq!(loudness_gain(Some(0.11)), Some(MAX_BOOST_DB));
-        assert_eq!(loudness_gain(Some(-5.0)), Some(MAX_BOOST_DB));
+        assert_eq!(loudness_gain(Some(0.0)), None);
+        // Quieter masters are lifted: "Shape of You" is 0.65 dB under.
+        assert_eq!(loudness_gain(Some(-0.65)), Some(0.65));
+        // ...but by no more than the cap.
+        assert_eq!(loudness_gain(Some(-8.0)), Some(MAX_BOOST_DB));
         // Extreme loudness clamps at −24 dB.
         assert_eq!(loudness_gain(Some(40.0)), Some(-24.0));
         // No metadata → no filter.

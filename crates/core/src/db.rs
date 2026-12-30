@@ -74,7 +74,7 @@ pub struct CachedStream {
     pub url: String,
     pub itag: i64,
     pub expires_at: i64,
-    /// Raw `loudnessDb` (main-client metadata) so a cache-hit replay still normalizes loudness.
+    /// `PlaybackData::loudness_db`, so a cache-hit replay still normalizes loudness.
     pub loudness_db: Option<f64>,
     /// YouTube's `musicVideoType` verdict, cached for the same reason: a hit skips `/player`, and
     /// without it a replay inside the cache window can't tell the player view whether the track

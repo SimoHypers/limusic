@@ -1130,6 +1130,12 @@ impl Player {
         // Scrubbing is aimed at the track that is playing, which during an overlap is the
         // incoming deck. The outgoing one has nothing to do with the new position.
         self.cancel_fade();
+        self.seek_on(position_secs)
+    }
+
+    /// [`Self::seek`] for a jump the listener did not make: a fade into this track goes on, where
+    /// cutting it short would take the last seconds of the track before.
+    pub fn seek_on(&self, position_secs: f64) -> Result<(), Error> {
         // `demuxer-cache-time` is the *end* of the cached range, so this only catches a forward
         // seek past it. A backward seek can need the network too (mpv prunes behind the reader);
         // the mpv log is what says which, when `LIMUSIC_MPV_LOG` is on.
@@ -3279,6 +3285,20 @@ mod tests {
         *p.decks.pending.lock().unwrap() = Some("next".into());
         assert!(p.drop_next());
         assert!(p.decks.pending.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn only_the_listeners_own_seek_cuts_a_fade() {
+        use super::Ordering::{Release, SeqCst};
+        let dir = tempfile::tempdir().unwrap();
+        let p = super::Player::new(dir.path().to_str().unwrap()).unwrap();
+        p.decks.fading.store(true, Release);
+        let fade = || p.decks.fade_gen.load(SeqCst);
+        let before = fade();
+        let _ = p.seek_on(5.); // nothing is loaded, so mpv refuses both
+        assert_eq!(fade(), before);
+        let _ = p.seek(5.);
+        assert_ne!(fade(), before);
     }
 
     #[test]

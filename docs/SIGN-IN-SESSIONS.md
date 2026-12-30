@@ -107,6 +107,8 @@ accounts can manage one page.
   YouTube rejects the session outright, or the ping comes back signed out, `heal_session` re-mints
   it from the login webview, but only when that webview still holds the same Google account, so
   healing can never move the app to a different account behind the user's back.
+  Renewing and the ping are two tasks (`renew_session` and `keep_session_alive` in
+  `crates/core/src/boot.rs`): a ping that is turned down waits for the renewal like any other request.
 - **Add account** (`login_webview` with `add_account: true`): webview signed out of Google, then
   Google's `accounts.google.com/AddSession` screen. If the cookie store cannot be cleared the flow
   stops with a `login-error` rather than signing in as the account already there.
@@ -119,3 +121,23 @@ accounts can manage one page.
   was the active one. Other saved accounts stay listed and switchable.
 - **Channel switch** (`switch_account`): unchanged, picks a YouTube channel *within* the active
   Google account.
+
+## After the computer slept
+
+The short-lived tokens die in a few hours without a request, so the first signed-in request after a
+night is turned down (401). In order:
+
+1. **The ping is due.** Windows counts the time asleep, so it goes out within half a minute of waking,
+   once however long the night was: the task sleeps for half an hour after each ping, it does not
+   catch up. Linux and macOS do not count it, so there it comes up to half an hour later.
+2. **No network yet:** three attempts to connect in about two seconds, then the ping gives up until the
+   next half hour. A failed connection says nothing about the session, so it does not start a renewal
+   or use up the one allowed per five minutes. A connection that died while asleep can take up to three
+   minutes to give up, and holds up nothing but the ping.
+3. **The first request to reach YouTube**, the ping or a page the user opened, is turned down, raises
+   `session_rejected` and waits. The renewing task is free, so `heal_session` starts at once. Requests
+   turned down meanwhile wait for the same renewal.
+4. **The renewal ends**, usually after 5 to 10 seconds. Everything that waited is sent once more, with
+   the new cookies if there are any. Turned down again, it says the session has expired.
+5. **The ping saves** the session it was answered with, unless a sign-in or an account switch holds the
+   `auth` lock: that one saves its own.

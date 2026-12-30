@@ -255,6 +255,7 @@ impl DetailPage {
         let n = self.songs().len();
         let top = || (0..n).find(|i| !rows.contains(i)).unwrap_or(n);
         let before = if bottom { n } else { top() };
+        self.cursor_stays(&rows);
         self.move_rows(rows, before, cx);
     }
 

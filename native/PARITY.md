@@ -742,8 +742,11 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Appearance: wallpaper palette from Matugen, wallust or pywal (136e4c3d, D176): the Tauri app's file and
       templates, followed through a link too, over every theme
 - [x] Playback: lyric sources (c6c7a300d), ambient light, Experimental badges
-- [ ] Keyboard focus through rows, presets and dropdowns (the native app is pointer only so far;
-      select mode's Space and Ctrl+A come with it; its Escape is built, D160)
+- [x] Keyboard: a playlist's songs and their menu without the mouse (35613d0b, D210). Past the Tauri app: the list is
+      one Tab instead of one per song, the arrows, Page Up, Page Down, Home and End move in it, the menu key opens
+      the row's menu, and the focus comes back to the row
+- [ ] Keyboard focus through the other lists (album, artist, search, library, queue, sidebar), the suggestions
+      under a playlist, card shelves and presets, on the same rule (SCREENS.md rule 24); select mode's Ctrl+A
 
 ### System integration
 

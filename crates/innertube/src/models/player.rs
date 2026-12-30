@@ -139,8 +139,11 @@ pub struct PlayerConfig {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioConfig {
+    /// Counted from a reference that is the client's: -7 LUFS on WEB_REMIX, -14 on VISIONOS,
+    /// ANDROID_VR and IOS. Read `perceptual_loudness_db`.
     #[serde(default)]
     pub loudness_db: Option<f64>,
+    /// The track's integrated loudness in LUFS.
     #[serde(default)]
     pub perceptual_loudness_db: Option<f64>,
 }
@@ -187,8 +190,10 @@ pub struct Format {
     pub approx_duration_ms: Option<String>,
     #[serde(default)]
     pub audio_channels: Option<i32>,
+    /// This format's integrated loudness in LUFS. `loudnessDb` is beside it, counted from the
+    /// client's reference (see [`AudioConfig`]).
     #[serde(default)]
-    pub loudness_db: Option<f64>,
+    pub track_absolute_loudness_lkfs: Option<f64>,
     #[serde(default)]
     pub signature_cipher: Option<String>,
     #[serde(default)]

@@ -508,6 +508,8 @@ pub struct RowOpts {
     /// On the suggestions' card (`bg-muted/40`): its lit copy is painted on the card's tint, not
     /// the page's.
     pub card: bool,
+    /// The keyboard is on this row (`rows.rs`): the kit's focus line, just inside its edge.
+    pub ring: bool,
 }
 
 /// What a suggestion's Add pill runs.
@@ -831,6 +833,11 @@ pub(super) fn row_face_with(
             None => d.children(length).child(more),
         })
         .children(opts.add.map(|added| add_pill(id, added, live, opts.in_place, on_add, cx)))
+        // Drawn by the lit copy too, which would cover it.
+        .when(opts.ring, |d| {
+            let line = div().absolute().inset_0().border_1().border_color(theme.ring);
+            d.child(line.rounded_t(top).rounded_b(bottom))
+        })
 }
 
 /// The two thumbs a table row shows under the pointer, at the end of its title: each one's rating

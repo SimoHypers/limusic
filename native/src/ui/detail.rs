@@ -38,6 +38,7 @@ use crate::i18n::{t, tf};
 use crate::model::{rest, Playback, Queue};
 use crate::theme;
 
+mod cursor;
 pub(super) mod picks;
 mod playing;
 mod reorder;
@@ -203,6 +204,14 @@ pub struct DetailPage {
     /// The list on its way to a row, and the playing row off screen: above it (true) or below.
     glide: Option<playing::Glide>,
     away: Option<bool>,
+    /// The keyboard's place in the songs, on a page that has one; the list row that wears its ring,
+    /// set each render; and the player view was over the page then.
+    cursor: Option<super::rows::Cursor<cursor::Id>>,
+    ring: Option<usize>,
+    pub(super) covered: bool,
+    /// The Esc being handled was pressed in the songs: one that closed a dialog has given them the
+    /// focus by the time the shell hears it, and must not take it away again.
+    pub(super) leaving: bool,
     /// The way back to the playing row, drawn by the shell over the page and its hovers.
     pub(super) now_pill: Entity<playing::Pill>,
     /// What runs once every page is in.
@@ -266,6 +275,10 @@ impl DetailPage {
         });
         let mut me = DetailPage {
             state,
+            cursor: DetailPage::has_cursor(&page).then(|| super::rows::Cursor::new(cx)),
+            ring: None,
+            covered: false,
+            leaving: false,
             page,
             data: None,
             error: None,
@@ -2653,6 +2666,43 @@ impl DetailPage {
         self.landings += 1;
     }
 
+    /// What the menu of the page's song `i` can do beyond the song's own entries.
+    fn row_from(&self, i: usize, cx: &Context<Self>) -> tracks::From {
+        let Some(song) = self.songs().get(i) else { return tracks::From::List };
+        let this = cx.entity().downgrade();
+        let yours = song.set_video_id.clone().filter(|_| self.own).map(|row| {
+            let this = this.clone();
+            let run = move |act: tracks::Act, cx: &mut App| {
+                let row = row.clone();
+                let _ = this.update(cx, |this, cx| match act {
+                    tracks::Act::Remove => this.remove_track(row, |_| {}, cx),
+                    tracks::Act::Top => this.move_to(row, false, cx),
+                    tracks::Act::Bottom => this.move_to(row, true, cx),
+                });
+            };
+            let whole = matches!(&self.data, Some(Data::Playlist(p)) if p.continuation.is_none());
+            let last = whole && i + 1 == self.songs().len();
+            tracks::Yours {
+                run: Rc::new(run),
+                top: self.movable && i > 0,
+                bottom: self.movable && !last,
+            }
+        });
+        let ticked = self.picked.keys.contains(&i);
+        match yours {
+            // A ticked row's menu saves every ticked song (`rowAdd`), not just its own.
+            _ if self.selecting && ticked && self.picked.keys.len() > 1 => {
+                let page = this.clone();
+                let many = move |cx: &App| {
+                    page.upgrade().map(|p| p.read(cx).picked_songs()).unwrap_or_default()
+                };
+                tracks::From::Picked(Rc::new(many), yours)
+            }
+            Some(yours) => tracks::From::Playlist(yours),
+            None => tracks::From::List,
+        }
+    }
+
     fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         match self.rows.get(ix).copied().unwrap_or(Row::Footer) {
@@ -2672,38 +2722,7 @@ impl DetailPage {
                 let Some(song) = self.songs().get(i) else { return div().into_any_element() };
                 let album = matches!(self.data, Some(Data::Album(_)));
                 let this = cx.entity().downgrade();
-                let yours = song.set_video_id.clone().filter(|_| self.own).map(|row| {
-                    let this = this.clone();
-                    let run = move |act: tracks::Act, cx: &mut App| {
-                        let row = row.clone();
-                        let _ = this.update(cx, |this, cx| match act {
-                            tracks::Act::Remove => this.remove_track(row, |_| {}, cx),
-                            tracks::Act::Top => this.move_to(row, false, cx),
-                            tracks::Act::Bottom => this.move_to(row, true, cx),
-                        });
-                    };
-                    let whole =
-                        matches!(&self.data, Some(Data::Playlist(p)) if p.continuation.is_none());
-                    let last = whole && i + 1 == self.songs().len();
-                    tracks::Yours {
-                        run: Rc::new(run),
-                        top: self.movable && i > 0,
-                        bottom: self.movable && !last,
-                    }
-                });
-                let ticked = self.picked.keys.contains(&i);
-                let from = match yours {
-                    // A ticked row's menu saves every ticked song (`rowAdd`), not just its own.
-                    _ if self.selecting && ticked && self.picked.keys.len() > 1 => {
-                        let page = this.clone();
-                        let many = move |cx: &App| {
-                            page.upgrade().map(|p| p.read(cx).picked_songs()).unwrap_or_default()
-                        };
-                        tracks::From::Picked(Rc::new(many), yours)
-                    }
-                    Some(yours) => tracks::From::Playlist(yours),
-                    None => tracks::From::List,
-                };
+                let from = self.row_from(i, cx);
                 let near = |at: Option<usize>| match self.rows.get(at?) {
                     Some(Row::Track(j)) => Some(*j),
                     _ => None,
@@ -2755,6 +2774,7 @@ impl DetailPage {
                                     wide: window_width(window, cx) >= 1024.,
                                     select: pick,
                                     columns: cells,
+                                    ring: self.ring == Some(ix),
                                     ..Default::default()
                                 },
                                 from,
@@ -3904,6 +3924,7 @@ impl Render for DetailPage {
         if !cx.has_active_drag() && self.held.as_ref().is_some_and(|h| !h.touch) {
             self.held = None; // it ended somewhere this page did not hear about
         }
+        let stop = self.watch_cursor(window, cx);
         self.step_glide(window, cx);
         // The pinned column header says what it covers of the list.
         hover::uncover();
@@ -3971,6 +3992,7 @@ impl Render for DetailPage {
                 .size_full()
                 .pb(px(super::bar_h())),
             )
+            .children(stop)
             .children(pinned)
             .children(self.watch_picks(cx))
             .children(self.watch_playing(cx))
