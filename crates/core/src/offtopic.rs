@@ -124,7 +124,8 @@ impl Skips {
     pub fn skip(&mut self, id: &str, pos: f64, secs: f64) -> Option<f64> {
         let part = self.at(pos).filter(|_| self.id == id)?;
         self.settled.push(pos);
-        let music = secs - self.parts.iter().map(|p| p.end.min(secs) - p.start).sum::<f64>();
+        let talk = |p: &Part| (p.end.min(secs) - p.start).max(0.);
+        let music = secs - self.parts.iter().map(talk).sum::<f64>();
         let same_cut = part.of <= 0. || (part.of - secs).abs() <= SAME_CUT;
         let to = part.end.min(secs - TAIL);
         if !same_cut || music < LEAST_MUSIC || to - pos < LEAST {
@@ -170,8 +171,10 @@ pub fn ask(state: &AppState, item: &SongItem, live: bool) -> bool {
         let id = item.video_id.clone();
         skips.known.insert(id.clone(), None);
         crate::rt::spawn(async move {
-            // A guest never skips by itself, so there is nothing to ask for.
-            let parts = if st.lt.is_guest().await { None } else { fetch(&id).await };
+            // A guest never skips by itself, so there is nothing to ask for. The private session can
+            // have been turned on since.
+            let quiet = st.lt.is_guest().await || st.db.private_session();
+            let parts = if quiet { None } else { fetch(&id).await };
             st.offtopic.lock().unwrap().answered(id, parts);
         });
     }
@@ -233,7 +236,7 @@ struct Segment {
 }
 
 /// The parts of `id` in an answer, which holds every video under the same prefix. In order, and
-/// those that touch or overlap as one.
+/// those that touch or overlap as one, if they were marked on the same cut.
 fn parse(body: &str, id: &str) -> serde_json::Result<Vec<Part>> {
     let videos: Vec<Video> = serde_json::from_str(body)?;
     let mut all: Vec<Part> = videos
@@ -248,7 +251,9 @@ fn parse(body: &str, id: &str) -> serde_json::Result<Vec<Part>> {
     let mut parts: Vec<Part> = Vec::new();
     for p in all {
         match parts.last_mut() {
-            Some(last) if p.start < last.end + LEAST => last.end = last.end.max(p.end),
+            Some(last) if p.start < last.end + LEAST && (p.of - last.of).abs() <= SAME_CUT => {
+                last.end = last.end.max(p.end)
+            }
             _ => parts.push(p),
         }
     }
@@ -414,6 +419,15 @@ mod tests {
         // Marked on a longer cut.
         let mut s = heard(&[Part { start: 0., end: 12., of: 250. }]);
         assert_eq!(play(&mut s, 0., 20., 240.), []);
+        // One of them on a longer cut: it lends its end to none it overlaps.
+        let body = r#"[{"videoID":"v","segments":[
+            {"segment":[0,10],"category":"music_offtopic","actionType":"skip","videoDuration":240},
+            {"segment":[8,50],"category":"music_offtopic","actionType":"skip","videoDuration":300}]}]"#;
+        let mut s = heard(&parse(body, "v").unwrap());
+        assert_eq!(play(&mut s, 0., 60., 240.), [(0.25, 10.)]);
+        // One past the end of this cut is no music to count on.
+        let mut s = heard(&[part(0., 220.), Part { start: 500., end: 600., of: 600. }]);
+        assert_eq!(play(&mut s, 0., 240., 240.), []);
         // Next to no music left: repeat one would spin.
         let mut s = heard(&[part(0., 238.)]);
         assert_eq!(play(&mut s, 0., 240., 240.), []);
