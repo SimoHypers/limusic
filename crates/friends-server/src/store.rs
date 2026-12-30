@@ -397,7 +397,7 @@ pub fn set_shows(conn: &Connection, person: &str, friend: &str, on: bool) -> Res
     Ok(n > 0)
 }
 
-/// Both rows, and what waits between the two.
+/// Both rows, what waits between the two, and the link of `a`, whose doing it is: `b` may still have it.
 pub fn unfriend(conn: &mut Connection, a: &str, b: &str) -> Result<bool> {
     let tx = conn.transaction()?;
     let either = "(person = ?1 AND friend = ?2) OR (person = ?2 AND friend = ?1)";
@@ -406,6 +406,9 @@ pub fn unfriend(conn: &mut Connection, a: &str, b: &str) -> Result<bool> {
         "DELETE FROM items WHERE (person = ?1 AND sender = ?2) OR (person = ?2 AND sender = ?1)",
         [a, b],
     )?;
+    if n > 0 {
+        tx.execute("DELETE FROM links WHERE person = ?1", [a])?;
+    }
     tx.commit()?;
     Ok(n > 0)
 }

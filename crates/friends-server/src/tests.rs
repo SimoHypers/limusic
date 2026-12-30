@@ -433,7 +433,8 @@ async fn knocks_and_rooms_pass_through_and_run_out() {
 async fn removed_and_blocked_friends_are_gone_on_both_sides() {
     let s = server().await;
     let (sam, maya) = (s.person("Sam").await, s.person("Maya").await);
-    maya.befriend(&sam).await;
+    let had = sam.code().await;
+    assert_eq!(maya.open(&had).await.0, StatusCode::OK);
     sam.send(&maya, json!({ "kind": "song", "track": track(A) })).await;
     sam.send(&maya, json!({ "kind": "knock" })).await;
     let (mut at_maya, _, items) = maya.come().await;
@@ -448,6 +449,10 @@ async fn removed_and_blocked_friends_are_gone_on_both_sides() {
     at_sam.quiet().await;
     let (_, friends, items) = maya.come().await;
     assert!(friends.is_empty() && items.is_empty());
+
+    // The link they came in with is no way back.
+    assert_eq!(maya.open(&had).await.1["error"], "gone");
+    assert!(sam.come().await.1.is_empty());
 
     // Back with a new link, then blocked: the next link looks dead to them.
     maya.befriend(&sam).await;
