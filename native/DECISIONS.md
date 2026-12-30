@@ -3699,8 +3699,12 @@ the database. The words around a title ("Watched ...") are read off the file, ne
   what goes to whom, with the button that turns it on. Once on, the pill only shows and hides translations; hidden, nothing
   is sent.
 - **One request a song, for a song whose lyrics are on screen**: a view asks (`NowLyrics::untranslated`), after 800 ms, so a song
-  skipped past is never sent. Plain English is not sent for a reader of English. After Google says "too many", songs wait 15
-  minutes; Try again does not.
+  skipped past is never sent. Plain English is not sent for a reader of English.
+- **Google is asked under three client names, in turn** (2026-12-30): `gtx`, the Chrome dictionary's `dict-chrome-ex` and
+  `at`, starting from the one that answered last. Google limits each on its own and answers one with "too many" for minutes
+  at a time, however little the app sent, so a refusal moves on to the next at once. Only when all three refuse do songs
+  wait 15 minutes; Try again does not. A translation service of the project's own, with one cache for everyone, is the
+  next step if listeners still see the limit.
 - **Kept by its words, not by its song**: the key is a hash of the lines, the language and the translator, so another source or
   another upload with the same lyrics costs nothing, and corrected lyrics are translated again.
 - **A source's own translation wins when it is in the language** (Netease, simplified Chinese only), else ours replaces it.
