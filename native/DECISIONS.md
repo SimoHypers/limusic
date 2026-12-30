@@ -4066,7 +4066,7 @@ and nobody goes to a page to see who is around. A dropdown list came next: it sh
 ### D214. What a friend sends is read strictly, and hiding looks like leaving (2026-12-31)
 **Decision:** what the second look at Friends before its first release settled, for both apps and the server.
 - **A cover comes from `lh`, `yt` or `i` and digits, right before one of Google's three picture domains** (`listen_protocol::google_image`, Listen
-  Together too). Not from any name under them: those also name machines anybody can rent, and a cover loads without a click.
+  Together too), not from any name under those.
 - **A picture is a plain JPEG of 512 px at most or nothing** (`friends_protocol::is_photo`), looked at by the server and again by the app before it
   is decoded or kept. A name or a title with hidden characters or piles of marks is refused or cleaned (`clean_words`).
 - **One bad entry is left out, never the list** (`ServerMessage::State`): an app must stay usable when a newer one adds something.
@@ -4083,3 +4083,18 @@ and nobody goes to a page to see who is around. A dropdown list came next: it sh
   here is sent with one click at the end of the row. Asking to listen along is taken back with a second click. A report asks first.
 - **What waits folds after four**, questions before songs: who listens now is what the panel is opened for.
 **Binds:** a new field somebody else fills in is checked on the server and read by these; a new kind of row in the panel does something on a click.
+
+### D215. Every line being sung is lit, however many there are (2026-12-31, #926)
+**Decision:** a line stays lit, sweeping, until its last word ends, whoever sings it and whatever started meanwhile. The last line to start
+also stays lit until the next one does, as before. Before, only the newest line was: the first of two singers went dark the moment the
+second came in, unless the overlap was written as background vocals.
+- **The words' own times decide**, not the singer: many lyrics name nobody, and about one line in twenty of the word-timed songs measured
+  runs over the start of the next by more than 0.2 s. A line timed only as a whole has nothing that says when it ends, so it still ends at the next one.
+- **The view still moves to the newest line,** and what is sung over it is a line or two above, in sight. Where it would not be (the mini
+  player shows three lines), the newest one rests lower, a little past the middle at most (`rest_at`). Holding the view back until the first
+  singer is done would make it late for every line whose last word runs over by a moment.
+- **In the lyric editor the loop plays on through the next singer's line** while a line they answer is tapped, or it would start over, and
+  drop the take, 0.6 s after they come in. Once the line is timed the loop is its own again.
+- **The service needed no change:** it asks that lines start in order and says nothing about where they end.
+**Layouts:** all that `LyricsView` draws (D186). The line under the cover has room for one line and shows the newest.
+**Binds:** what is sung now is `voices::sung_at`, a list. Nothing new asks for "the" line being sung, except to place the view.
