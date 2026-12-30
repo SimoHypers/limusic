@@ -12,7 +12,7 @@ use gpui_component::hover_card::HoverCard;
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::popover::Popover;
 use gpui_component::{ActiveTheme as _, ThemeStyled as _};
-use limusic_core::friends::{Friend, Phase, NOTE_MAX};
+use limusic_core::friends::{Friend, Phase, Status, NOTE_MAX};
 
 use super::super::widgets::{button, icon};
 use super::super::{motion, nav};
@@ -69,11 +69,16 @@ pub(in crate::ui) fn width(window: &Window, cx: &App) -> f32 {
 }
 
 pub(in crate::ui) fn row(anchor: Anchor, window: &mut Window, cx: &mut App) -> AnyElement {
-    let (there, me, mine, mut faces) = {
+    let (phase, mut me, mine, mut faces) = {
         let m = model(cx);
         let f = m.read(cx);
-        (f.view.phase != Phase::Off, f.view.me.clone(), f.mine, f.faces())
+        (f.view.phase, f.view.me.clone(), f.mine, f.faces())
     };
+    let there = phase != Phase::Off;
+    // Cut off, friends see us as away: a green dot would say something else.
+    if matches!(phase, Phase::Offline | Phase::Full | Phase::Update) {
+        me.status = Status::Off;
+    }
     let rest = faces.split_off(faces.len().min(room(window)));
     let mine = there.then(|| {
         let id = "title-friends-mine";

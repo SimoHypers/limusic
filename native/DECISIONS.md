@@ -4062,3 +4062,24 @@ and nobody goes to a page to see who is around. A dropdown list came next: it sh
   step, for the code on a lost one still works.
 **Why:** both used to go back on by themselves or wipe the profile on one bad answer, and nobody would have seen why.
 **Binds:** a new switch about being seen goes through `FriendsSession::switch`; an action on one field puts only that field back.
+
+### D214. What a friend sends is read strictly, and hiding looks like leaving (2026-12-31)
+**Decision:** what the second look at Friends before its first release settled, for both apps and the server.
+- **A cover comes from `lh`, `yt` or `i` and digits, right before one of Google's three picture domains** (`listen_protocol::google_image`, Listen
+  Together too). Not from any name under them: those also name machines anybody can rent, and a cover loads without a click.
+- **A picture is a plain JPEG of 512 px at most or nothing** (`friends_protocol::is_photo`), looked at by the server and again by the app before it
+  is decoded or kept. A name or a title with hidden characters or piles of marks is refused or cleaned (`clean_words`).
+- **One bad entry is left out, never the list** (`ServerMessage::State`): an app must stay usable when a newer one adds something.
+- **Invisible leaves the last song where it is**, as closing the app does. When it vanished at once, a friend could tell the two apart. Turning
+  sharing off, or a private session, still takes the last song away.
+- **Signing out works without the server** and says that the other devices still list this one. The question before it offers the recovery code.
+- **A new profile asks once to keep its recovery code** (`View::keep_code`), when there is a first friend to lose: there is no email behind a
+  profile, so that code is the only way back, and nobody finds it in Settings by themselves.
+- **In a room a person wears their Friends name and face** unless they gave others for rooms (`Friends::room_face`,
+  `LtSession::wear_unless_picked`), in the Listen Together window too, and `ui/face.rs` draws both.
+- **What a friend sends is a system notification while no Limusic window has the keyboard** (`notify::told`, a switch in the tab, on). A toast in a
+  hidden window told nobody, and "can I listen along" waits five minutes. Do not disturb keeps it away.
+- **A click on somebody's row opens their menu**, where a row has no song to play; a row that answered only a right-click looked dead. What plays
+  here is sent with one click at the end of the row. Asking to listen along is taken back with a second click. A report asks first.
+- **What waits folds after four**, questions before songs: who listens now is what the panel is opened for.
+**Binds:** a new field somebody else fills in is checked on the server and read by these; a new kind of row in the panel does something on a click.

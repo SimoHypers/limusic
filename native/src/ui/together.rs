@@ -284,7 +284,10 @@ impl Together {
     fn new(given: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let st = nav::state(cx);
         let lt = model(cx);
-        let saved = st.db.get_setting(NAME_KEY).unwrap_or_default();
+        // The name friends know, before one is typed for a room.
+        let saved = st.db.get_setting(NAME_KEY).filter(|n| !n.is_empty());
+        let saved =
+            saved.unwrap_or_else(|| super::friends::model(cx).read(cx).view.me.name.clone());
         let name = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(t("dialogs.listen_together.your_name_placeholder"))
@@ -409,6 +412,9 @@ impl Together {
                     st.db.set_setting("lt_server_url", &server);
                     st.lt.set_server_url(server).await;
                 }
+                if let Some(face) = st.friends.room_face() {
+                    st.lt.wear_unless_picked(face).await;
+                }
                 match code {
                     Some(code) => st.lt.join_room(code, name).await,
                     None => st.lt.create_room(name).await,
@@ -472,9 +478,11 @@ fn destructive(b: Button, cx: &App) -> Button {
     b.custom(variant).bg(d.opacity(if dark { 0.2 } else { 0.1 }))
 }
 
+/// The face picked for rooms, or the one friends know.
 fn read_face(st: &limusic_core::state::AppState) -> Face {
     let saved = st.db.get_setting(FACE_KEY).unwrap_or_default();
-    serde_json::from_str(&saved).unwrap_or_default()
+    let picked = serde_json::from_str(&saved).ok().filter(|f| *f != Face::default());
+    picked.or_else(|| st.friends.room_face()).unwrap_or_default()
 }
 
 /// Who the room's list shows, in order: the host, then everyone as they came, then those whose

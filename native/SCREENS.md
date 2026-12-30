@@ -647,6 +647,8 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   A dialog whose field is only sometimes there keeps the focus itself when it is not (a
   `track_focus` root, focused from `cx.defer_in` in the constructor so it lands after the dialog
   opens) and captures `gpui_base::actions::Confirm` beside `Enter` (save picker, 2026-12-05).
+  With a one-line field focused it closes just the same, after the field's own `PressEnter`: a dialog that asks a server
+  first says `.on_ok(|_, _, _| false)` and closes itself on a yes, or a failed answer takes what was typed with it (`friends/profile.rs`, 2026-12-31).
   A step that drops the field it was focused in takes the focus itself, and a capture that routes
   Enter returns without it when a button in the subtree has it: Tab-then-Enter must reach the
   button, not whatever the row above it does (the save picker's duplicates step, 2026-12-05).

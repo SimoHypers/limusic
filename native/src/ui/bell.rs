@@ -1052,7 +1052,10 @@ fn entry(
         Entry::Friend(i) => {
             let key = format!("f:{}", i.id);
             let (picture, said, under) = friends::told(&i, PIC, cx);
+            // One line alone stands in the middle of the picture beside it.
+            let alone = under.is_none();
             let body = div().child(line(said)).children(under.map(detail));
+            let body = body.when(alone, |d| d.min_h(px(PIC)).flex().flex_col().justify_center());
             // A song plays, a question gets its yes; a new friend is only told.
             let go = friends::action_of(&i).map(|(_, go)| -> Click { Box::new(move |cx| go(cx)) });
             let lit = lit.contains(&key);

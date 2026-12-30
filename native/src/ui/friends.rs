@@ -13,9 +13,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    canvas, div, hsla, img, prelude::*, px, AnyElement, App, DispatchPhase, Div, Entity,
-    FontWeight, Global, HighlightStyle, Hsla, ImageSource, MouseDownEvent, MouseMoveEvent,
-    SharedString, StyledText, Window,
+    canvas, div, img, prelude::*, px, AnyElement, App, DispatchPhase, Div, Entity, FontWeight,
+    Global, HighlightStyle, Hsla, ImageSource, MouseDownEvent, MouseMoveEvent, SharedString,
+    StyledText, Window,
 };
 use gpui_component::input::InputState;
 use gpui_component::{ActiveTheme as _, WindowExt as _};
@@ -26,7 +26,7 @@ use limusic_core::friends::{
 };
 use serde_json::Value;
 
-use super::widgets::{icon, thumb};
+use super::widgets::icon;
 use super::{covers, nav, toast};
 use crate::i18n::{t, tf};
 
@@ -38,6 +38,9 @@ mod picture;
 pub(super) mod profile;
 pub(super) mod send;
 mod status;
+
+/// Whether what a friend sends is a system notification while the app is in the background.
+pub(super) const NOTIFY: &str = "native_friends_notify";
 
 /// What the engine last said about friends, and what only this window knows.
 #[derive(Default)]
@@ -265,66 +268,30 @@ pub(super) fn words(code: &str) -> String {
 
 // --- Faces ----------------------------------------------------------------------------------------
 
-/// The eight colours a face can have. Not from the theme: it is somebody's own colour, and has to
-/// be the same one on every friend's screen.
-const TINTS: [(f32, f32); 8] = [
-    (348., 0.86),
-    (24., 0.84),
-    (44., 0.62),
-    (130., 0.42),
-    (182., 0.62),
-    (209., 0.9),
-    (258., 0.86),
-    (318., 0.62),
-];
-
-pub(super) fn tint(n: u8) -> Hsla {
-    let (h, s) = TINTS[usize::from(n) % TINTS.len()];
-    let l = if s < 0.7 { 0.62 } else { 0.76 };
-    hsla(h / 360., s, l, 1.)
-}
-
-/// Dark enough to read on every tint.
-fn tint_ink(n: u8) -> Hsla {
-    Hsla { s: 0.5, l: 0.13, ..tint(n) }
-}
-
 /// Somebody's face, a circle `side` across: their picture, or a cover, or their first letter.
 pub(super) fn face(f: &Face, name: &str, side: f32, cx: &App) -> AnyElement {
     round(None, f, name, side, cx)
 }
 
-/// [`face`], wearing `picture` when there is one that is not on the server or not on this disk.
+/// [`face`], wearing `picture` when there is one that is not on the server or not on this disk. The
+/// rest is a face as rooms have them.
 fn round(picture: Option<ImageSource>, f: &Face, name: &str, side: f32, cx: &App) -> AnyElement {
-    let letter =
-        name.trim().chars().next().map_or_else(|| "?".into(), |c| c.to_uppercase().to_string());
-    let (fill, ink) = (tint(f.tint), tint_ink(f.tint));
-    let plain = move || {
-        div()
-            .size(px(side))
-            .flex_none()
-            .rounded_full()
-            .bg(fill)
-            .text_color(ink)
-            .text_size(px((side * 0.42).round()))
-            .line_height(px(side))
-            .text_center()
-            .font_weight(FontWeight::BOLD)
-            .child(letter.clone())
-            .into_any_element()
+    let plain = limusic_core::listentogether::Face {
+        tint: Some(f.tint),
+        cover: f.cover.clone(),
+        pic: None,
     };
     let photo = || nav::state(cx).friends.photo(f, true);
-    let src = picture
-        .or_else(|| Some(covers::disk_at(Arc::from(photo()?.as_path()), side, 256)))
-        .or_else(|| Some(covers::net_at(thumb(f.cover.as_ref()?, 226), side, side)));
-    let Some(src) = src else { return plain() };
+    let src = picture.or_else(|| Some(covers::disk_at(Arc::from(photo()?.as_path()), side, 256)));
+    let Some(src) = src else { return super::face::face(&plain, name, side) };
+    let name = name.to_owned();
     img(src)
         .size(px(side))
         .aspect_ratio(1.)
         .flex_none()
         .rounded_full()
         .object_fit(gpui::ObjectFit::Cover)
-        .with_fallback(plain)
+        .with_fallback(move || super::face::face(&plain, &name, side))
         .into_any_element()
 }
 
@@ -418,6 +385,11 @@ fn arrived(item: &Item, cx: &mut App) {
         return;
     }
     let Some(f) = m.read(cx).view.friend(&item.from).cloned() else { return };
+    let (_, line, under) = told(item, 36., cx);
+    // In the background nobody sees a toast, and a question waits five minutes only.
+    if nav::state(cx).db.get_setting(NOTIFY).as_deref() != Some("false") {
+        crate::notify::told(&line, &under.unwrap_or_default(), cx);
+    }
     let i = item.clone();
     let art = move |cx: &App| told(&i, 36., cx).0;
     toast::from_friend(cx, Rc::new(art), line_of(item, &f.name), action_of(item));
@@ -455,8 +427,11 @@ fn let_in(item: &Item, cx: &App) {
     act(cx, move |s| async move { s.let_in(&i).await }, |(), _| {});
 }
 
-/// Ask to listen along; the answer opens the room by itself.
+/// Ask to listen along; the answer opens the room by itself. While they are being asked: stop that.
 pub(super) fn listen_with(f: &Friend, cx: &mut App) {
+    if model(cx).read(cx).view.asked.contains_key(&f.id) {
+        return nav::state(cx).friends.stop_asking(&f.id);
+    }
     if super::together::model(cx).read(cx).in_room() {
         return toast::error(cx, words("in_room"));
     }
@@ -468,11 +443,14 @@ pub(super) fn listen_with(f: &Friend, cx: &mut App) {
         move |(), cx| toast::info(cx, tf("friends.asked", &[("name", &name)])),
     );
     // Nobody says no on a friend's behalf, so silence is the answer (the engine lets go of it too).
-    let wait = std::time::Duration::from_secs(limusic_core::friends::KNOCK_SECS as u64);
+    // A little later than that: the engine counts from when it sent the question.
+    let wait = std::time::Duration::from_secs(limusic_core::friends::KNOCK_SECS as u64 + 2);
     cx.spawn(async move |cx| {
         cx.background_executor().timer(wait).await;
         cx.update(|cx| {
-            if model(cx).read(cx).view.asked.contains_key(&id2) {
+            // Asked once more meanwhile: that one has its own five minutes.
+            let until = model(cx).read(cx).view.asked.get(&id2).copied();
+            if until.is_some_and(|t| t <= chrono::Utc::now().timestamp()) {
                 nav::state(cx).friends.stop_asking(&id2);
                 toast::info(cx, tf("friends.no_answer", &[("name", &name2)]));
             }

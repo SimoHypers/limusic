@@ -6,8 +6,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, App, Context, Div, Entity,
-    FontWeight, Hsla, ScrollHandle, SharedString, Subscription, Window,
+    div, linear_color_stop, linear_gradient, point, prelude::*, px, AnyElement, App, Context, Div,
+    Entity, FontWeight, Hsla, MouseButton, ScrollHandle, SharedString, Subscription, Window,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::{ContextMenuExt as _, PopupMenu};
@@ -18,11 +18,13 @@ use limusic_core::friends::{Friend, Item, ItemKind, Phase, Song, Status, Track};
 
 use super::super::tracks::{track_menu, From};
 use super::super::widgets::{button, ghost, icon, icon_button};
-use super::super::{bell, cards, hover, motion, nav, skeleton, stats, topbar, Panels};
-use super::card::{self, dates, how, last_played, line_up, played};
+use super::super::{
+    bell, cards, hover, motion, nav, open_settings_on, settings, skeleton, stats, topbar, Panels,
+};
+use super::card::{self, dates, how, last_played, line_up, played, plays};
 use super::status::worn;
 use super::{
-    add, body, come_back, dismiss, face, fine, listen_with, model, profile, song_of, Face,
+    add, body, come_back, dismiss, face, fine, listen_with, model, profile, send, song_of, Face,
 };
 use crate::i18n::{t, tf};
 use crate::theme;
@@ -30,9 +32,13 @@ use crate::theme;
 /// From the panel's edge to a card or a row's wash, and from there to what is in it.
 const EDGE: f32 = 12.;
 const PAD: f32 = 8.;
+/// What waits before the rest folds away: who listens now is what the panel is opened for.
+const WAITING: usize = 4;
 
 pub(in crate::ui) struct Panel {
     list: ScrollHandle,
+    /// Everything that waits, unfolded until the panel closes.
+    all: bool,
     _subs: [Subscription; 3],
 }
 
@@ -40,18 +46,24 @@ impl Panel {
     pub fn new(panels: Entity<Panels>, cx: &mut Context<Self>) -> Self {
         let open = panels.clone();
         // Looked at is seen, on the way in and while it stands open.
-        let look = move |cx: &mut Context<Self>| {
-            if open.read(cx).friends {
-                nav::state(cx).friends.mark_seen();
+        let look = move |this: &mut Self, cx: &mut Context<Self>| {
+            match open.read(cx).friends {
+                true => nav::state(cx).friends.mark_seen(),
+                // It opens at what is new, however far down it was left.
+                false => {
+                    this.all = false;
+                    this.list.set_offset(point(px(0.), px(0.)));
+                }
             }
             cx.notify();
         };
         let look2 = look.clone();
         Panel {
             list: ScrollHandle::new(),
+            all: false,
             _subs: [
-                cx.observe(&model(cx), move |_, _, cx| look(cx)),
-                cx.observe(&panels, move |_, _, cx| look2(cx)),
+                cx.observe(&model(cx), move |this, _, cx| look(this, cx)),
+                cx.observe(&panels, move |this, _, cx| look2(this, cx)),
                 topbar::on_status(cx, |cx| cx.notify()),
             ],
         }
@@ -73,7 +85,7 @@ pub(in crate::ui) fn add_button(cx: &App) -> Option<AnyElement> {
 
 impl Render for Panel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (phase, out, back, friends, waiting) = {
+        let (phase, out, back, friends, mut waiting) = {
             let m = model(cx);
             let m = m.read(cx);
             let v = &m.view;
@@ -90,10 +102,20 @@ impl Render for Panel {
         }
         let mut rows: Vec<AnyElement> = Vec::new();
         rows.extend(note(phase, cx).map(|n| n.into_any_element()));
+        if phase == Phase::On && model(cx).read(cx).view.keep_code {
+            rows.push(keep_code(cx).into_any_element());
+        }
         if friends.is_empty() {
             rows.extend((0..3).map(|_| skeleton::row(true).into_any_element()));
         }
         let dates = dates(cx);
+        // A question waits for minutes, a song for days.
+        waiting.sort_by_key(|i| i.kind == ItemKind::Song);
+        // One row more is no reason to fold.
+        let fold = !self.all && waiting.len() > WAITING + 1;
+        if fold {
+            waiting.truncate(WAITING);
+        }
         let left: Vec<_> = waiting
             .iter()
             .filter_map(|i| Some(left(i, model(cx).read(cx).view.friend(&i.from)?, &dates, cx)))
@@ -101,6 +123,19 @@ impl Render for Panel {
         if !left.is_empty() {
             rows.push(title("friends.for_you", None, cx));
             rows.extend(left);
+        }
+        if fold {
+            let more = button("friends-left-all")
+                .custom(ghost(cx.theme().muted_foreground, cx))
+                .label(t("common.show_more"))
+                .w_full()
+                .h(px(28.))
+                .xsmall()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.all = true;
+                    cx.notify();
+                }));
+            rows.push(more.into_any_element());
         }
         // As in the title bar: who is listening first. Of who is not here, the latest to stop.
         let here = model(cx).read(cx).faces().into_iter().filter(|f| f.status != Status::Off);
@@ -166,32 +201,43 @@ fn note(phase: Phase, cx: &App) -> Option<Div> {
         _ if topbar::private(cx) => ("IncognitoIcon", t("friends.private_on"), false),
         _ => return None,
     };
+    let retry = again.then(|| {
+        small("friends-retry", "common.retry").on_click(|_, _, cx| nav::state(cx).friends.retry())
+    });
+    Some(strip(glyph, text, cx).children(retry))
+}
+
+/// The one way back to these people, which the user has not looked at yet.
+fn keep_code(cx: &App) -> Div {
+    let muted = cx.theme().muted_foreground;
+    let show = small("friends-keep-code", "friends.show").on_click(|_, window, cx| {
+        open_settings_on(settings::Tab::Friends, Some("friends.recovery_title".into()), window, cx);
+    });
+    let later = t("friends.not_now");
+    let away = icon_button("friends-keep-away", "Cancel01Icon", 12., later, muted, cx, {
+        |_, _, cx| nav::state(cx).friends.code_read()
+    });
+    strip("Key01Icon", t("friends.keep_code"), cx).child(show).child(away.size(px(20.)).flex_none())
+}
+
+/// A word to the user over the list. What can be done about it goes at its end.
+fn strip(glyph: &'static str, text: String, cx: &App) -> Div {
     let theme = cx.theme();
-    Some(
-        div()
-            .mt(px(6.))
-            .px(px(10.))
-            .py_2()
-            .flex()
-            .items_center()
-            .gap_2()
-            .rounded(theme::radius_lg())
-            .bg(theme.foreground.opacity(0.06))
-            .child(icon(glyph).size(px(14.)).flex_none().text_color(theme.muted_foreground))
-            .child(fine().flex_1().min_w_0().child(text))
-            .when(again, |d| {
-                d.child(
-                    button("friends-retry")
-                        .outline()
-                        .flex_none()
-                        .label(t("common.retry"))
-                        .h(px(24.))
-                        .px_2()
-                        .xsmall()
-                        .on_click(|_, _, cx| nav::state(cx).friends.retry()),
-                )
-            }),
-    )
+    div()
+        .mt(px(6.))
+        .px(px(10.))
+        .py_2()
+        .flex()
+        .items_center()
+        .gap_2()
+        .rounded(theme::radius_lg())
+        .bg(theme.foreground.opacity(0.06))
+        .child(icon(glyph).size(px(14.)).flex_none().text_color(theme.muted_foreground))
+        .child(fine().flex_1().min_w_0().child(text))
+}
+
+fn small(id: &'static str, label: &str) -> Button {
+    button(id).outline().flex_none().label(t(label)).h(px(24.)).px_2().xsmall()
 }
 
 // --- Rows -----------------------------------------------------------------------------------------
@@ -216,6 +262,7 @@ struct Row {
     tools: Vec<AnyElement>,
     shown: f32,
     go: Option<Rc<dyn Fn(&mut App)>>,
+    /// On a right-click, and on any click where there is no `go`.
     menu: Option<Menu>,
 }
 
@@ -224,7 +271,7 @@ impl Row {
         let id = self.id.clone();
         motion::hovered(id.clone(), move |h, _, cx| {
             let theme = cx.theme();
-            let lit = if self.go.is_some() { h.t } else { 0. };
+            let lit = if self.go.is_some() || self.menu.is_some() { h.t } else { 0. };
             let base = self.base.blend(theme.accent.opacity(lit));
             let muted = theme.muted_foreground;
             let (name, line) = self.words;
@@ -244,9 +291,12 @@ impl Row {
                     .children(self.tools);
                 motion::reveal(tools, h.t.max(self.shown))
             });
-            let go = self.go;
-            let el = div()
-                .id(id)
+            let el = match self.go {
+                Some(go) => div().id(id).cursor_pointer().on_click(move |_, _, cx| go(cx)),
+                None if self.menu.is_some() => hover::menu_spot(id).cursor_pointer(),
+                None => div().id(id),
+            };
+            let el = el
                 .h(px(self.tall))
                 .px(px(PAD))
                 .flex()
@@ -256,7 +306,6 @@ impl Row {
                 // The panel lets a little of the page through: the wash alone, not `base`, or the
                 // row shows as a patch on it.
                 .bg(theme.accent.opacity(lit))
-                .when_some(go, |d, go| d.cursor_pointer().on_click(move |_, _, cx| go(cx)))
                 .child((self.lead)(base, h.t, cx))
                 .child(
                     div()
@@ -274,7 +323,9 @@ impl Row {
                                 .when(self.faint, |d| d.text_color(muted))
                                 .child(name),
                         )
-                        .child(fine().truncate().text_color(muted).child(line))
+                        .when(!line.is_empty(), |d| {
+                            d.child(fine().truncate().text_color(muted).child(line))
+                        })
                         .children(tools),
                 )
                 .children(self.end);
@@ -309,6 +360,18 @@ fn about(f: &Friend, cx: &App) -> (Menu, AnyElement) {
     (menu, spot.into_any_element())
 }
 
+/// One click sends them what plays here, while something does.
+fn sender(f: &Friend, cx: &App) -> Option<AnyElement> {
+    let (id, to) = (format!("friends-send-{}", f.id), f.id.clone());
+    let (tip, ink) = (t("friends.send_playing"), cx.theme().foreground);
+    let send = |cx: &App| {
+        icon_button(SharedString::from(id), "SendIcon", 16., tip, ink, cx, move |_, _, cx| {
+            send::playing_to(vec![to.clone()], cx)
+        })
+    };
+    plays(cx).then(|| send(cx).size(px(24.)).into_any_element())
+}
+
 /// Somebody listening: them over their song. What is about the person stands in the upper row, what
 /// is about the song in the lower one, which a click plays.
 fn listening(f: Friend, s: &Song, cx: &App) -> AnyElement {
@@ -325,14 +388,10 @@ fn listening(f: Friend, s: &Song, cx: &App) -> AnyElement {
         id("along"),
         "HeadphonesIcon",
         16.,
-        t(if asking { "friends.asking" } else { "friends.listen_along" }),
+        t(if asking { "friends.stop_asking" } else { "friends.listen_along" }),
         if asking { theme.primary } else { fg },
         cx,
-        move |_, _, cx| {
-            if !model(cx).read(cx).view.asked.contains_key(&with.id) {
-                listen_with(&with, cx)
-            }
-        },
+        move |_, _, cx| listen_with(&with, cx),
     )
     .size(px(24.))
     .into_any_element();
@@ -356,11 +415,12 @@ fn listening(f: Friend, s: &Song, cx: &App) -> AnyElement {
         id: id("row"),
         tall: 48.,
         base: top,
-        words: (f.name.clone(), how(&f)),
-        lead: Box::new(move |base, _, cx| worn(&f, 32., base, cx).into_any_element()),
+        // Asked and not answered yet says so without the pointer.
+        words: (f.name.clone(), if asking { t("friends.asking") } else { how(&f) }),
         faint: false,
         end: None,
-        tools: vec![join, more],
+        tools: sender(&f, cx).into_iter().chain([join, more]).collect(),
+        lead: Box::new(move |base, _, cx| worn(&f, 32., base, cx).into_any_element()),
         shown: 0.,
         go: None,
         menu: Some(menu),
@@ -392,6 +452,8 @@ fn person(f: Friend, dates: &stats::Dates, cx: &App) -> AnyElement {
             Some(ago) => format!("{} · {ago}", s.track.title),
             None => s.track.title.clone(),
         },
+        // They stand under the title that says so already.
+        None if off && f.note.is_empty() => String::new(),
         _ => how(&f),
     };
     let last = f.last.as_ref().map(|s| {
@@ -404,7 +466,11 @@ fn person(f: Friend, dates: &stats::Dates, cx: &App) -> AnyElement {
                 .flex_none()
                 .cursor_pointer()
                 .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                .on_click(move |_, _, cx| cards::play_song(song.clone(), cx))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    cards::play_song(song.clone(), cx)
+                })
                 .child(
                     div()
                         .opacity(if off { 0.6 + 0.4 * h.t } else { 1. })
@@ -415,6 +481,7 @@ fn person(f: Friend, dates: &stats::Dates, cx: &App) -> AnyElement {
         .into_any_element()
     });
     let (menu, more) = about(&f, cx);
+    let tools = sender(&f, cx).into_iter().chain([more]).collect();
     Row {
         id: format!("friends-row-{}", f.id).into(),
         tall: 44.,
@@ -423,7 +490,7 @@ fn person(f: Friend, dates: &stats::Dates, cx: &App) -> AnyElement {
         lead: Box::new(move |base, _, cx| worn(&f, 32., base, cx).into_any_element()),
         faint: off,
         end: last,
-        tools: vec![more],
+        tools,
         shown: 0.,
         go: None,
         menu: Some(menu),

@@ -12,9 +12,10 @@ use gpui_component::{ActiveTheme as _, WindowExt as _};
 use innertube::SongItem;
 use limusic_core::friends::{clean_code, clean_name, google_image, Face, NAME_MAX, TINTS};
 
+use super::super::face::tint;
 use super::super::widgets::{self, cover, dialog_footer, icon};
 use super::super::{home, nav, together};
-use super::{add, model, picture, round, tint, toast, words};
+use super::{add, model, picture, round, toast, words};
 use crate::i18n::t;
 
 /// A Friends dialog: its title, and `body` 24 px in from every edge.
@@ -30,6 +31,8 @@ pub(in crate::ui) fn dialog(
             .w(px(w))
             .p_6()
             .title(div().min_w_0().truncate().child(title.clone()))
+            // Enter in a field asks the server first, and only a yes closes it.
+            .on_ok(|_, _, _| false)
             .child(div().pt_2().child(body()))
     });
 }
@@ -118,7 +121,12 @@ impl Setup {
         });
         // Once the dialog is open: it takes the focus itself, and gives back what had it before.
         let field = name.clone();
-        cx.defer_in(window, move |_, window, cx| field.update(cx, |i, cx| i.focus(window, cx)));
+        cx.defer_in(window, move |_, window, cx| {
+            field.update(cx, |i, cx| {
+                i.focus(window, cx);
+                i.select_all(window, cx);
+            })
+        });
         let sub =
             cx.subscribe_in(&name, window, |this: &mut Self, _, ev: &InputEvent, window, cx| {
                 match ev {

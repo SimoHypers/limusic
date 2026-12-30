@@ -59,6 +59,8 @@ mod tests {
         out.into_inner()
     }
 
+    use limusic_core::friends::is_photo;
+
     #[test]
     fn any_picture_becomes_a_small_square() {
         // Noise is the worst there is to fit into 48 KB.
@@ -69,6 +71,7 @@ mod tests {
         });
         let jpeg = make(&png(&noise)).unwrap();
         assert!(jpeg.len() <= PHOTO_MAX_BYTES, "{}", jpeg.len());
+        assert!(is_photo(&jpeg), "what the server takes");
         let back = image::load_from_memory(&jpeg).unwrap();
         assert_eq!((back.width(), back.height()), (PHOTO_SIDE, PHOTO_SIDE));
         // Tiny ones grow, and what is no picture is refused.

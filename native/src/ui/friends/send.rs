@@ -1,8 +1,11 @@
 //! Sending a song: from a song's menu, from its Share window, from a friend's card, or to several
 //! friends at once.
 
-use gpui::{div, prelude::*, px, AnyElement, App, Context, FontWeight, SharedString, Window};
+use gpui::{
+    div, prelude::*, px, AnyElement, App, Context, FontWeight, ScrollHandle, SharedString, Window,
+};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
+use gpui_component::scroll::Scrollbar;
 use gpui_component::{ActiveTheme as _, Icon, WindowExt as _};
 use innertube::SongItem;
 use limusic_core::friends::{track_of, Friend, Track, SEND_MAX};
@@ -234,7 +237,12 @@ fn person(
 
 /// The window for more than one friend.
 fn open(track: Track, window: &mut Window, cx: &mut App) {
-    let view = cx.new(|cx| Several { track, people: people(cx), picked: Vec::new() });
+    let view = cx.new(|cx| Several {
+        track,
+        people: people(cx),
+        picked: Vec::new(),
+        list: ScrollHandle::new(),
+    });
     let body = move || view.clone().into_any_element();
     dialog(t("friends.send_title"), 448., body, window, cx)
 }
@@ -243,6 +251,7 @@ struct Several {
     track: Track,
     people: Vec<Friend>,
     picked: Vec<String>,
+    list: ScrollHandle,
 }
 
 impl Several {
@@ -332,15 +341,22 @@ impl Render for Several {
                     ),
             )
             .child(
+                // The wash runs past the faces, which stand under the title.
                 div()
-                    .id("send-people")
-                    // The wash runs past the faces, which stand under the title.
+                    .relative()
                     .mx(px(-8.))
-                    .max_h((crate::ui::page_size(window).height - px(330.)).min(px(364.)))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .children(rows),
+                    .child(
+                        div()
+                            .id("send-people")
+                            // Seven and a half: the half says that there is more.
+                            .max_h((crate::ui::page_size(window).height - px(330.)).min(px(390.)))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.list)
+                            .flex()
+                            .flex_col()
+                            .children(rows),
+                    )
+                    .child(Scrollbar::vertical(&self.list)),
             )
             .child(dialog_footer_icon(
                 t("friends.send"),

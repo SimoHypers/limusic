@@ -9,7 +9,7 @@ use gpui::{
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, Disableable as _, Icon, WindowExt as _};
-use limusic_core::friends::{clean_code, Link, LinkOwner};
+use limusic_core::friends::{clean_code, is_photo, Link, LinkOwner};
 
 use super::super::tracks::Hi;
 use super::super::widgets::{button, dialog_footer, ghost};
@@ -275,6 +275,7 @@ fn question(code: String, owner: LinkOwner, window: &mut Window, cx: &mut App) {
         .picture
         .as_deref()
         .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok())
+        .filter(|jpeg| is_photo(jpeg))
         .map(jpeg_src);
     let owner = std::rc::Rc::new(owner);
     let body = move || {

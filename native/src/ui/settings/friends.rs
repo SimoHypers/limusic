@@ -5,17 +5,17 @@ use std::future::Future;
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, ClipboardItem, Context, Div, FontWeight, SharedString,
+    div, prelude::*, px, AnyElement, App, ClipboardItem, Context, Div, FontWeight, SharedString,
     WeakEntity, Window,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _, WindowExt as _};
 use limusic_core::friends::{Blocked, Device, FriendsSession, Phase};
 
-use super::super::friends::{act, ask, come_back, face, hidden, model, profile};
+use super::super::friends::{act, ask, come_back, face, hidden, model, profile, NOTIFY};
 use super::super::tracks::Hi;
 use super::super::widgets::{self, button, danger, dialog_footer, ghost, icon};
-use super::super::{stats, toast};
+use super::super::{nav, stats, toast};
 use super::rows::{self, Row, Section};
 use super::Settings;
 use crate::i18n::{t, tf};
@@ -143,6 +143,12 @@ impl Settings {
             Section::plain(vec![
                 Row::new("friends.edit_title").untitled().below(me),
                 Row::new("friends.shares").hint("friends.shares_hint").control(sharing),
+                Row::new("friends.notify").hint("friends.notify_hint").control(self.flag(
+                    NOTIFY,
+                    true,
+                    cx,
+                    |_, _, _| {},
+                )),
             ]),
             Section::new(
                 "friends.another_device",
@@ -211,17 +217,10 @@ impl Settings {
             })
             .on_click(cx.listener(|this, _, _, cx| {
                 this.friends.shown = !this.friends.shown;
+                this.state.friends.code_read();
                 cx.notify();
             }));
-        let copy = button("friends-code-copy")
-            .custom(ghost(fg, cx))
-            .icon(Icon::new(Hi("Copy01Icon")))
-            .tooltip(t("friends.copy_code"))
-            .small()
-            .on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
-                toast::success(cx, t("friends.copied"));
-            });
+        let copy = copy_code(code, cx);
         row.hint("friends.recovery_desc").below(rows::inset(cx).child(read).child(copy))
     }
 
@@ -379,14 +378,60 @@ impl Render for End {
     }
 }
 
+/// The button that puts the recovery code on the clipboard.
+fn copy_code(code: String, cx: &App) -> Button {
+    button("friends-code-copy")
+        .custom(ghost(cx.theme().foreground, cx))
+        .icon(Icon::new(Hi("Copy01Icon")))
+        .tooltip(t("friends.copy_code"))
+        .small()
+        .on_click(move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
+            nav::state(cx).friends.code_read();
+            toast::success(cx, t("friends.copied"));
+        })
+}
+
 /// Signing this device out, after a question.
 fn leave() -> Button {
     rows::outline("friends-out", t("nav.sign_out"), |_, window, cx| {
-        let (title, desc) = (t("friends.sign_out_title"), t("friends.sign_out_desc"));
-        ask(title, desc, t("nav.sign_out"), "Logout03Icon", false, window, cx, |_, cx| {
-            act(cx, |s| async move { s.sign_out().await }, |(), _| {})
-        })
+        let title = t("friends.sign_out_title");
+        profile::dialog(title, 420., || Leave.into_any_element(), window, cx)
     })
+}
+
+/// The question before that, with the code to come back by: it goes from this device as well.
+#[derive(IntoElement)]
+struct Leave;
+
+impl RenderOnce for Leave {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let muted = cx.theme().muted_foreground;
+        let words = |key: &str| div().text_sm().text_color(muted).child(t(key));
+        let code = nav::state(cx).friends.recovery();
+        let code = match code {
+            None => words("friends.sign_out_no_code"),
+            Some(code) => {
+                let dots = profile::spaced(&"•".repeat(profile::RECOVERY), 4);
+                let dots = div().flex_1().min_w_0().truncate().text_sm().child(dots);
+                rows::inset(cx)
+                    .text_color(muted)
+                    .child(dots)
+                    .child(copy_code(profile::spaced(&code, 4), cx))
+            }
+        };
+        div().flex().flex_col().gap_4().child(words("friends.sign_out_desc")).child(code).child(
+            div().mt_2().child(dialog_footer(t("nav.sign_out"), false, |_, window, cx| {
+                window.close_dialog(cx);
+                let told = |told: bool, cx: &mut App| {
+                    if !told {
+                        toast::info(cx, t("friends.signed_out_here"));
+                    }
+                };
+                act(cx, |s| async move { Ok(s.sign_out().await) }, told)
+            })),
+        )
+    }
 }
 
 /// What Friends is and is not, as three plain facts, and the way to all of it.

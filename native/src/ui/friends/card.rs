@@ -15,7 +15,8 @@ use super::super::widgets::{button, cover, ghost, icon, icon_button};
 use super::super::{bell, cards, motion, nav, stats};
 use super::status::{colour, word, worn};
 use super::{
-    act, body, dismiss, fine, hidden, listen_with, model, named, open_panel, part, send, song_of,
+    act, ask, body, dismiss, fine, hidden, listen_with, model, named, open_panel, part, send,
+    song_of,
 };
 use crate::i18n::{t, tf};
 use crate::theme;
@@ -230,10 +231,13 @@ fn song(f: &Friend, first: bool, cx: &mut App) -> Vec<AnyElement> {
     if f.now.is_some() {
         let (with, asking) = (f.clone(), model(cx).read(cx).view.asked.contains_key(&f.id));
         let join = wide(at("join"))
-            .icon(Icon::new(Hi("HeadphonesIcon")).size(px(14.)))
+            .icon(
+                Icon::new(Hi(if asking { "Cancel01Icon" } else { "HeadphonesIcon" })).size(px(14.)),
+            )
             .label(t(if asking { "friends.asking" } else { "friends.listen_along" }))
+            .when(asking, |b| b.tooltip(t("friends.stop_asking")))
             .map(|b| if first && !asking { b.primary() } else { b.outline() })
-            .when(!asking, |b| b.on_click(move |_, _, cx| listen_with(&with, cx)));
+            .on_click(move |_, _, cx| listen_with(&with, cx));
         out.push(join.into_any_element());
     } else if plays(cx) {
         let to = f.id.clone();
@@ -253,7 +257,7 @@ pub(super) fn last_played(at: i64, dates: &stats::Dates) -> String {
 }
 
 /// Something plays here that can be sent.
-fn plays(cx: &App) -> bool {
+pub(super) fn plays(cx: &App) -> bool {
     let now = cx.global::<nav::Ui>().playback.read(cx).now.clone();
     now.as_ref().is_some_and(|s| track_of(s).is_some())
 }
@@ -319,9 +323,13 @@ pub(super) fn menu(menu: PopupMenu, id: &str, cx: &App) -> PopupMenu {
     let item = |key: &str, glyph| PopupMenuItem::new(t(key)).icon(Icon::new(Hi(glyph)));
     let mut menu = menu.min_w(px(200.)).check_side(Side::Right);
     let mut any = false;
-    if f.now.is_some() && !view.asked.contains_key(id) {
+    let asking = view.asked.contains_key(id);
+    if f.now.is_some() || asking {
         let with = f.clone();
-        let along = item("friends.listen_along", "HeadphonesIcon");
+        let along = match asking {
+            true => item("friends.stop_asking", "Cancel01Icon"),
+            false => item("friends.listen_along", "HeadphonesIcon"),
+        };
         menu = menu.item(along.on_click(move |_, _, cx| listen_with(&with, cx)));
         any = true;
     }
@@ -339,11 +347,15 @@ pub(super) fn menu(menu: PopupMenu, id: &str, cx: &App) -> PopupMenu {
         let id = who.clone();
         act(cx, move |s| async move { s.set_shows(&id, !shows).await }, hidden)
     });
-    let who = f.id.clone();
-    let report = item("friends.report", "Alert02Icon").on_click(move |_, _, cx| {
-        let id = who.clone();
-        let thanks = |(), cx: &mut App| super::toast::success(cx, t("friends.reported"));
-        act(cx, move |s| async move { s.report(&id).await }, thanks)
+    let who = f.clone();
+    let report = item("friends.report", "Alert02Icon").on_click(move |_, window, cx| {
+        let title = tf("friends.report_title", &[("name", &who.name)]);
+        let (desc, ok, id) = (t("friends.report_desc"), t("friends.report"), who.id.clone());
+        ask(title, desc, ok, "Alert02Icon", false, window, cx, move |_, cx| {
+            let id = id.clone();
+            let thanks = |(), cx: &mut App| super::toast::success(cx, t("friends.reported"));
+            act(cx, move |s| async move { s.report(&id).await }, thanks)
+        })
     });
     let leave = |key, glyph, block| {
         let f = f.clone();
