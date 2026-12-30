@@ -1,6 +1,8 @@
 //! A playlist's songs with the keyboard (D210): what `rows.rs` needs to know of this page. Albums
 //! and artists come after it.
 
+use std::collections::BTreeSet;
+
 use gpui::{point, px, AnyElement, Context, DismissEvent, Pixels, Window};
 use gpui_component::menu::PopupMenu;
 
@@ -96,9 +98,12 @@ impl DetailPage {
         }
     }
 
-    /// The cursor's row is about to be moved by its menu: the cursor stays where it is.
-    pub(super) fn cursor_stays(&mut self) {
-        if let Some(c) = &mut self.cursor {
+    /// The songs at `moving` are about to be moved by a row's menu: if the cursor is on one, it stays
+    /// where it is.
+    pub(super) fn cursor_stays(&mut self, moving: &BTreeSet<usize>) {
+        let (Some((first, _)), Some(at)) = (self.tracks(), self.cursor_at()) else { return };
+        let on_one = self.nth(first, at).is_some_and(|(i, _)| moving.contains(&i));
+        if let Some(c) = self.cursor.as_mut().filter(|_| on_one) {
             c.stay();
         }
     }

@@ -2672,10 +2672,8 @@ impl DetailPage {
                 let row = row.clone();
                 let _ = this.update(cx, |this, cx| match act {
                     tracks::Act::Remove => this.remove_track(row, |_| {}, cx),
-                    tracks::Act::Top | tracks::Act::Bottom => {
-                        this.cursor_stays();
-                        this.move_to(row, matches!(act, tracks::Act::Bottom), cx)
-                    }
+                    tracks::Act::Top => this.move_to(row, false, cx),
+                    tracks::Act::Bottom => this.move_to(row, true, cx),
                 });
             };
             let whole = matches!(&self.data, Some(Data::Playlist(p)) if p.continuation.is_none());
