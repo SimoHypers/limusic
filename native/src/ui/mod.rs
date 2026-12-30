@@ -29,6 +29,7 @@ mod editor;
 mod effects;
 mod episode;
 mod equalizer;
+mod face;
 mod folders;
 mod grid;
 mod history;
@@ -272,7 +273,10 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     cx.on_app_quit(move |cx| {
         place::keep_main(cx);
         st.flush_position();
-        async {}
+        let st = st.clone();
+        // GPUI waits 200 ms for this at most.
+        let left = limusic_core::rt::spawn(async move { st.lt.leave_for_good().await });
+        async move { drop(left.await) }
     })
     .detach();
 

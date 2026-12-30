@@ -9012,7 +9012,14 @@ mod tests {
                 db,
                 app.clone(),
                 Arc::new(crate::orchestrator::tests::orchestrator()),
-                crate::listentogether::LtSession::new(app, String::new(), false, false).0,
+                crate::listentogether::LtSession::new(
+                    app,
+                    String::new(),
+                    false,
+                    false,
+                    Default::default(),
+                )
+                .0,
                 link,
                 dir.clone(),
                 dir.clone(),
