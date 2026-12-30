@@ -22,6 +22,9 @@ pub fn run(cfg: &Config, args: &[String]) -> std::result::Result<(), String> {
         return store::create(&cfg.db_path).map(|_| println!("done")).map_err(|e| e.to_string());
     }
     let conn = store::open(&cfg.db_path)?;
+    if let ["backup", file] = args[..] {
+        return store::backup(&conn, file).map(|()| println!("done"));
+    }
     act(&conn, &args).map_err(|e| e.to_string())?.map(|out| print!("{out}")).ok_or(USAGE.into())
 }
 
@@ -92,10 +95,6 @@ pub fn act(conn: &Connection, args: &[&str]) -> Result<Option<String>> {
             done(store::me(conn, id).is_ok())
         }
         ["delete", id] => done(store::delete_person(conn, id)?),
-        ["backup", file] => {
-            store::backup(conn, file)?;
-            "done\n".into()
-        }
         ["wipe", "--yes"] => {
             conn.execute_batch("DELETE FROM people; VACUUM;")?;
             "done\n".into()

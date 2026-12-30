@@ -639,10 +639,20 @@ pub fn sweep(conn: &mut Connection, now: i64) -> Result<()> {
 
 /// A copy for the backups: without what waits for people, and without their pictures, which are most
 /// of the file. After a restore those people show their first letter until they pick one again.
-pub fn backup(conn: &Connection, to: &str) -> Result<()> {
-    conn.execute("VACUUM INTO ?1", [to])?;
-    let copy = Connection::open(to)?;
-    copy.execute_batch(
-        "DELETE FROM items; DELETE FROM photos; UPDATE people SET photo = NULL; VACUUM;",
-    )
+/// It is called `<to>.part` until both are out of it, so nothing under its own name ever had them.
+pub fn backup(conn: &Connection, to: &str) -> std::result::Result<(), String> {
+    let part = format!("{to}.part");
+    let _ = std::fs::remove_file(&part);
+    let clean = || {
+        conn.execute("VACUUM INTO ?1", [&part])?;
+        Connection::open(&part)?.execute_batch(
+            "DELETE FROM items; DELETE FROM photos; UPDATE people SET photo = NULL; VACUUM;",
+        )
+    };
+    let made = clean().map_err(|e| e.to_string());
+    let made = made.and_then(|()| std::fs::rename(&part, to).map_err(|e| e.to_string()));
+    if made.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    made
 }

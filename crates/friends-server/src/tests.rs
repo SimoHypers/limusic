@@ -664,7 +664,12 @@ async fn a_restart_keeps_friends_and_forgets_songs() {
         assert!(sam.come().await.1[0].now.is_some());
         // The backup has the friends and nothing that waits.
         let copy = dir.join("copy.db").to_string_lossy().into_owned();
+        // One that died half way left everything in its file. It is not taken for a backup.
+        let part = format!("{copy}.part");
+        std::fs::write(&part, "Low Tide").unwrap();
+        assert!(store::backup(&s.app.db(), &format!("{copy}/no/such/folder")).is_err());
         store::backup(&s.app.db(), &copy).unwrap();
+        assert!(!std::path::Path::new(&part).exists());
         (sam.key.clone(), copy)
     };
     for (file, waiting) in [(&path, 2), (&copy, 0)] {

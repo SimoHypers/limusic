@@ -20,7 +20,8 @@ limits. **What is nowhere:** YouTube accounts, email addresses, a listening hist
 - `src/api.rs`: every action, over HTTP with `Authorization: Bearer <key>`.
 - `src/live.rs`: one WebSocket per app, and who hears what. `src/store.rs`: every query.
 - `src/admin.rs`: `limusic-friends admin …`, run on the server.
-- `deploy/`: the systemd units. `MAX_ONLINE=0` is the off switch.
+- `deploy/`: the systemd units, the backups, and how to start and to restore (`deploy/README.md`).
+  `MAX_ONLINE=0` is the off switch.
 
 The messages are in `crates/friends-protocol`. A released app speaks them for as long as someone
 runs it: add a field or a type, never change one.

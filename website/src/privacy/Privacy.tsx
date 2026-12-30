@@ -18,9 +18,9 @@ const FRIENDS: [string, string][] = [
   ['Who your friends are, which of them see what you play, and who you blocked', 'Until one of you removes the other, or you unblock them'],
   ['The devices you are signed in on: Windows, Mac, Linux or phone, a scrambled key, and the day each was last used', 'Until you sign out there, or a year after the last use'],
   ['A scrambled copy of your recovery code, which cannot be turned back into it', 'Until you make a new one'],
-  ['Songs you send', 'Until your friend is done with them, two weeks at most'],
-  ['Your friend link', 'A week'],
-  ['Reports about a person', '90 days'],
+  ['Songs you send, and the word that you opened a friend’s link', 'Until your friend is done with them, two weeks at most'],
+  ['Your friend link', 'A week at most'],
+  ['Reports about a person: who sent it, and the nickname it was about', '90 days'],
   ['The song you play and the last one you played', 'Never written down. Passed on to your friends, and gone from memory after a day'],
   ['Internet addresses', 'Never written down. Kept scrambled in memory for a day at most, against abuse'],
 ]
@@ -67,8 +67,9 @@ export default function Privacy() {
             </tbody>
           </table>
           <p>
-            You can delete your profile whenever you like, in Settings under Friends, and all of it goes at once. The
-            daily backups never have the songs you sent or a picture you uploaded, and each is deleted after a week.
+            You can delete your profile whenever you like, in Settings under Friends, and all of it goes at once. There
+            is a backup every hour, in case the server breaks. It never has the songs you sent or a picture you
+            uploaded, and it is deleted after a week.
           </p>
         </Part>
 

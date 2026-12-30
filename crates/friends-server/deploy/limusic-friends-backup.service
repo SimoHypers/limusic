@@ -1,8 +1,9 @@
 # /etc/systemd/system/limusic-friends-backup.service   (run by limusic-friends-backup.timer)
 #
-# A copy of who is friends with whom, kept for a week. Sent songs and pictures are left out. The old
-# ones go by age and even when the new one failed, so whoever deleted their profile is in no file a
-# week later.
+# A copy of who is friends with whom, every hour, kept for a week: about 170 files, 2 MB each at 10,000
+# people. Sent songs and pictures are left out; until they are, the file is called .part, and one that
+# a crash left goes first. The old ones go by age and even when the new one failed, so whoever deleted
+# their profile is in no file a week later. Putting one back: README.md here.
 [Unit]
 Description=Back up the Limusic Friends database
 
@@ -14,7 +15,7 @@ DynamicUser=yes
 StateDirectory=limusic-friends limusic-friends/backups
 UMask=0077
 Environment=DB_PATH=/var/lib/limusic-friends/friends.db
-ExecStart=/bin/sh -c 'd=/var/lib/limusic-friends/backups; \
+ExecStart=/bin/sh -c 'd=/var/lib/limusic-friends/backups; rm -f "$$d"/*.part*; \
   /usr/local/bin/limusic-friends admin backup "$$d/friends-$$(date -u +%%Y%%m%%d-%%H%%M%%S).db"; ok=$$?; \
   find "$$d" -name "friends-*.db" -mmin +10000 -delete; exit $$ok'
 
