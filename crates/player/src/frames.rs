@@ -81,6 +81,7 @@ struct Ctl {
     running: bool,
     /// The thread has its contexts, so mpv can start a video output.
     ready: bool,
+    redraw: bool,
     hidden_at: Option<Instant>,
 }
 
@@ -148,6 +149,8 @@ impl VideoFrames {
             if c.size == size && (size.is_none() || c.running) {
                 return;
             }
+            let changed = c.size.is_some() != size.is_some();
+            c.redraw |= changed && size.is_some();
             c.size = size;
             c.hidden_at = size.is_none().then(Instant::now);
             if size.is_some() && !c.running {
@@ -157,8 +160,11 @@ impl VideoFrames {
                 c.running = spawned.is_ok();
             }
             s.cv.notify_one();
+            // Selecting a track can wait for HTTP. Keep that off the window thread.
+            if changed && c.ready {
+                off_thread(s, Shared::sync_visible);
+            }
         }
-        s.sync_visible();
     }
 
     /// Whether to hand out the glow's small frames.
@@ -353,9 +359,9 @@ impl Out {
         // mpv has drawn a frame since the picture last came on screen.
         let mut have = false;
         loop {
-            let (size, glow) = {
+            let (size, glow, redraw) = {
                 let mut c = s.ctl.lock().unwrap();
-                while !c.dirty && c.size == drawn {
+                while !c.dirty && !c.redraw && c.size == drawn {
                     if c.size.is_some() {
                         c = s.cv.wait(c).unwrap();
                         continue;
@@ -368,7 +374,7 @@ impl Out {
                     c = s.cv.wait_timeout(c, left).unwrap().0;
                 }
                 c.dirty = false;
-                (c.size, c.glow)
+                (c.size, c.glow, std::mem::take(&mut c.redraw))
             };
             self.ensure(s);
             let deck = s.decks.active.load(Ordering::SeqCst);
@@ -380,7 +386,8 @@ impl Out {
             // SAFETY: a live context, on its thread.
             let flags = unsafe { sys::mpv_render_context_update(ctx) };
             let fresh = flags & sys::mpv_render_update_flag_MPV_RENDER_UPDATE_FRAME as u64 != 0;
-            let resized = size != drawn;
+            // The view may have dropped its texture and reopened between wakes.
+            let resized = redraw || size != drawn;
             drawn = size;
             have &= size.is_some();
             // A resize redraws mpv's current frame; with none yet (the track is still being
