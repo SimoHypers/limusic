@@ -106,7 +106,7 @@
 		"cookie_window_failed": "La ventana de inicio de sesión no pudo abrirse en esta computadora.",
 		"cookie_desc": "Abre music.youtube.com en tu navegador con sesión iniciada, copia el encabezado Cookie de cualquier solicitud que haga desde las herramientas de desarrollador y pégalo aquí.",
 		"cookie_placeholder": "Encabezado Cookie",
-		"add_account_failed": "No se pudo cerrar la sesión de la cuenta de Google actual en la ventana de inicio de sesión, así que se detuvo Añadir cuenta. Intenta otra vez."
+		"add_account_failed": "No se pudo cerrar la sesión actual de la cuenta de Google en la ventana de inicio de sesión, así que se detuvo Añadir cuenta. Intenta otra vez."
 	},
 	"player": {
 		"play": "Reproducir",
@@ -708,7 +708,7 @@
 			"ai_marked": "Marcado como IA",
 			"ai_not_ai": "No IA",
 			"ai_forget": "Saca {name} de tus correcciones",
-			"translate": "Traducir letra",
+			"translate": "Traducir letras",
 			"equalizer_hint": "Controles deslizantes, ajustes preestablecidos y correcciones para 6,000 audífonos",
 			"crossfade_manual_hint": "También hace fundido al saltar o elegir otra canción. Desactivado, solo una canción que llega al final hace fundido hacia la siguiente.",
 			"translate_hint": "Se muestra bajo cada línea en canciones cuya fuente no tiene traducción a tu idioma. Las líneas de las canciones cuyas letras abras se envían a Google Translate o a tu propia IA.",
@@ -737,7 +737,11 @@
 			"translate_local_hint": "No se necesita llave, y ninguna letra sale de esta computadora. Inicia {name} y elige un modelo que tenga.",
 			"translate_other_hint": "Cualquier servicio que use la API de chat de OpenAI. La clave se queda en esta computadora y no está en ninguna copia de seguridad.",
 			"translate_words": "Iluminar la traducción mientras se canta",
-			"translate_words_hint": "En canciones sincronizadas palabra por palabra. Cada idiomas ordena sus palabras de forma distinta, así que sigue al cantante de cerca, no palabra por palabra."
+			"translate_words_hint": "En canciones sincronizadas palabra por palabra. Cada idiomas ordena sus palabras de forma distinta, así que sigue al cantante de cerca, no palabra por palabra.",
+			"crossfade_skip_album": "Mantener los álbumes continuos",
+			"crossfade_skip_album_hint": "Sin crossfade entre canciones del mismo álbum, para que los álbumes pensados sin pausas sigan igual. La última canción sí hace crossfade hacia lo que venga después.",
+			"skip_offtopic": "Omite partes que no sean música",
+			"skip_offtopic_hint": "Salta los diálogos y las escenas en los videos musicales. Los segmentos vienen de SponsorBlock (sponsor.ajay.app), al que se le envía un código corto que comparten muchos videos, no el video en sí."
 		},
 		"data": {
 			"clear_cache_button": "Limpiar caché",
@@ -1640,7 +1644,7 @@
 		"load_failed": "No se pudo cargar el registro de cambios ({error})."
 	},
 	"toasts": {
-		"could_not_play": "No se pudo reproducir — intenta abrirla",
+		"could_not_play": "No se pudo reproducir — prueba a abrirlo en su lugar",
 		"could_not_queue": "No se pudo añadir a la cola — intenta abrirla",
 		"could_not_load_playlist": "No se pudo cargar esa playlist — intenta abrirla",
 		"could_not_load_more": "No se pudo cargar más",
