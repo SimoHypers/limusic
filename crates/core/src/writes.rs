@@ -278,12 +278,10 @@ pub fn playlist_row(s: SongItem) -> SongItem {
     SongItem { rating: None, library: None, ..shed_queue_context(s) }
 }
 
-const DURATION_LOOKUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-
 /// Fill missing `duration` offline: local songs (`LOCAL:<path>`) read from `local_tracks` or
 /// file tags via `lofty`; YouTube songs borrow from `listen_songs`. Tracks with a non-empty
 /// duration are left untouched.
-pub(crate) fn fill_durations_from_db(db: &crate::db::Db, items: &mut [SongItem]) {
+fn fill_durations_from_db(db: &crate::db::Db, items: &mut [SongItem]) {
     for song in items.iter_mut() {
         if song.duration.as_deref().is_some_and(|d| !d.is_empty()) {
             continue;
@@ -302,9 +300,8 @@ pub(crate) fn fill_durations_from_db(db: &crate::db::Db, items: &mut [SongItem])
     }
 }
 
-/// Fetch one YouTube track's duration via a bare `next` request, preserving errors so callers
-/// (such as imports) can halt on rate limits.
-pub(crate) async fn fetch_track_duration(
+/// Fetch one YouTube track's duration via a bare `next` request.
+async fn fetch_track_duration(
     state: &Arc<AppState>,
     video_id: &str,
 ) -> Result<Option<String>, innertube::Error> {
@@ -320,61 +317,28 @@ pub(crate) async fn fetch_track_duration(
         .filter(|d| !d.is_empty()))
 }
 
-/// Fill `duration` on tracks that arrived without one (e.g. from Quick Picks or cards) for
-/// interactive local playlist adds (picker, hotkey).
-///
-/// Offline hits from `local_tracks` / file tags / `listen_songs` run first. Network lookups via
-/// `it.next` skip tracks already in `playlist_id`, deduplicate repeated `video_id`s within the
-/// batch, stop on the first failed request, and are bounded by [`DURATION_LOOKUP_TIMEOUT`].
-pub async fn fill_missing_durations(
-    state: &Arc<AppState>,
-    items: &mut [SongItem],
-    playlist_id: Option<&str>,
-) {
-    fill_durations_from_db(&state.db, items);
-    let existing_key = playlist_id.and_then(|id| local_key(id).ok());
-    if state.clients.get(innertube::METADATA_CLIENT).is_none() {
+/// Fill missing YouTube durations in the background after the rows are already saved so adding a
+/// song never waits on YouTube. Deduplicates `video_id`s and stops on the first request error.
+fn spawn_duration_backfill(state: Arc<AppState>, video_ids: Vec<String>) {
+    if video_ids.is_empty() || state.clients.get(innertube::METADATA_CLIENT).is_none() {
         return;
     }
-    let mut cache: std::collections::HashMap<String, Option<String>> =
-        std::collections::HashMap::new();
-    let _ = tokio::time::timeout(DURATION_LOOKUP_TIMEOUT, async {
-        for song in items.iter_mut() {
-            if song.duration.as_deref().is_some_and(|d| !d.is_empty())
-                || crate::local::is_local_song(&song.video_id)
-            {
-                continue;
-            }
-            if existing_key.is_some_and(|key| {
-                state.db.local_playlist_row_for_video(key, &song.video_id).is_some()
-            }) {
-                continue;
-            }
-            if let Some(cached) = cache.get(&song.video_id) {
-                if let Some(d) = cached {
-                    song.duration = Some(d.clone());
-                }
-                continue;
-            }
-            match fetch_track_duration(state, &song.video_id).await {
-                Ok(d) => {
-                    cache.insert(song.video_id.clone(), d.clone());
-                    if let Some(d) = d {
-                        song.duration = Some(d);
-                    }
-                }
+    crate::rt::spawn(async move {
+        for video_id in video_ids {
+            match fetch_track_duration(&state, &video_id).await {
+                Ok(Some(d)) => state.db.set_local_track_duration(&video_id, &d),
+                Ok(None) => {}
                 Err(err) => {
                     tracing::warn!(
-                        video_id = %song.video_id,
+                        video_id = %video_id,
                         error = %err,
-                        "stopping playlist duration backfill after request failure"
+                        "stopping background playlist duration backfill after request failure"
                     );
                     break;
                 }
             }
         }
-    })
-    .await;
+    });
 }
 
 /// Add tracks to a playlist on this machine, answering per track whether it went in (`false`: it
@@ -384,18 +348,34 @@ pub async fn fill_missing_durations(
 pub fn add_to_local_playlist(
     state: &Arc<AppState>,
     playlist_id: &str,
-    items: Vec<SongItem>,
+    mut items: Vec<SongItem>,
 ) -> Result<Vec<bool>, String> {
     let key = local_key(playlist_id)?;
+    fill_durations_from_db(&state.db, &mut items);
     let rows = items
         .into_iter()
         .map(|song| {
             let song = playlist_row(song);
+            let missing = song.duration.as_deref().is_none_or(str::is_empty)
+                && !crate::local::is_local_song(&song.video_id);
             let json = serde_json::to_string(&song).map_err(|e| e.to_string())?;
-            Ok((song.video_id, json))
+            Ok((song.video_id, json, missing))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    state.db.add_local_playlist_tracks(key, &rows, crate::db::now_secs()).map_err(db_err)
+    let db_rows: Vec<(String, String)> =
+        rows.iter().map(|(id, json, _)| (id.clone(), json.clone())).collect();
+    let went =
+        state.db.add_local_playlist_tracks(key, &db_rows, crate::db::now_secs()).map_err(db_err)?;
+    let mut seen = std::collections::HashSet::new();
+    let missing: Vec<String> = rows
+        .into_iter()
+        .zip(went.iter().copied())
+        .filter_map(|((id, _, needs_len), added)| {
+            (added && needs_len && seen.insert(id.clone())).then_some(id)
+        })
+        .collect();
+    spawn_duration_backfill(state.clone(), missing);
+    Ok(went)
 }
 
 /// What the collaboration calls reject with, codes like [`NOT_EDITABLE`]: YouTube wouldn't open the
@@ -796,5 +776,34 @@ mod tests {
         assert_eq!(items[3].duration.as_deref(), Some("2:05"), "local song reads local_tracks");
         assert_eq!(items[4].duration, None, "unscanned missing local file stays None");
         assert_eq!(items[5].duration, None);
+    }
+
+    #[test]
+    fn set_local_track_duration_fills_only_missing_rows() {
+        let db = crate::db::Db::open(std::path::Path::new(":memory:")).unwrap();
+        let pid = db.create_local_playlist("Mix", 1).unwrap();
+        let missing = serde_json::to_string(&SongItem {
+            video_id: "v1".into(),
+            duration: None,
+            ..Default::default()
+        })
+        .unwrap();
+        let existing = serde_json::to_string(&SongItem {
+            video_id: "v2".into(),
+            duration: Some("4:00".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        db.add_local_playlist_tracks(pid, &[("v1".into(), missing), ("v2".into(), existing)], 1)
+            .unwrap();
+
+        db.set_local_track_duration("v1", "3:12");
+        db.set_local_track_duration("v2", "9:99");
+
+        let rows = db.local_playlist_tracks(pid);
+        let s1: SongItem = serde_json::from_str(&rows[0].1).unwrap();
+        let s2: SongItem = serde_json::from_str(&rows[1].1).unwrap();
+        assert_eq!(s1.duration.as_deref(), Some("3:12"));
+        assert_eq!(s2.duration.as_deref(), Some("4:00"));
     }
 }
