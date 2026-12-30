@@ -3991,3 +3991,18 @@ name before the artist.
   since songs name who added them.
 **Binds:** whatever shows a person of a room uses `face::face` and `together::adder`. A bundled picture is never renamed: other people's apps
 know it by its name.
+
+### D215. Every line being sung is lit, however many there are (2026-12-31, #926)
+**Decision:** a line stays lit, sweeping, until its last word ends, whoever sings it and whatever started meanwhile. The last line to start
+also stays lit until the next one does, as before. Before, only the newest line was: the first of two singers went dark the moment the
+second came in, unless the overlap was written as background vocals.
+- **The words' own times decide**, not the singer: many lyrics name nobody, and about one line in twenty of the word-timed songs measured
+  runs over the start of the next by more than 0.2 s. A line timed only as a whole has nothing that says when it ends, so it still ends at the next one.
+- **The view still moves to the newest line,** and what is sung over it is a line or two above, in sight. Where it would not be (the mini
+  player shows three lines), the newest one rests lower, a little past the middle at most (`rest_at`). Holding the view back until the first
+  singer is done would make it late for every line whose last word runs over by a moment.
+- **In the lyric editor the loop plays on through the next singer's line** while a line they answer is tapped, or it would start over, and
+  drop the take, 0.6 s after they come in. Once the line is timed the loop is its own again.
+- **The service needed no change:** it asks that lines start in order and says nothing about where they end.
+**Layouts:** all that `LyricsView` draws (D186). The line under the cover has room for one line and shows the newest.
+**Binds:** what is sung now is `voices::sung_at`, a list. Nothing new asks for "the" line being sung, except to place the view.

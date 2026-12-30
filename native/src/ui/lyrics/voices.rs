@@ -16,13 +16,20 @@ pub enum Side {
     Middle,
 }
 
-/// Where a line sits and how long its background vocals run.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Voice {
-    pub side: Side,
-    /// When its last background word ends, 0 without any. They are often sung over the start of
-    /// the next line, and the line stays lit until then.
-    pub until: u64,
+/// When a line's last word ends, its background vocals' included, or 0 for one with no words.
+pub fn until(l: &LyricLine) -> u64 {
+    l.words.iter().flatten().map(|w| w.end_ms).max().unwrap_or(0)
+}
+
+/// The lines being sung at `ms`, in order. `active`, the last one to start, is until the next one
+/// starts; one before it is while it still has words to come, sung over the lines after it by
+/// another singer or as background vocals.
+pub fn sung_at(lines: &[LyricLine], active: isize, ms: f64) -> Vec<usize> {
+    let Ok(active) = usize::try_from(active) else { return Vec::new() };
+    (0..active)
+        .filter(|&i| lines[i].time_ms.is_some() && ms < until(&lines[i]) as f64)
+        .chain([active])
+        .collect()
 }
 
 /// The singer id of a line everyone sings.
@@ -43,36 +50,30 @@ fn is_break(l: &LyricLine) -> bool {
     (text.is_empty() || text == "♪") && l.words.as_ref().is_none_or(|w| w.is_empty())
 }
 
-/// One entry per line, or none when the lyric has no second singer and no background word.
-/// Sides go by the singer's number: the lowest near, the next far, and so on in turn. What
+/// Where each line sits, or none when they all sit on the near side. Sides go by the singer's number: the lowest near, the next far, and so on in turn. What
 /// everyone sings is in the middle, unless they sing the whole song. One singer alone is not a
 /// duet and moves nothing.
-pub fn voices(lines: &[LyricLine]) -> Option<Vec<Voice>> {
+pub fn sides(lines: &[LyricLine]) -> Option<Vec<Side>> {
     let mut singers: Vec<u32> = lines.iter().filter_map(|l| singer(l.agent.as_deref())).collect();
     singers.sort_unstable();
     singers.dedup();
     let duet = singers.len() > 1;
     let everyone = |l: &LyricLine| l.agent.as_deref() == Some(EVERYONE);
     let solos = lines.iter().any(|l| !everyone(l) && !is_break(l));
-    let mut any = false;
-    let out = lines
+    let out: Vec<Side> = lines
         .iter()
         .map(|l| {
             let n = singer(l.agent.as_deref());
             let far = duet
                 && n.is_some_and(|n| singers.iter().position(|&s| s == n).unwrap_or(0) % 2 == 1);
-            let side = match everyone(l) && solos {
+            match everyone(l) && solos {
                 true => Side::Middle,
                 false if far => Side::Far,
                 false => Side::Near,
-            };
-            let words = l.words.as_deref().unwrap_or_default();
-            let until = words.iter().filter(|w| w.bg).map(|w| w.end_ms).max().unwrap_or(0);
-            any |= side != Side::Near || words.iter().any(|w| w.bg);
-            Voice { side, until }
+            }
         })
         .collect();
-    any.then_some(out)
+    out.iter().any(|&s| s != Side::Near).then_some(out)
 }
 
 /// The singer's name over the first line of each turn, or none for a lyric that names nobody. A
@@ -280,22 +281,19 @@ mod tests {
     }
 
     #[test]
-    fn duets_turns_and_background() {
+    fn duets_and_turns() {
         let plain = [line(Some("v1"), &[]), line(Some("v1"), &[])];
-        assert_eq!(voices(&plain), None, "one singer moves nothing");
+        assert_eq!(sides(&plain), None, "one singer moves nothing");
         let duet = [line(Some("v2"), &[]), line(Some("v5"), &[]), line(Some("v1000"), &[])];
-        let v: [Voice; 3] = voices(&duet).unwrap().try_into().unwrap();
-        assert_eq!(v.map(|v| v.side), [Side::Near, Side::Far, Side::Middle]);
+        assert_eq!(sides(&duet).unwrap(), [Side::Near, Side::Far, Side::Middle]);
         // One singer and a chorus, the singer named or not.
         for solo in [Some("v1"), None] {
-            let v = voices(&[line(solo, &[]), line(Some("v1000"), &[])]).unwrap();
-            assert_eq!([v[0].side, v[1].side], [Side::Near, Side::Middle]);
+            let v = sides(&[line(solo, &[]), line(Some("v1000"), &[])]).unwrap();
+            assert_eq!(v, [Side::Near, Side::Middle]);
         }
         let choir =
             [line(Some("v1000"), &[]), LyricLine { text: "♪".into(), ..Default::default() }];
-        assert_eq!(voices(&choir), None, "everyone all the way through moves nothing");
-        let bg = [line(None, &[("a ", false, 10), ("(yeah)", true, 900)])];
-        assert_eq!(voices(&bg).unwrap()[0], Voice { side: Side::Near, until: 900 });
+        assert_eq!(sides(&choir), None, "everyone all the way through moves nothing");
 
         let names =
             BTreeMap::from([("v1".to_owned(), "Ana".to_owned()), ("v2".into(), " ".into())]);
@@ -306,6 +304,31 @@ mod tests {
         );
         assert_eq!(t, Some(vec![Some("Ana".into()), None, None, None]), "a break keeps the turn");
         assert_eq!(turns(&plain, &BTreeMap::new()), None);
+    }
+
+    #[test]
+    fn a_line_is_sung_until_its_last_word_ends() {
+        let at = |t: Option<u64>, words: &[(&str, bool, u64)]| LyricLine {
+            time_ms: t,
+            ..line(None, words)
+        };
+        let lines = [
+            at(None, &[("untimed", false, 99_000)]),
+            // Held under the next two lines, then background vocals over the start of the last.
+            at(Some(1000), &[("held ", false, 6000)]),
+            at(Some(2000), &[("short", false, 2500)]),
+            at(Some(3000), &[("lead ", false, 4000), ("(answer)", true, 7500)]),
+            at(Some(7000), &[]),
+        ];
+        let sung = |active, ms| sung_at(&lines, active, ms);
+        assert!(sung(-1, 500.).is_empty(), "before the first line");
+        assert_eq!(sung(1, 1000.), [1]);
+        assert_eq!(sung(2, 2400.), [1, 2], "two singers at once");
+        assert_eq!(sung(2, 2900.), [1, 2], "the last to start, until the next one");
+        assert_eq!(sung(3, 3000.), [1, 3], "the short one is over, the held one is not");
+        assert_eq!(sung(3, 6000.), [3]);
+        assert_eq!(sung(4, 7000.), [3, 4]);
+        assert_eq!(sung(4, 7500.), [4]);
     }
 
     #[test]

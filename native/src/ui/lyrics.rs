@@ -41,7 +41,7 @@ pub(super) use look::Look;
 pub use moves::Anim;
 use moves::Clock;
 use sweep::{Ink, Was};
-use voices::{guess, guess_line, scroll_ms, turns, voices, Side};
+use voices::{guess, guess_line, scroll_ms, sides, sung_at, turns, until, Side};
 
 /// Romanization and translations: one switch each, on across every song until turned off
 /// (`prefs` in LyricsView.svelte). Translations start on, the way they always showed.
@@ -296,6 +296,16 @@ fn line_at(lines: &[LyricLine], ms: f64) -> isize {
     at
 }
 
+/// How far down a view `view_h` tall the line about to be sung comes to rest, its top `over` below
+/// that of the first line still sung over it. A bit above the middle, where more of what is coming
+/// shows than of what has gone; lower, past the middle at most, when the other singer's line would
+/// leave a small view (the mini player's). A line too tall for that (large text with a reading and
+/// a translation, there too) shows from its top: what is sung is there.
+fn rest_at(view_h: f32, h: f32, over: f32) -> f32 {
+    let edge = 0.15 * view_h;
+    (0.37 * view_h - h / 2.).max(edge).max((edge + over).min(0.6 * view_h - h / 2.))
+}
+
 /// A colour that turns into another in Oklab: hue by hue, a blue one would pass through magenta.
 #[derive(Clone, PartialEq)]
 struct Lit(Hsla);
@@ -467,13 +477,14 @@ pub struct LyricsView {
     scroll_ease: Easing,
     /// The user scrolled: the view stays where they put it until then.
     hands_off_until: Instant,
-    /// What was last drawn, so a position tick that moves nothing re-renders nothing.
-    drawn: (isize, isize, bool, i64),
+    /// What was last drawn (the lines being sung first), so a position tick that moves nothing
+    /// re-renders nothing.
+    drawn: (Vec<usize>, isize, bool, i64),
     looks: Looks,
     /// The runs of words that can sweep or glow now (the lines sung and just sung), by line and
     /// part: views of their own, so a sweep's frame redraws them alone, not every line.
     runs: HashMap<(usize, u8), Entity<Run>>,
-    /// Wakes this view when the next line starts (or a lingering one lets go): between those the
+    /// Wakes this view when the next line starts (or one sung over it ends): between those the
     /// runs animate themselves, and the ticks come only four times a second.
     wake: Option<Task<()>>,
     /// Guessed word timings for the lyric on screen, worked out once per lyric: the view draws
@@ -588,7 +599,7 @@ impl LyricsView {
             // `SCROLL_EASE`: a slow start, a quick middle, a long settle.
             scroll_ease: Easing::cubic_bezier(0.86, 0., 0.2, 1.).expect("a valid curve"),
             hands_off_until: Instant::now(),
-            drawn: (-2, -2, false, 0),
+            drawn: (Vec::new(), -2, false, 0),
             looks: Looks::new(prefs),
             runs: HashMap::new(),
             wake: None,
@@ -672,8 +683,8 @@ impl LyricsView {
         AnyView::from(run.clone()).into_any_element()
     }
 
-    /// Renders this view again when the next line starts or comes up to be scrolled to, or a
-    /// lingering line lets go: the moments the lines' state changes between ticks.
+    /// Renders this view again when the next line starts or comes up to be scrolled to, or a line
+    /// sung over the last one ends: the moments the lines' state changes between ticks.
     fn wake_at_next(&mut self, ly: &Lyrics, ms: f64, speed: f64, cx: &mut Context<Self>) {
         let ahead = |t: f64| (t > ms).then_some(t - ms);
         let next = ly
@@ -681,7 +692,8 @@ impl LyricsView {
             .iter()
             .filter_map(|l| l.time_ms)
             .flat_map(|t| [ahead(t as f64), ahead(t as f64 - 500.)])
-            .chain(voices(&ly.lines).into_iter().flatten().map(|v| ahead(v.until as f64)))
+            // The last to start stays lit until the next one does.
+            .chain(self.drawn.0.iter().rev().skip(1).map(|&i| ahead(until(&ly.lines[i]) as f64)))
             .flatten()
             .fold(f64::INFINITY, f64::min);
         self.wake = next.is_finite().then(|| {
@@ -757,7 +769,7 @@ impl LyricsView {
             )
     }
 
-    /// The line sung, the line to scroll to, playing, or how late the lyrics show (it grows with the
+    /// The lines sung, the line to scroll to, playing, or how late the lyrics show (it grows with the
     /// speed) changed since the last render.
     fn moved(&self, cx: &App) -> bool {
         let pb = self.playback.read(cx);
@@ -766,7 +778,8 @@ impl LyricsView {
         let Some(ly) = synced(l, pb) else { return false };
         let late = late(ly, pb, cx);
         let ms = pb.song_secs() * 1000. - late as f64;
-        (line_at(&ly.lines, ms), line_at(&ly.lines, ms + 500.), pb.playing, late) != self.drawn
+        let sung = sung_at(&ly.lines, line_at(&ly.lines, ms), ms);
+        (sung, line_at(&ly.lines, ms + 500.), pb.playing, late) != self.drawn
     }
 
     /// Each line's top in the view at scroll offset 0 and its height, from the last layout. The
@@ -783,11 +796,13 @@ impl LyricsView {
     }
 
     /// Move the view to the line about to be sung: a jump the first time on a layout, a glide
-    /// after that. `geom` is None until the lines have been laid out for `key`.
+    /// after that. `first` is the first line still sung over it. `geom` is None until the lines
+    /// have been laid out for `key`.
     fn follow(
         &mut self,
         key: Placed,
         to: isize,
+        first: usize,
         geom: Option<&[(f32, f32)]>,
         window: &mut Window,
         cx: &App,
@@ -813,11 +828,9 @@ impl LyricsView {
         };
         let i = to as usize;
         let Some(&(top, h)) = geom.get(i) else { return };
-        // A bit above the middle, where more of what is coming shows than of what has gone. A line
-        // too tall for that (large text with a reading and a translation, in the mini player) shows
-        // from its top: what is sung is there.
+        let over = geom.get(first).map_or(0., |&(t, _)| top - t);
         let max = f32::from(self.scroll.max_offset().y);
-        let target = ((0.37 * view_h - h / 2.).max(0.15 * view_h) - top).clamp(-max, 0.);
+        let target = (rest_at(view_h, h, over) - top).clamp(-max, 0.);
         let from = f32::from(self.scroll.offset().y);
         self.scroll.set_offset(point(px(0.), px(target)));
         let smooth = self.scrolled.is_some();
@@ -1026,7 +1039,8 @@ impl Render for LyricsView {
                 let active = line_at(&ly.lines, ms);
                 // The view moves to a line before it is sung, so it lands as the singer reaches it.
                 let scroll_to = line_at(&ly.lines, ms + 500.);
-                self.drawn = (active, scroll_to, playing, offset_ms);
+                let sung = sung_at(&ly.lines, active, ms);
+                self.drawn = (sung.clone(), scroll_to, playing, offset_ms);
                 let n = ly.lines.len();
                 // Theater moves the view into another column, and the size, the width and the
                 // romanized or translated lines move every line: place the line again there.
@@ -1057,7 +1071,10 @@ impl Render for LyricsView {
                     }
                 };
                 let geom = self.geometry(n).filter(|_| self.laid_out.as_ref() == Some(&key));
-                self.follow(key.clone(), scroll_to, geom.as_deref(), window, cx);
+                // Still sung half a second into that line: less is a last word running over.
+                let first = sung_at(&ly.lines, scroll_to, ms + 1000.).first().copied();
+                let first = first.unwrap_or_default();
+                self.follow(key.clone(), scroll_to, first, geom.as_deref(), window, cx);
                 self.laid_out = Some(key);
                 let dy = self.offsets(geom.as_deref(), n);
                 if !self.glides.is_empty() {
@@ -1066,22 +1083,9 @@ impl Render for LyricsView {
                 // A click plays from where the line is sung, however late the speakers are.
                 let own_ms = ly.offset_ms;
                 let line_curve = motion::line_curve();
-                let voice = voices(&ly.lines);
-                let duet = voice.as_ref().is_some_and(|v| v.iter().any(|v| v.side != Side::Near));
+                let sides = sides(&ly.lines);
+                let duet = sides.is_some();
                 let turn = turns(&ly.lines, &ly.singers);
-                // A line before the one sung whose background vocals still run stays lit, so an
-                // answer sung over the next line's start keeps sweeping.
-                // shortcut: the nearest such line only, as the web; two at once would need a set.
-                let lingering = match &voice {
-                    Some(v) if active > 0 => {
-                        let a = active as usize;
-                        (a.saturating_sub(3)..a)
-                            .rev()
-                            .find(|&j| ms < v[j].until as f64)
-                            .map_or(-1, |j| j as isize)
-                    }
-                    _ => -1,
-                };
                 // Dark themes dim further: 70% on white is too faint to read.
                 let (past_rest, next_rest) = if dark { (0.4, 0.7) } else { (0.55, 0.9) };
                 let still = ink.still;
@@ -1103,11 +1107,13 @@ impl Render for LyricsView {
                 let mut used = Vec::new();
                 for (ix, line) in ly.lines.iter().enumerate() {
                     let i = ix as isize;
-                    let is_active = i == active || i == lingering;
-                    // A held note's halo stays a line longer than the sweep, so the note it ends a
-                    // line on lets go of its glow after the next line has started.
-                    let glow = is_active || i == active - 1;
-                    let v = voice.as_ref().and_then(|v| v.get(ix)).copied().unwrap_or_default();
+                    let is_active = sung.contains(&ix);
+                    // A held note's halo stays longer than the sweep, so the note a line ends on
+                    // lets go of its glow after the next line has started.
+                    let glow = is_active
+                        || i == active - 1
+                        || i < active && ms < until(line) as f64 + sweep::HALO_MS;
+                    let side = sides.as_ref().map_or(Side::Near, |s| s[ix]);
                     let text = line.text.trim();
                     let own = line.words.as_deref().filter(|w| !w.is_empty());
                     // A line timed only as a whole lights word by word at a guessed pace, always
@@ -1154,8 +1160,8 @@ impl Render for LyricsView {
                     // height, in a box that narrows with it so the words wrap where the full
                     // size's do: growing, a line moves nothing around it.
                     let k = if still { 1. } else { motion::lerp(0.96, 1., on) };
-                    let middle = v.side == Side::Middle;
-                    let right = v.side == Side::Far || !middle && gpui::reads_right_to_left(text);
+                    let middle = side == Side::Middle;
+                    let right = side == Side::Far || !middle && gpui::reads_right_to_left(text);
                     // The line being sung takes the accent; a line lit by the pointer stays plain.
                     let plain = motion::mix(muted, fg, lit_t);
                     let color = if on > 0. && ink.lit != fg {
@@ -1271,7 +1277,7 @@ impl Render for LyricsView {
                         // box of the line's own that sits left, right or in the middle.
                         .when(duet && expanded, |d| {
                             let d = d.w(relative(0.86)).max_w(px(fs * 28.));
-                            match v.side {
+                            match side {
                                 Side::Near => d,
                                 Side::Far => d.ml_auto(),
                                 Side::Middle => d.w_full().mx_auto(),
@@ -1764,6 +1770,17 @@ mod tests {
         assert_eq!(Prefs::load(&db), mine);
         let plain = Prefs { romanized: true, delay: 350, ..Prefs::default() };
         assert_eq!(mine.plain(), plain, "the speakers lag no less once the look is reset");
+    }
+
+    /// Two singers' lines both show where there is room for both, and a line held under many others
+    /// never pushes the one being sung far down.
+    #[test]
+    fn the_line_rests_where_what_is_sung_over_it_shows() {
+        assert_eq!(rest_at(800., 40., 0.), 276.);
+        assert_eq!(rest_at(800., 40., 60.), 276., "the line above is in sight already");
+        assert_eq!(rest_at(120., 26., 36.), 54., "the mini player makes room for it");
+        assert_eq!(rest_at(120., 26., 400.), 59., "a little past the middle at most");
+        assert_eq!(rest_at(120., 140., 36.), 18., "a tall line from its top");
     }
 
     /// Lines 48 px apart, glides started one after another as fast lines come: at every moment
