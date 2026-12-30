@@ -19,7 +19,8 @@ pub const TINTS: u8 = 8;
 /// A profile picture as uploaded: a square JPEG the app made itself.
 pub const PHOTO_MAX_BYTES: usize = 48 * 1024;
 pub const PHOTO_SIDE: u32 = 256;
-pub const FRIENDS_MAX: usize = 200;
+/// Easy to raise. Lowered, people are over it already.
+pub const FRIENDS_MAX: usize = 50;
 /// Friends one song can go to at once.
 pub const SEND_MAX: usize = 10;
 /// How long a room invite and a "can I listen with you" stay open.

@@ -4082,6 +4082,8 @@ and nobody goes to a page to see who is around. A dropdown list came next: it sh
 - **A click on somebody's row opens their menu**, where a row has no song to play; a row that answered only a right-click looked dead. What plays
   here is sent with one click at the end of the row. Asking to listen along is taken back with a second click. A report asks first.
 - **What waits folds after four**, questions before songs: who listens now is what the panel is opened for.
+- **50 friends at most** (`friends_protocol::FRIENDS_MAX`, the server checks both sides). Every change of song goes to each friend who is there, so
+  the cap bounds that. Raising it later is one number; lowering it would find people over it.
 **Binds:** a new field somebody else fills in is checked on the server and read by these; a new kind of row in the panel does something on a click.
 
 ### D215. Every line being sung is lit, however many there are (2026-12-31, #926)

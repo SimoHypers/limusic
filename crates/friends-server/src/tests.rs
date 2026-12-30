@@ -230,6 +230,24 @@ async fn a_link_runs_out_after_ten_people_and_when_replaced() {
 /// Whichever way someone stops being seen, their song is gone from the friend's screen at once and
 /// is in no later state either.
 #[tokio::test]
+async fn a_full_list_takes_nobody_until_somebody_leaves() {
+    let s = server().await;
+    let sam = s.person("Sam").await;
+    for i in 0..FRIENDS_MAX {
+        s.person(&format!("P{i}")).await.befriend(&sam).await;
+    }
+    let late = s.person("Late").await;
+    // Whoever's link it is.
+    for (who, whose) in [(&late, &sam), (&sam, &late)] {
+        let (st, v) = who.open(&whose.code().await).await;
+        assert_eq!((st, &v["error"]), (StatusCode::CONFLICT, &json!("full")));
+    }
+    let first = sam.come().await.1[0].id.clone();
+    sam.ask(Method::DELETE, &format!("/v1/friends/{first}"), Value::Null).await;
+    late.befriend(&sam).await;
+}
+
+#[tokio::test]
 async fn whoever_hides_is_not_seen() {
     let s = server().await;
     let (sam, maya) = (s.person("Sam").await, s.person("Maya").await);
