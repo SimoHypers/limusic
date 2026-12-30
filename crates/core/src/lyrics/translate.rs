@@ -8,6 +8,7 @@
 //! upload, are never sent twice.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -37,12 +38,18 @@ pub const SERVICES: [(&str, &str, &str); 4] = [
 /// Any other, at the listener's own address.
 pub const OTHER: &str = "other";
 
-const GOOGLE: &str = "https://translate.googleapis.com/translate_a/single";
+/// Google's free translator under three client names, each limited on its own: Google answers one
+/// with "too many" for minutes at a time, however little this app sent, while the others still work.
+const GOOGLE: [(&str, &str); 3] = [
+    ("https://translate.googleapis.com/translate_a/single", "gtx"),
+    ("https://clients5.google.com/translate_a/single", "dict-chrome-ex"),
+    ("https://translate.googleapis.com/translate_a/single", "at"),
+];
 /// Google takes about 5,000 characters at once.
 const GOOGLE_CHARS: usize = 4500;
 /// Longer than any song: a lyric file can hold a book.
 const MAX_CHARS: usize = 20_000;
-/// After Google says "too many", songs wait this long before they ask by themselves again.
+/// After every Google client says "too many", songs wait this long before they ask by themselves again.
 const REST: Duration = Duration::from_secs(15 * 60);
 
 /// Why a song has no translation, for the line under the lyrics.
@@ -329,29 +336,61 @@ async fn google(texts: &[&str], to: &str) -> Result<Vec<String>, Error> {
         "nb" => "no",
         other => other,
     };
+    // The client that answered last goes first.
+    static FIRST: AtomicUsize = AtomicUsize::new(0);
     let mut out = Vec::with_capacity(texts.len());
     for part in parts(texts) {
-        let resp = crate::http::client()
-            .post(GOOGLE)
-            .query(&[("client", "gtx"), ("sl", "auto"), ("tl", to), ("dt", "t")])
-            .form(&[("q", part.join("\n"))])
-            .header("User-Agent", crate::http::WEB_UA)
-            .timeout(Duration::from_secs(12))
-            .send()
-            .await
-            .map_err(sent)?;
-        // No key to refuse here: a 403 is Google turning this address away.
-        if !resp.status().is_success() {
-            return Err(match refused(resp.status()) {
-                Error::Key => Error::Limited,
-                e => e,
-            });
+        let (q, first) = (part.join("\n"), FIRST.load(Ordering::Relaxed));
+        let (mut lines, mut why) = (None, Error::Refused);
+        for i in (0..GOOGLE.len()).map(|n| (first + n) % GOOGLE.len()) {
+            match google_one(GOOGLE[i], &q, to, part.len()).await {
+                Ok(got) => {
+                    FIRST.store(i, Ordering::Relaxed);
+                    lines = Some(got);
+                    break;
+                }
+                // No network: no other client gets through either.
+                Err(Error::Offline) => return Err(Error::Offline),
+                Err(e) => {
+                    tracing::info!(client = GOOGLE[i].1, error = ?e, "translate: google client failed");
+                    // "Too many" from any of them is what the listener hears, and what the rest waits on.
+                    if why != Error::Limited {
+                        why = e;
+                    }
+                }
+            }
         }
-        let body = resp.text().await.map_err(sent)?;
-        let v: Value = serde_json::from_str(&body).map_err(|_| Error::Refused)?;
-        out.extend(google_lines(&v, part.len()).ok_or(Error::Refused)?);
+        out.extend(lines.ok_or(why)?);
     }
     Ok(out)
+}
+
+/// One request to one of Google's clients, for `n` lines.
+async fn google_one(
+    (url, client): (&str, &str),
+    q: &str,
+    to: &str,
+    n: usize,
+) -> Result<Vec<String>, Error> {
+    let resp = crate::http::client()
+        .post(url)
+        .query(&[("client", client), ("sl", "auto"), ("tl", to), ("dt", "t")])
+        .form(&[("q", q)])
+        .header("User-Agent", crate::http::WEB_UA)
+        .timeout(Duration::from_secs(12))
+        .send()
+        .await
+        .map_err(sent)?;
+    // No key to refuse here: a 403 is Google turning this address away.
+    if !resp.status().is_success() {
+        return Err(match refused(resp.status()) {
+            Error::Key => Error::Limited,
+            e => e,
+        });
+    }
+    let body = resp.text().await.map_err(sent)?;
+    let v: Value = serde_json::from_str(&body).map_err(|_| Error::Refused)?;
+    google_lines(&v, n).ok_or(Error::Refused)
 }
 
 /// The lines in runs that fit one request.
@@ -463,6 +502,20 @@ mod tests {
         let path = std::env::temp_dir().join(format!("limusic-translate-{name}.sqlite"));
         let _ = std::fs::remove_file(&path);
         (Db::open(&path).unwrap(), path)
+    }
+
+    /// Each of Google's clients, once, with invented lines:
+    /// `cargo test -p limusic-core --lib every_google_client -- --ignored`.
+    #[tokio::test]
+    #[ignore = "live: three requests to Google Translate"]
+    async fn every_google_client_translates() {
+        let lines =
+            ["Le chat dort sur la chaise", "Il pleut depuis ce matin", "Nous partons demain"];
+        for c in GOOGLE {
+            let got = google_one(c, &lines.join("\n"), "en", 3).await;
+            let got = got.unwrap_or_else(|e| panic!("{}: {e:?}", c.1));
+            assert!(got.iter().all(|l| !l.is_empty()), "{}: {got:?}", c.1);
+        }
     }
 
     #[test]
