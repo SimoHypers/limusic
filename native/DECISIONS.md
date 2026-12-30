@@ -3908,3 +3908,16 @@ and nobody goes to a page to see who is around. A dropdown list came next: it sh
 - **Privacy is said as what it does, in three short lines**, and in full on the site. A table of what the server keeps, in the app, made a
   nickname sound like a secret.
 **Binds:** a new Friends surface goes in the panel or the card, shows a person through `status::worn`, and puts a setting in the tab.
+
+### D212. What hides holds here first, and the way back into a profile is never taken (2026-12-30)
+**Decision:** two rules for what the friends engine does when the server is away, or is wrong.
+- **Off needs nobody's yes.** Sharing off, Invisible and one friend off are a `Wish` that holds on this computer from the click on, is written down,
+  lies over whatever the server says, and is told again until the server has heard (after `state`, then every five minutes). Only what shows more goes
+  back when it did not arrive. While one friend's off is unheard, no song leaves for anybody: the server is who passes them on.
+- **`signed_out` takes the key, never the recovery code.** It can be a mistake, or another device's doing. The screens offer "Sign in again"
+  (`come_back`), and only the user's own Sign out and Delete forget the code. The server's half: it says `signed_out` only about a key nobody has,
+  never when it is full, switched off or in trouble, and it does not start without its database.
+- **A key belongs to one device.** A restored backup asks for one of its own first. Signing a device out offers a new recovery code in the same
+  step, for the code on a lost one still works.
+**Why:** both used to go back on by themselves or wipe the profile on one bad answer, and nobody would have seen why.
+**Binds:** a new switch about being seen goes through `FriendsSession::switch`; an action on one field puts only that field back.

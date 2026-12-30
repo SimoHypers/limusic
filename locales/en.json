@@ -3212,6 +3212,7 @@
 		"send_to": "Send to",
 		"invite_friend": "Invite a friend",
 		"invited": "Invited",
+		"off_later": "Off on this device. The Friends server hears about it as soon as it answers.",
 		"err_offline": "Friends can't be reached right now. Try again in a moment.",
 		"err_bad_name": "That nickname doesn't work. Use up to 24 letters.",
 		"err_bad_photo": "That file isn't a picture Limusic can open.",

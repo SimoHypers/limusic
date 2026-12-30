@@ -12,7 +12,7 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _, WindowExt as _};
 use limusic_core::friends::{Blocked, Device, FriendsSession, Phase};
 
-use super::super::friends::{act, ask, come_back, face, model, profile};
+use super::super::friends::{act, ask, come_back, face, hidden, model, profile};
 use super::super::tracks::Hi;
 use super::super::widgets::{self, button, danger, dialog_footer, ghost, icon};
 use super::super::{stats, toast};
@@ -137,7 +137,7 @@ impl Settings {
                 .flex_none(),
             );
         let sharing = rows::switch("friends-sharing", view.me.sharing, |on, _, cx| {
-            act(cx, move |s| async move { s.set_sharing(on).await }, |(), _| {})
+            act(cx, move |s| async move { s.set_sharing(on).await }, hidden)
         });
         let mut out = vec![
             Section::plain(vec![

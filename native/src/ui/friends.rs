@@ -231,6 +231,13 @@ pub(super) fn act<T, F>(
     .detach();
 }
 
+/// After a switch that hides something: it holds here, and `heard` is whether the server knows.
+pub(super) fn hidden(heard: bool, cx: &mut App) {
+    if !heard {
+        toast::info(cx, t("friends.off_later"));
+    }
+}
+
 /// Back into the profile this device was signed out of.
 pub(super) fn come_back(cx: &App) {
     act(cx, |s| async move { s.come_back().await }, |(), _| {})

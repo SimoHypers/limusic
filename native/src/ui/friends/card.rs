@@ -14,7 +14,9 @@ use super::super::tracks::Hi;
 use super::super::widgets::{button, cover, ghost, icon, icon_button};
 use super::super::{bell, cards, motion, nav, stats};
 use super::status::{colour, word, worn};
-use super::{act, body, dismiss, fine, listen_with, model, named, open_panel, part, send, song_of};
+use super::{
+    act, body, dismiss, fine, hidden, listen_with, model, named, open_panel, part, send, song_of,
+};
 use crate::i18n::{t, tf};
 use crate::theme;
 
@@ -335,7 +337,7 @@ pub(super) fn menu(menu: PopupMenu, id: &str, cx: &App) -> PopupMenu {
     let (who, shows) = (f.id.clone(), f.shows);
     let sees = item("friends.sees", "ViewIcon").checked(shows).on_click(move |_, _, cx| {
         let id = who.clone();
-        act(cx, move |s| async move { s.set_shows(&id, !shows).await }, |(), _| {})
+        act(cx, move |s| async move { s.set_shows(&id, !shows).await }, hidden)
     });
     let who = f.id.clone();
     let report = item("friends.report", "Alert02Icon").on_click(move |_, _, cx| {

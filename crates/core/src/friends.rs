@@ -52,6 +52,8 @@ const LINGERS: Duration = Duration::from_secs(60);
 /// Nobody touched the app and nothing played for this long: idle.
 const IDLE: Duration = Duration::from_secs(10 * 60);
 const PING: Duration = Duration::from_secs(45);
+/// How often the server is told again what it did not answer to ([`FriendsSession::settle`]).
+const OWED: Duration = Duration::from_secs(5 * 60);
 /// Two missed pongs plus slack.
 const SILENCE: Duration = Duration::from_secs(110);
 
@@ -130,6 +132,45 @@ struct Cache {
     me: Me,
     friends: Vec<Friend>,
     items: Vec<Item>,
+    #[serde(default)]
+    owed: Vec<Wish>,
+}
+
+/// One of the switches that decide what friends see, and where the user put it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+enum Wish {
+    Sharing(bool),
+    Status(Status),
+    /// Whether this one friend sees what plays here.
+    Shows(String, bool),
+}
+
+impl Wish {
+    /// Off, invisible: the side that needs nobody's yes.
+    fn hides(&self) -> bool {
+        matches!(self, Wish::Sharing(false) | Wish::Status(Status::Off) | Wish::Shows(_, false))
+    }
+
+    /// Whether both are about one switch.
+    fn same(&self, other: &Wish) -> bool {
+        match (self, other) {
+            (Wish::Shows(a, _), Wish::Shows(b, _)) => a == b,
+            _ => std::mem::discriminant(self) == std::mem::discriminant(other),
+        }
+    }
+
+    /// Put the switch there on the screen. Returns where it was.
+    fn show(&self, v: &mut View) -> Wish {
+        match self {
+            Wish::Sharing(on) => Wish::Sharing(std::mem::replace(&mut v.me.sharing, *on)),
+            Wish::Status(s) => Wish::Status(std::mem::replace(&mut v.me.status, *s)),
+            Wish::Shows(id, on) => {
+                let f = v.friends.iter_mut().find(|f| f.id == *id);
+                let was = f.is_some_and(|f| std::mem::replace(&mut f.shows, *on));
+                Wish::Shows(id.clone(), was)
+            }
+        }
+    }
 }
 
 /// What friends are told this desktop plays. Pure: the socket loop asks [`Presence::step`] what to
@@ -290,15 +331,27 @@ struct Inner {
     /// Dismissed while the server was away.
     gone: HashSet<String>,
     seen: i64,
+    /// Hidden here, and the server has not heard it yet. It holds whatever the server says.
+    owed: Vec<Wish>,
+    /// One friend was switched off and the server may still pass songs on to them: until it has heard,
+    /// no song leaves for anybody.
+    quiet: bool,
+    /// Switches whose request is on its way, in the order they were pressed.
+    pressed: Vec<(u64, Wish)>,
+    presses: u64,
 }
 
 impl Inner {
     fn refresh(&mut self) {
         let v = &mut self.view;
+        for w in &self.owed {
+            w.show(v);
+        }
         v.items.retain(|i| i.kind != ItemKind::Unknown && !self.gone.contains(&i.id));
         v.items.sort_by_key(|i| std::cmp::Reverse(i.at));
         v.unseen = v.items.iter().filter(|i| i.at > self.seen).count();
-        let seen = v.me.sharing && v.me.status != Status::Off;
+        self.quiet &= self.owed.iter().any(|w| matches!(w, Wish::Shows(..)));
+        let seen = v.me.sharing && v.me.status != Status::Off && !self.quiet;
         self.presence.set_open(seen && !v.friends.is_empty());
     }
 
@@ -315,6 +368,12 @@ impl Inner {
         self.view.friends.retain(|f| f.id != id);
         self.view.items.retain(|i| i.from != id);
         self.view.asked.remove(id);
+        self.owed.retain(|w| !matches!(w, Wish::Shows(f, _) if f == id));
+    }
+
+    /// Whether the user pressed the switch of `w` again after press `n`.
+    fn pressed_since(&self, n: u64, w: &Wish) -> bool {
+        self.pressed.iter().any(|(m, x)| *m > n && x.same(w))
     }
 
     fn put_item(&mut self, item: Item) {
@@ -340,6 +399,8 @@ pub struct FriendsSession {
     /// Stop waiting and try the server now.
     retry: Notify,
     fetching: AtomicBool,
+    /// Switches reach the server one after the other, as they were pressed.
+    switching: tokio::sync::Mutex<()>,
 }
 
 impl FriendsSession {
@@ -364,6 +425,8 @@ impl FriendsSession {
             let c: Option<Cache> =
                 db.get_setting(CACHE).and_then(|s| serde_json::from_str(&s).ok());
             let c = c.unwrap_or_default();
+            inner.owed = c.owed;
+            inner.quiet = true;
             inner.view = View {
                 phase: Phase::Connecting,
                 me: c.me,
@@ -383,6 +446,7 @@ impl FriendsSession {
             changed: Notify::new(),
             retry: Notify::new(),
             fetching: AtomicBool::new(false),
+            switching: Default::default(),
         });
         if s.signed_in() {
             s.connect();
@@ -421,6 +485,7 @@ impl FriendsSession {
                 me: i.view.me.clone(),
                 friends: i.view.friends.iter().cloned().map(at_rest).collect(),
                 items: i.view.items.clone(),
+                owed: i.owed.clone(),
             });
             (out, cache)
         };
@@ -430,6 +495,16 @@ impl FriendsSession {
         self.changed.notify_one();
         self.emit();
         out
+    }
+
+    /// [`Self::change`] with the answer to something profile `gen` asked: nothing happens once
+    /// another one is here.
+    fn change_for(&self, gen: u64, keep: bool, f: impl FnOnce(&mut Inner)) {
+        self.change(keep, |i| {
+            if self.gen.load(Ordering::SeqCst) == gen {
+                f(i)
+            }
+        })
     }
 
     // --- What plays here ----------------------------------------------------------------------
@@ -595,6 +670,8 @@ impl FriendsSession {
         }
         let mut worked = false;
         let mut ping = tokio::time::interval(PING);
+        // The first one comes with `state`.
+        let mut owed = tokio::time::interval(OWED);
         let mut heard = tokio::time::Instant::now();
         let end = loop {
             // Nothing is said before the server's first word.
@@ -621,6 +698,7 @@ impl FriendsSession {
                         break End::Dropped;
                     }
                 }
+                _ = owed.tick(), if worked => self.settle(),
                 Some(m) = out.recv() => {
                     if say.send(line(&m)).await.is_err() {
                         break End::Dropped;
@@ -794,6 +872,7 @@ impl FriendsSession {
             i.back = None;
             i.seen = 0;
             i.gone.clear();
+            i.owed.clear();
             i.view = View { phase: Phase::Connecting, me: s.me, ..View::default() };
         });
         self.connect();
@@ -847,8 +926,9 @@ impl FriendsSession {
     }
 
     async fn update(&self, p: Profile) -> Res<()> {
+        let gen = self.gen.load(Ordering::SeqCst);
         let me: Me = self.get(Method::PATCH, "/v1/me", p).await?;
-        self.change(true, |i| i.view.me = me);
+        self.change_for(gen, true, |i| i.view.me = me);
         Ok(())
     }
 
@@ -861,45 +941,129 @@ impl FriendsSession {
         self.update(Profile { face: Some(face), ..Profile::default() }).await
     }
 
-    /// Shown at once, and put back if it did not arrive.
-    async fn show(&self, f: impl FnOnce(&mut Me), p: Profile) -> Res<()> {
-        let was = self.change(true, |i| {
-            let was = i.view.me.clone();
-            f(&mut i.view.me);
-            was
+    /// Move a switch. It shows at once, and what hides needs nobody's yes: it holds here from this
+    /// moment on, is written down, and the server is told until it has heard. Only what shows more
+    /// goes back when it did not arrive. Returns whether the server knows by now.
+    ///
+    /// `again`: not the user but [`Self::settle`], which stands back once they decided otherwise.
+    async fn switch(&self, w: Wish, again: bool) -> Res<bool> {
+        let gen = self.gen.load(Ordering::SeqCst);
+        let press = self.change(true, |i| {
+            if again && !i.owed.contains(&w) {
+                return None;
+            }
+            let owed = i.owed.iter().any(|x| x.same(&w));
+            i.owed.retain(|x| !x.same(&w));
+            let was = w.show(&mut i.view);
+            if w.hides() {
+                i.owed.push(w.clone());
+            }
+            i.presses += 1;
+            i.pressed.push((i.presses, w.clone()));
+            Some((i.presses, was, owed))
         });
+        let Some((n, was, owed)) = press else { return Ok(true) };
+        let one = self.switching.lock().await;
+        // Pressed again since: that press tells the server.
+        let late = self.lock().pressed_since(n, &w);
+        let done = if late { Ok(None) } else { self.tell(&w).await };
+        drop(one);
+        // Gone: not friends any more, so there is nobody left to hide from.
+        let heard = matches!(&done, Err(e) if e == "gone") || done.is_ok();
+        self.change_for(gen, true, |i| {
+            i.pressed.retain(|(m, _)| *m != n);
+            if late || i.pressed_since(n, &w) {
+                return;
+            }
+            if let Ok(Some(me)) = &done {
+                i.view.me = me.clone();
+            }
+            if heard {
+                i.owed.retain(|x| !x.same(&w));
+            } else if w.hides() {
+                i.quiet |= matches!(w, Wish::Shows(..));
+            } else {
+                // An off that is still owed is what it goes back to.
+                if owed {
+                    i.owed.push(was.clone());
+                }
+                was.show(&mut i.view);
+            }
+        });
+        match done {
+            Ok(_) => Ok(true),
+            Err(e) if w.hides() && e != "gone" && e != "signed_out" => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Tell the server where a switch is. Answers with the profile where that is what changed.
+    async fn tell(&self, w: &Wish) -> Res<Option<Me>> {
+        let p = match w {
+            Wish::Sharing(on) => Profile { sharing: Some(*on), ..Profile::default() },
+            Wish::Status(s) => Profile { status: Some(*s), ..Profile::default() },
+            Wish::Shows(id, on) => {
+                let body = serde_json::json!({ "shows": on });
+                return self
+                    .call(Method::PATCH, &format!("/v1/friends/{id}"), body)
+                    .await
+                    .map(|()| None);
+            }
+        };
+        self.get(Method::PATCH, "/v1/me", p).await.map(Some)
+    }
+
+    /// Tell the server what it has not heard yet.
+    fn settle(self: &Arc<Self>) {
+        let owed = self.lock().owed.clone();
+        if owed.is_empty() {
+            return;
+        }
+        let me = self.clone();
+        crate::rt::spawn(async move {
+            for w in owed {
+                let _ = me.switch(w, true).await;
+            }
+        });
+    }
+
+    /// Whether friends see what plays here. This and the next two: false when it holds here and the
+    /// server is still to hear of it.
+    pub async fn set_sharing(&self, on: bool) -> Res<bool> {
+        self.switch(Wish::Sharing(on), false).await
+    }
+
+    /// How friends see the user. `Off` is invisible: no song leaves this computer either.
+    pub async fn set_status(&self, s: Status) -> Res<bool> {
+        self.switch(Wish::Status(s), false).await
+    }
+
+    /// The line next to the status; an empty one takes it away. Shown at once, and put back if it did
+    /// not arrive and is still the newest one.
+    pub async fn set_note(&self, note: &str) -> Res<()> {
+        let note = clean_note(note).ok_or("bad_name")?;
+        let gen = self.gen.load(Ordering::SeqCst);
+        let was = self.change(true, |i| std::mem::replace(&mut i.view.me.note, note.clone()));
+        let p = Profile { note: Some(note.clone()), ..Profile::default() };
         let done = self.update(p).await;
         if done.is_err() {
-            self.change(true, |i| i.view.me = was);
+            self.change_for(gen, true, |i| {
+                if i.view.me.note == note {
+                    i.view.me.note = was;
+                }
+            });
         }
         done
     }
 
-    /// Whether friends see what plays here. Off, nothing is said from this moment on; should the
-    /// server not hear of it, the switch goes back on with the error, and says what is true.
-    pub async fn set_sharing(&self, on: bool) -> Res<()> {
-        self.show(|me| me.sharing = on, Profile { sharing: Some(on), ..Profile::default() }).await
-    }
-
-    /// How friends see the user. `Off` is invisible: no song leaves this computer either.
-    pub async fn set_status(&self, s: Status) -> Res<()> {
-        self.show(|me| me.status = s, Profile { status: Some(s), ..Profile::default() }).await
-    }
-
-    /// The line next to the status; an empty one takes it away.
-    pub async fn set_note(&self, note: &str) -> Res<()> {
-        let note = clean_note(note).ok_or("bad_name")?;
-        let p = Profile { note: Some(note.clone()), ..Profile::default() };
-        self.show(|me| me.note = note, p).await
-    }
-
     pub async fn set_photo(self: &Arc<Self>, jpeg: Vec<u8>) -> Res<()> {
+        let gen = self.gen.load(Ordering::SeqCst);
         let me: Me = self.read(Method::PUT, "/v1/me/photo", jpeg.clone().into()).await?;
         if let Some(path) = self.photo(&me.face, false) {
             let _ = std::fs::create_dir_all(&self.photos);
             let _ = std::fs::write(path, jpeg);
         }
-        self.change(true, |i| i.view.me = me);
+        self.change_for(gen, true, |i| i.view.me = me);
         Ok(())
     }
 
@@ -978,6 +1142,7 @@ impl FriendsSession {
         let _ = std::fs::remove_dir_all(&self.photos);
         self.change(false, |i| {
             i.gone.clear();
+            i.owed.clear();
             i.view = View { signed_out, way_back: back.is_some(), ..View::default() };
             i.back = back;
         });
@@ -996,39 +1161,29 @@ impl FriendsSession {
 
     pub async fn add(self: &Arc<Self>, code: &str) -> Res<Friend> {
         let path = format!("/v1/links/{}/open", clean_code(code));
+        let gen = self.gen.load(Ordering::SeqCst);
         let f: Friend = self.get(Method::POST, &path, ()).await?;
-        self.change(true, |i| i.put_friend(f.clone()));
+        self.change_for(gen, true, |i| i.put_friend(f.clone()));
         self.fetch_photos();
         Ok(f)
     }
 
     pub async fn remove(&self, id: &str) -> Res<()> {
+        let gen = self.gen.load(Ordering::SeqCst);
         self.call(Method::DELETE, &format!("/v1/friends/{id}"), ()).await?;
-        self.change(true, |i| i.drop_friend(id));
+        self.change_for(gen, true, |i| i.drop_friend(id));
         Ok(())
     }
 
     /// Whether this one friend sees what plays here.
-    pub async fn set_shows(&self, id: &str, on: bool) -> Res<()> {
-        let set = |on: bool| {
-            self.change(true, |i| {
-                if let Some(f) = i.view.friends.iter_mut().find(|f| f.id == id) {
-                    f.shows = on;
-                }
-            })
-        };
-        set(on);
-        let body = serde_json::json!({ "shows": on });
-        let done = self.call(Method::PATCH, &format!("/v1/friends/{id}"), body).await;
-        if done.is_err() {
-            set(!on);
-        }
-        done
+    pub async fn set_shows(&self, id: &str, on: bool) -> Res<bool> {
+        self.switch(Wish::Shows(id.into(), on), false).await
     }
 
     pub async fn block(&self, id: &str) -> Res<()> {
+        let gen = self.gen.load(Ordering::SeqCst);
         self.call(Method::POST, "/v1/blocks", serde_json::json!({ "id": id })).await?;
-        self.change(true, |i| i.drop_friend(id));
+        self.change_for(gen, true, |i| i.drop_friend(id));
         Ok(())
     }
 

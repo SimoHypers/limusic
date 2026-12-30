@@ -269,6 +269,10 @@ impl Fake {
     }
     /// The next connection is a request: its text, once it was answered.
     async fn http(&self, status: &str, json: &str) -> String {
+        self.http_after(|| {}, status, json).await
+    }
+    /// The same, with something that happens before the answer.
+    async fn http_after(&self, meanwhile: impl FnOnce(), status: &str, json: &str) -> String {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
         let mut c = self.accept().await;
         let mut got = String::new();
@@ -286,7 +290,9 @@ impl Fake {
             assert!(n > 0, "cut off: {got}");
             got += std::str::from_utf8(&buf[..n]).unwrap();
         }
-        let head = format!("HTTP/1.1 {status}\r\nconnection: close\r\ncontent-length: {}", json.len());
+        meanwhile();
+        let head =
+            format!("HTTP/1.1 {status}\r\nconnection: close\r\ncontent-length: {}", json.len());
         c.write_all(format!("{head}\r\n\r\n{json}").as_bytes()).await.unwrap();
         got
     }
@@ -378,6 +384,128 @@ fn a_restored_backup_asks_for_its_own_key() {
         let kept: Account = serde_json::from_str(&s.db.get_setting(SETTING).unwrap()).unwrap();
         assert_eq!((kept.key.as_str(), kept.copied), ("fresh", false));
         assert_eq!(kept.recovery.as_deref(), Some("K7QM"));
+    });
+}
+
+/// A desktop on `server` that is signed in, connected, and has what the server says about it.
+async fn connected(
+    dir: &std::path::Path,
+    server: &Fake,
+) -> (Arc<FriendsSession>, tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>) {
+    let db = Db::open(&dir.join("t.db")).unwrap();
+    db.set_setting(SETTING, r#"{"key":"k","recovery":"K7QM"}"#);
+    let s = session(dir, &server.url());
+    let (_, mut ws) = server.ws().await;
+    let me = Me { id: "s".into(), sharing: true, status: Status::On, ..Me::default() };
+    let leo = Friend { id: "leo".into(), shows: true, ..Friend::default() };
+    let state = ServerMessage::State { me, friends: vec![leo], items: vec![] };
+    ws.send(say(&state)).await.unwrap();
+    until("connected", || s.view().phase == Phase::On).await;
+    (s, ws)
+}
+
+const BROKEN: &str = "500 Internal Server Error";
+
+#[test]
+fn off_stays_off_until_the_server_has_heard() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::rt::block_on(async {
+        let server = Fake::new().await;
+        let (s, _ws) = connected(dir.path(), &server).await;
+        let on = Me { id: "s".into(), sharing: true, status: Status::On, ..Me::default() };
+        for (hides, field) in
+            [(Wish::Sharing(false), "sharing"), (Wish::Status(Status::Off), "off")]
+        {
+            let (told, asked) = tokio::join!(s.switch(hides, false), server.http(BROKEN, "{}"));
+            assert!(!told.unwrap(), "it holds here, and the server does not know");
+            assert!(asked.starts_with("PATCH /v1/me") && asked.contains(field), "{asked}");
+        }
+        // Whatever the server says about it.
+        s.heard(ServerMessage::Me { me: on.clone() });
+        let v = s.view();
+        assert_eq!((v.me.sharing, v.me.status), (false, Status::Off));
+        assert!(!s.lock().presence.open);
+        // An on that did not arrive goes back, and the off is still owed.
+        let (told, _) = tokio::join!(s.set_sharing(true), server.http(BROKEN, "{}"));
+        assert_eq!(told.unwrap_err(), "internal");
+        assert!(!s.view().me.sharing && s.lock().owed.contains(&Wish::Sharing(false)));
+        let (told, _) = tokio::join!(s.set_status(Status::Dnd), server.http(BROKEN, "{}"));
+        assert!(told.is_err() && s.view().me.status == Status::Off);
+        s.gen.fetch_add(1, Ordering::SeqCst);
+        s.changed.notify_one();
+    });
+    // Also after a restart, before and after the server's first word, and then it hears.
+    crate::rt::block_on(async {
+        let server = Fake::new().await;
+        let nowhere = session(dir.path(), "http://127.0.0.1:9");
+        assert!(!nowhere.view().me.sharing);
+        nowhere.gen.fetch_add(1, Ordering::SeqCst);
+        let (s, _ws) = connected(dir.path(), &server).await;
+        assert!(!s.view().me.sharing && s.view().me.status == Status::Off);
+        let first = r#"{"id":"s","name":"Sam","sharing":false}"#;
+        assert!(server.http("200 OK", first).await.contains(r#""sharing":false"#));
+        let then = r#"{"id":"s","name":"Sam","sharing":false,"status":"off"}"#;
+        assert!(server.http("200 OK", then).await.contains(r#""status":"off""#));
+        until("nothing owed", || s.lock().owed.is_empty()).await;
+        assert!(!s.db.get_setting(CACHE).unwrap().contains("Sharing"));
+        // The user's own on is an on again.
+        let me = serde_json::to_string(&s.view().me).unwrap().replace("false", "true");
+        let (told, _) = tokio::join!(s.set_sharing(true), server.http("200 OK", &me));
+        assert!(told.unwrap() && s.view().me.sharing);
+    });
+}
+
+/// The server is who passes songs on, so while it may still pass them to that one, none leaves.
+#[test]
+fn one_friend_switched_off_hears_nothing_meanwhile() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::rt::block_on(async {
+        let server = Fake::new().await;
+        let (s, _ws) = connected(dir.path(), &server).await;
+        assert!(s.lock().presence.open);
+        let (told, asked) = tokio::join!(s.set_shows("leo", false), server.http(BROKEN, "{}"));
+        assert!(!told.unwrap() && asked.starts_with("PATCH /v1/friends/leo"), "{asked}");
+        assert!(!s.view().friends[0].shows && !s.lock().presence.open);
+        s.settle();
+        server.http("204 No Content", "").await;
+        until("heard", || s.lock().owed.is_empty()).await;
+        assert!(!s.view().friends[0].shows && s.lock().presence.open);
+        // Off, and on again before the answer to that: the newer press counts.
+        let mut on = None;
+        let press = || {
+            let again = s.clone();
+            on = Some(crate::rt::spawn(async move { again.set_shows("leo", true).await }));
+            while !s.view().friends[0].shows {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let (_, _) =
+            tokio::join!(s.set_shows("leo", false), server.http_after(press, BROKEN, "{}"));
+        assert!(server.http("204 No Content", "").await.contains("true"));
+        assert!(on.unwrap().await.unwrap().unwrap());
+        assert!(s.view().friends[0].shows && s.lock().owed.is_empty());
+    });
+}
+
+#[test]
+fn a_change_that_failed_takes_only_itself_back() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::rt::block_on(async {
+        let server = Fake::new().await;
+        let (s, _ws) = connected(dir.path(), &server).await;
+        let me = s.view().me;
+        let newer = || {
+            let me = Me { name: "Sammy".into(), note: "later".into(), ..me.clone() };
+            s.heard(ServerMessage::Me { me })
+        };
+        let (done, _) = tokio::join!(s.set_note("first"), server.http_after(newer, BROKEN, "{}"));
+        assert!(done.is_err());
+        assert_eq!((s.view().me.name.as_str(), s.view().me.note.as_str()), ("Sammy", "later"));
+        // And nothing at all once another profile is here.
+        let other = || s.forget_account(false);
+        let (done, _) = tokio::join!(s.set_note("second"), server.http_after(other, BROKEN, "{}"));
+        assert!(done.is_err());
+        assert_eq!(s.view().me, Me::default());
     });
 }
 

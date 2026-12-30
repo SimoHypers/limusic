@@ -10,7 +10,7 @@ use limusic_core::friends::{Friend, Me, Status};
 use super::super::settings::Tab;
 use super::super::widgets::icon;
 use super::super::{motion, open_settings_at, topbar};
-use super::{act, body, face, fine, model, profile, show_mine, Face};
+use super::{act, body, face, fine, hidden, model, profile, show_mine, Face};
 use crate::i18n::t;
 use crate::theme;
 
@@ -180,12 +180,11 @@ pub(super) fn menu(cx: &mut App) -> AnyElement {
             .then(|| icon("Tick02Icon").size(px(14.)).text_color(primary).into_any_element());
         let lead = move |base, cx: &App| mark(s, 10., base, cx).into_any_element();
         line(id, lead, label, None, tick, move |_, cx| {
-            act(cx, move |f| async move { f.set_status(s).await }, |(), _| {})
+            act(cx, move |f| async move { f.set_status(s).await }, hidden)
         })
     });
-    let share = |on: bool, cx: &mut App| {
-        act(cx, move |s| async move { s.set_sharing(on).await }, |(), _| {})
-    };
+    let share =
+        |on: bool, cx: &mut App| act(cx, move |s| async move { s.set_sharing(on).await }, hidden);
     let sharing = me.sharing;
     div()
         .flex()

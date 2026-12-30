@@ -21,7 +21,9 @@ use super::super::widgets::{button, ghost, icon, icon_button};
 use super::super::{bell, cards, hover, motion, nav, skeleton, stats, topbar, Panels};
 use super::card::{self, dates, how, last_played, line_up, played};
 use super::status::worn;
-use super::{add, body, come_back, dismiss, face, fine, listen_with, model, profile, song_of, Face};
+use super::{
+    add, body, come_back, dismiss, face, fine, listen_with, model, profile, song_of, Face,
+};
 use crate::i18n::{t, tf};
 use crate::theme;
 
