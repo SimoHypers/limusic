@@ -690,7 +690,11 @@
 			"action_toggle_repeat": "Přepnout opakování",
 			"action_toggle_repeat_hint": "Cyklicky přepínat režim opakování: vypnuto, vše, jedna.",
 			"action_show_app": "Zobrazit aplikaci",
-			"action_show_app_hint": "Přenést okno aplikace Limusic do popředí."
+			"action_show_app_hint": "Přenést okno aplikace Limusic do popředí.",
+			"on": "Zapnuto",
+			"section_library": "Knihovna",
+			"copied": "Zkopírováno",
+			"copy_command": "Kopírovat příkaz"
 		},
 		"data": {
 			"clear_cache_button": "Vymazat mezipaměť"
