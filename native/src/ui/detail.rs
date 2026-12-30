@@ -35,7 +35,7 @@ use super::tracks::{self, Hi, RowOpts};
 use super::widgets::*;
 use super::{cards, hover, motion, room};
 use crate::i18n::{t, tf};
-use crate::model::{rest, Playback, Queue};
+use crate::model::{clock_secs, rest, Playback, Queue};
 use crate::theme;
 
 mod cursor;
@@ -1929,6 +1929,9 @@ impl DetailPage {
             };
             badge(icon_name, part, cx)
         }));
+        if local {
+            badges.extend(local_duration(&p.items).map(|d| badge("Clock01Icon", d, cx)));
+        }
         // The newest song's day, once every row is in (a page not yet fetched may hold a newer one).
         let newest = p.items.iter().filter_map(|s| s.added_at).max();
         let updated = newest.filter(|_| p.continuation.is_none()).and_then(|at| {
@@ -3460,6 +3463,18 @@ fn is_year(s: &str) -> bool {
     s.len() == 4 && s.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// Total length of a local playlist's tracks, formatted like the queue's time left; `None` when
+/// no track has a length, any track lacks one (to avoid showing a misleading partial sum), or the
+/// total rounds to under a minute.
+fn local_duration(items: &[SongItem]) -> Option<String> {
+    let mut secs = 0.;
+    for song in items {
+        secs += song.duration.as_deref().and_then(clock_secs)?;
+    }
+    let label = super::queue::format_left(secs);
+    (!label.is_empty()).then_some(label)
+}
+
 /// "Played 34 times": this device's plays of the page's songs.
 fn played(n: i64) -> String {
     match n {
@@ -4208,5 +4223,29 @@ mod tests {
         assert!(is_collage("https://yt3.googleusercontent.com/x/y=s1200-c-k"));
         assert!(!is_collage("https://yt3.ggpht.com/abc=w544-h544-l90-rj"));
         assert!(!is_collage("https://i.ytimg.com/vi/abc/hqdefault.jpg"));
+    }
+
+    #[test]
+    fn a_local_playlist_sums_its_track_lengths() {
+        let song = |duration: Option<&str>| SongItem {
+            duration: duration.map(str::to_owned),
+            ..Default::default()
+        };
+        assert_eq!(local_duration(&[]), None);
+        assert_eq!(local_duration(&[song(Some("0:20"))]), None);
+        assert_eq!(
+            local_duration(&[song(Some("3:30")), song(Some("1:02:30"))]),
+            Some("1 hr 6 min".into())
+        );
+        assert_eq!(
+            local_duration(&[song(Some("2:00")), song(None), song(Some("4:00"))]),
+            None,
+            "missing duration hides partial total"
+        );
+        assert_eq!(
+            local_duration(&[song(Some("2:00")), song(Some("bad"))]),
+            None,
+            "invalid duration hides partial total"
+        );
     }
 }

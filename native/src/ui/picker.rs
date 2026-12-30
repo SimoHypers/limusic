@@ -844,10 +844,11 @@ async fn add_one(
     who: &serde_json::Value,
 ) -> Result<(usize, usize), (usize, String)> {
     if is_local_playlist(&target.id) {
-        let went =
-            writes::add_to_local_playlist(st, &target.id, songs.to_vec()).map_err(|e| (0, e))?;
+        let mut items = songs.to_vec();
+        writes::fill_missing_durations(st, &mut items, Some(&target.id), || false).await;
+        let went = writes::add_to_local_playlist(st, &target.id, items).map_err(|e| (0, e))?;
         let added = went.iter().filter(|went| **went).count();
-        return Ok((added, songs.len() - added));
+        return Ok((added, went.len() - added));
     }
     let mut added = 0usize;
     for song in songs {

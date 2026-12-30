@@ -1406,15 +1406,21 @@ async fn make_playlist(
 ) -> Result<(String, usize), Halt> {
     if local {
         let failed = |e: &dyn std::fmt::Display| Halt::Failed(e.to_string());
-        let id = state.db.create_local_playlist(name, now_secs()).map_err(|e| failed(&e))?;
-        let rows = songs
-            .iter()
-            .map(|s| {
-                let s = crate::writes::playlist_row(s.clone());
-                serde_json::to_string(&s).map(|json| (s.video_id, json))
-            })
+        let mut rows_songs: Vec<SongItem> =
+            songs.iter().map(|s| crate::writes::playlist_row(s.clone())).collect();
+        crate::writes::fill_missing_durations(state, &mut rows_songs, None, || {
+            cooldown(state).is_some() || !alive(gen)
+        })
+        .await;
+        if !alive(gen) {
+            return Err(Halt::Cancelled);
+        }
+        let rows = rows_songs
+            .into_iter()
+            .map(|s| serde_json::to_string(&s).map(|json| (s.video_id, json)))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| failed(&e))?;
+        let id = state.db.create_local_playlist(name, now_secs()).map_err(|e| failed(&e))?;
         state.db.add_local_playlist_tracks(id, &rows, now_secs()).map_err(|e| failed(&e))?;
         return Ok((format!("{LOCAL_PLAYLIST_PREFIX}{id}"), rows.len()));
     }
@@ -1754,10 +1760,12 @@ async fn run_update(state: Arc<AppState>, gen: u64, playlist_id: String) {
     let order: Vec<String> = songs.iter().map(|s| s.video_id.clone()).collect();
 
     let applied = if is_local_playlist(&playlist_id) {
-        local_id(&playlist_id)
-            .ok_or_else(|| "gone".to_string())
-            .and_then(|key| apply_local(&state, key, &add, &remove, &order))
-            .map_err(Halt::Failed)
+        match local_id(&playlist_id) {
+            Some(key) => apply_local(&state, gen, &playlist_id, key, &add, &remove, &order)
+                .await
+                .map_err(Halt::Failed),
+            None => Err(Halt::Failed("gone".to_string())),
+        }
     } else {
         apply_account(&state, gen, &playlist_id, current, &add, &remove, &order).await
     };
@@ -1783,26 +1791,31 @@ async fn run_update(state: Arc<AppState>, gen: u64, playlist_id: String) {
     finish(&state, gen, Phase::Done, None);
 }
 
-fn apply_local(
-    state: &AppState,
+async fn apply_local(
+    state: &Arc<AppState>,
+    gen: u64,
+    playlist_id: &str,
     key: i64,
     add: &[SongItem],
     remove: &[(String, String)],
     order: &[String],
 ) -> Result<usize, String> {
     let db_err = |e: rusqlite::Error| e.to_string();
+    let mut add_songs: Vec<SongItem> =
+        add.iter().map(|s| crate::writes::playlist_row(s.clone())).collect();
+    crate::writes::fill_missing_durations(state, &mut add_songs, Some(playlist_id), || {
+        cooldown(state).is_some() || !alive(gen)
+    })
+    .await;
+    let add = add_songs
+        .into_iter()
+        .map(|s| serde_json::to_string(&s).map(|json| (s.video_id, json)))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
     let rows: Vec<i64> = remove.iter().filter_map(|(_, r)| r.parse().ok()).collect();
     if !rows.is_empty() {
         state.db.remove_local_playlist_tracks(key, &rows, now_secs()).map_err(db_err)?;
     }
-    let add = add
-        .iter()
-        .map(|s| {
-            let s = crate::writes::playlist_row(s.clone());
-            serde_json::to_string(&s).map(|json| (s.video_id, json))
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
     let added = if add.is_empty() {
         0
     } else {

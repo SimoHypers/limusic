@@ -238,11 +238,28 @@ pub async fn toggle_playlist(
 ) -> (Option<SongItem>, Result<Toggled, ToggleError>) {
     // The song on screen at the press: a second press can wait on the first one's request while
     // the track changes, and it should still undo the first.
-    let shown = state.shown_item().await;
-    let _guard = PLAYLIST_LOCK.lock().await;
-
+    let mut shown = state.shown_item().await;
     let playlist_id = cfg.target_playlist_id.as_deref().unwrap_or("").trim().to_owned();
     let playlist_name = cfg.target_playlist_name.as_deref().unwrap_or("").trim().to_owned();
+    if !playlist_id.is_empty() && is_local_playlist(&playlist_id) {
+        if let Some(song) = shown.as_mut() {
+            let already_in = local_key(&playlist_id)
+                .ok()
+                .and_then(|key| state.db.local_playlist_row_for_video(key, &song.video_id))
+                .is_some();
+            if !already_in {
+                crate::writes::fill_missing_durations(
+                    state,
+                    std::slice::from_mut(song),
+                    Some(&playlist_id),
+                    || false,
+                )
+                .await;
+            }
+        }
+    }
+    let _guard = PLAYLIST_LOCK.lock().await;
+
     if playlist_id.is_empty() {
         return (shown, Err(ToggleError::NoTarget));
     }

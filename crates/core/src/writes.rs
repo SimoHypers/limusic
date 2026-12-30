@@ -278,6 +278,88 @@ pub fn playlist_row(s: SongItem) -> SongItem {
     SongItem { rating: None, library: None, ..shed_queue_context(s) }
 }
 
+/// Fill missing `duration` on non-local tracks from `listen_songs` first (offline, no network),
+/// returning nothing. Local files and tracks with a non-empty duration are left untouched.
+fn fill_durations_from_db(db: &crate::db::Db, items: &mut [SongItem]) {
+    for song in items.iter_mut() {
+        if song.duration.as_deref().is_some_and(|d| !d.is_empty())
+            || crate::local::is_local_song(&song.video_id)
+        {
+            continue;
+        }
+        let found = db
+            .heard_song(&song.video_id)
+            .and_then(|j| serde_json::from_str::<SongItem>(&j).ok())
+            .and_then(|h| h.duration)
+            .filter(|d| !d.is_empty());
+        if let Some(d) = found {
+            song.duration = Some(d);
+        }
+    }
+}
+
+/// Fill `duration` on non-local tracks that arrived without one (e.g. from Quick Picks or cards)
+/// so local playlists keep real lengths even for songs never played here.
+///
+/// Offline hits from `listen_songs` run first. Network lookups via `it.next` skip tracks already
+/// in `playlist_id`, deduplicate repeated `video_id`s within the batch, and stop immediately on
+/// the first failed request or when `should_stop()` returns `true` (cancel / cooldown guard).
+pub async fn fill_missing_durations(
+    state: &Arc<AppState>,
+    items: &mut [SongItem],
+    playlist_id: Option<&str>,
+    should_stop: impl Fn() -> bool,
+) {
+    fill_durations_from_db(&state.db, items);
+    let existing_key = playlist_id.and_then(|id| local_key(id).ok());
+    let Ok(client) = metadata_client(state) else { return };
+    let mut cache: std::collections::HashMap<String, Option<String>> =
+        std::collections::HashMap::new();
+    for song in items.iter_mut() {
+        if song.duration.as_deref().is_some_and(|d| !d.is_empty())
+            || crate::local::is_local_song(&song.video_id)
+        {
+            continue;
+        }
+        if existing_key
+            .is_some_and(|key| state.db.local_playlist_row_for_video(key, &song.video_id).is_some())
+        {
+            continue;
+        }
+        if let Some(cached) = cache.get(&song.video_id) {
+            if let Some(d) = cached {
+                song.duration = Some(d.clone());
+            }
+            continue;
+        }
+        if should_stop() {
+            break;
+        }
+        match state.it.next(client, Some(&song.video_id), None).await {
+            Ok(next) => {
+                let d = next
+                    .items
+                    .into_iter()
+                    .find(|i| i.video_id == song.video_id)
+                    .and_then(|row| row.duration)
+                    .filter(|d| !d.is_empty());
+                cache.insert(song.video_id.clone(), d.clone());
+                if let Some(d) = d {
+                    song.duration = Some(d);
+                }
+            }
+            Err(err) => {
+                tracing::warn!(
+                    video_id = %song.video_id,
+                    error = %err,
+                    "stopping playlist duration backfill after request failure"
+                );
+                break;
+            }
+        }
+    }
+}
+
 /// Add tracks to a playlist on this machine, answering per track whether it went in (`false`: it
 /// was there already, refused the way YouTube refuses one). Whole `SongItem`s rather than the
 /// videoIds `add_to_playlist` takes, because nothing will ever fill in a title or artwork later:
@@ -644,4 +726,48 @@ async fn clear_cover_on_youtube(
 /// is anything up there to warn about failing to clear.
 fn synced_key(playlist_id: &str) -> String {
     format!("{}:synced", cover_key(playlist_id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fill_durations_from_db_handles_offline_cases() {
+        let db = crate::db::Db::open(std::path::Path::new(":memory:")).unwrap();
+        let heard_json = serde_json::to_string(&SongItem {
+            video_id: "yt1".into(),
+            duration: Some("3:30".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        db.record_listen("yt1", &heard_json, 100, 210);
+        let local_id = format!("{}song.mp3", crate::local::SONG_PREFIX);
+        let local_heard = serde_json::to_string(&SongItem {
+            video_id: local_id.clone(),
+            duration: Some("9:99".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        db.record_listen(&local_id, &local_heard, 100, 599);
+
+        let mut items = vec![
+            SongItem { video_id: "yt1".into(), duration: None, ..Default::default() },
+            SongItem { video_id: "yt1".into(), duration: Some("".into()), ..Default::default() },
+            SongItem {
+                video_id: "yt1".into(),
+                duration: Some("4:00".into()),
+                ..Default::default()
+            },
+            SongItem { video_id: local_id, duration: None, ..Default::default() },
+            SongItem { video_id: "unknown".into(), duration: None, ..Default::default() },
+        ];
+        fill_durations_from_db(&db, &mut items);
+
+        assert_eq!(items[0].duration.as_deref(), Some("3:30"));
+        assert_eq!(items[1].duration.as_deref(), Some("3:30"));
+        assert_eq!(items[2].duration.as_deref(), Some("4:00"));
+        assert_eq!(items[3].duration, None, "local songs are skipped");
+        assert_eq!(items[4].duration, None);
+    }
 }
