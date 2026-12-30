@@ -845,7 +845,7 @@ async fn add_one(
 ) -> Result<(usize, usize), (usize, String)> {
     if is_local_playlist(&target.id) {
         let mut items = songs.to_vec();
-        writes::fill_missing_durations(st, &mut items, Some(&target.id), || false).await;
+        writes::fill_missing_durations(st, &mut items, Some(&target.id)).await;
         let went = writes::add_to_local_playlist(st, &target.id, items).map_err(|e| (0, e))?;
         let added = went.iter().filter(|went| **went).count();
         return Ok((added, went.len() - added));

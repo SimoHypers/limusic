@@ -1408,13 +1408,7 @@ async fn make_playlist(
         let failed = |e: &dyn std::fmt::Display| Halt::Failed(e.to_string());
         let mut rows_songs: Vec<SongItem> =
             songs.iter().map(|s| crate::writes::playlist_row(s.clone())).collect();
-        crate::writes::fill_missing_durations(state, &mut rows_songs, None, || {
-            cooldown(state).is_some() || !alive(gen)
-        })
-        .await;
-        if !alive(gen) {
-            return Err(Halt::Cancelled);
-        }
+        fill_import_durations(state, gen, &mut rows_songs, None).await?;
         let rows = rows_songs
             .into_iter()
             .map(|s| serde_json::to_string(&s).map(|json| (s.video_id, json)))
@@ -1761,9 +1755,7 @@ async fn run_update(state: Arc<AppState>, gen: u64, playlist_id: String) {
 
     let applied = if is_local_playlist(&playlist_id) {
         match local_id(&playlist_id) {
-            Some(key) => apply_local(&state, gen, &playlist_id, key, &add, &remove, &order)
-                .await
-                .map_err(Halt::Failed),
+            Some(key) => apply_local(&state, gen, &playlist_id, key, &add, &remove, &order).await,
             None => Err(Halt::Failed("gone".to_string())),
         }
     } else {
@@ -1791,6 +1783,50 @@ async fn run_update(state: Arc<AppState>, gen: u64, playlist_id: String) {
     finish(&state, gen, Phase::Done, None);
 }
 
+/// Fill missing durations for a local import while enforcing the import request pacing,
+/// cancellation, cooldown, and rate-limit halt checks on every `/next` call.
+async fn fill_import_durations(
+    state: &Arc<AppState>,
+    gen: u64,
+    items: &mut [SongItem],
+    playlist_id: Option<&str>,
+) -> Result<(), Halt> {
+    crate::writes::fill_durations_from_db(&state.db, items);
+    let existing_key = playlist_id.and_then(local_id);
+    let mut cache: std::collections::HashMap<String, Option<String>> =
+        std::collections::HashMap::new();
+    for song in items.iter_mut() {
+        if song.duration.as_deref().is_some_and(|d| !d.is_empty())
+            || crate::local::is_local_song(&song.video_id)
+        {
+            continue;
+        }
+        if existing_key
+            .is_some_and(|key| state.db.local_playlist_row_for_video(key, &song.video_id).is_some())
+        {
+            continue;
+        }
+        if let Some(cached) = cache.get(&song.video_id) {
+            if let Some(d) = cached {
+                song.duration = Some(d.clone());
+            }
+            continue;
+        }
+        before_youtube(state, Some(gen), Ask::Search).await?;
+        let d = crate::writes::fetch_track_duration(state, &song.video_id)
+            .await
+            .map_err(|e| halt_for(state, e))?;
+        cache.insert(song.video_id.clone(), d.clone());
+        if let Some(d) = d {
+            song.duration = Some(d);
+        }
+    }
+    if !alive(gen) {
+        return Err(Halt::Cancelled);
+    }
+    Ok(())
+}
+
 async fn apply_local(
     state: &Arc<AppState>,
     gen: u64,
@@ -1799,19 +1835,16 @@ async fn apply_local(
     add: &[SongItem],
     remove: &[(String, String)],
     order: &[String],
-) -> Result<usize, String> {
-    let db_err = |e: rusqlite::Error| e.to_string();
+) -> Result<usize, Halt> {
+    let db_err = |e: rusqlite::Error| Halt::Failed(e.to_string());
     let mut add_songs: Vec<SongItem> =
         add.iter().map(|s| crate::writes::playlist_row(s.clone())).collect();
-    crate::writes::fill_missing_durations(state, &mut add_songs, Some(playlist_id), || {
-        cooldown(state).is_some() || !alive(gen)
-    })
-    .await;
+    fill_import_durations(state, gen, &mut add_songs, Some(playlist_id)).await?;
     let add = add_songs
         .into_iter()
         .map(|s| serde_json::to_string(&s).map(|json| (s.video_id, json)))
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| Halt::Failed(e.to_string()))?;
     let rows: Vec<i64> = remove.iter().filter_map(|(_, r)| r.parse().ok()).collect();
     if !rows.is_empty() {
         state.db.remove_local_playlist_tracks(key, &rows, now_secs()).map_err(db_err)?;

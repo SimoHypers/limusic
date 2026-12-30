@@ -278,10 +278,12 @@ pub fn playlist_row(s: SongItem) -> SongItem {
     SongItem { rating: None, library: None, ..shed_queue_context(s) }
 }
 
+const DURATION_LOOKUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Fill missing `duration` offline: local songs (`LOCAL:<path>`) read from `local_tracks` or
 /// file tags via `lofty`; YouTube songs borrow from `listen_songs`. Tracks with a non-empty
 /// duration are left untouched.
-fn fill_durations_from_db(db: &crate::db::Db, items: &mut [SongItem]) {
+pub(crate) fn fill_durations_from_db(db: &crate::db::Db, items: &mut [SongItem]) {
     for song in items.iter_mut() {
         if song.duration.as_deref().is_some_and(|d| !d.is_empty()) {
             continue;
@@ -300,66 +302,79 @@ fn fill_durations_from_db(db: &crate::db::Db, items: &mut [SongItem]) {
     }
 }
 
-/// Fill `duration` on non-local tracks that arrived without one (e.g. from Quick Picks or cards)
-/// so local playlists keep real lengths even for songs never played here.
+/// Fetch one YouTube track's duration via a bare `next` request, preserving errors so callers
+/// (such as imports) can halt on rate limits.
+pub(crate) async fn fetch_track_duration(
+    state: &Arc<AppState>,
+    video_id: &str,
+) -> Result<Option<String>, innertube::Error> {
+    let Some(client) = state.clients.get(innertube::METADATA_CLIENT) else {
+        return Ok(None);
+    };
+    let next = state.it.next(client, Some(video_id), None).await?;
+    Ok(next
+        .items
+        .into_iter()
+        .find(|i| i.video_id == video_id)
+        .and_then(|row| row.duration)
+        .filter(|d| !d.is_empty()))
+}
+
+/// Fill `duration` on tracks that arrived without one (e.g. from Quick Picks or cards) for
+/// interactive local playlist adds (picker, hotkey).
 ///
-/// Offline hits from `listen_songs` run first. Network lookups via `it.next` skip tracks already
-/// in `playlist_id`, deduplicate repeated `video_id`s within the batch, and stop immediately on
-/// the first failed request or when `should_stop()` returns `true` (cancel / cooldown guard).
+/// Offline hits from `local_tracks` / file tags / `listen_songs` run first. Network lookups via
+/// `it.next` skip tracks already in `playlist_id`, deduplicate repeated `video_id`s within the
+/// batch, stop on the first failed request, and are bounded by [`DURATION_LOOKUP_TIMEOUT`].
 pub async fn fill_missing_durations(
     state: &Arc<AppState>,
     items: &mut [SongItem],
     playlist_id: Option<&str>,
-    should_stop: impl Fn() -> bool,
 ) {
     fill_durations_from_db(&state.db, items);
     let existing_key = playlist_id.and_then(|id| local_key(id).ok());
-    let Ok(client) = metadata_client(state) else { return };
+    if state.clients.get(innertube::METADATA_CLIENT).is_none() {
+        return;
+    }
     let mut cache: std::collections::HashMap<String, Option<String>> =
         std::collections::HashMap::new();
-    for song in items.iter_mut() {
-        if song.duration.as_deref().is_some_and(|d| !d.is_empty())
-            || crate::local::is_local_song(&song.video_id)
-        {
-            continue;
-        }
-        if existing_key
-            .is_some_and(|key| state.db.local_playlist_row_for_video(key, &song.video_id).is_some())
-        {
-            continue;
-        }
-        if let Some(cached) = cache.get(&song.video_id) {
-            if let Some(d) = cached {
-                song.duration = Some(d.clone());
+    let _ = tokio::time::timeout(DURATION_LOOKUP_TIMEOUT, async {
+        for song in items.iter_mut() {
+            if song.duration.as_deref().is_some_and(|d| !d.is_empty())
+                || crate::local::is_local_song(&song.video_id)
+            {
+                continue;
             }
-            continue;
-        }
-        if should_stop() {
-            break;
-        }
-        match state.it.next(client, Some(&song.video_id), None).await {
-            Ok(next) => {
-                let d = next
-                    .items
-                    .into_iter()
-                    .find(|i| i.video_id == song.video_id)
-                    .and_then(|row| row.duration)
-                    .filter(|d| !d.is_empty());
-                cache.insert(song.video_id.clone(), d.clone());
-                if let Some(d) = d {
-                    song.duration = Some(d);
+            if existing_key.is_some_and(|key| {
+                state.db.local_playlist_row_for_video(key, &song.video_id).is_some()
+            }) {
+                continue;
+            }
+            if let Some(cached) = cache.get(&song.video_id) {
+                if let Some(d) = cached {
+                    song.duration = Some(d.clone());
+                }
+                continue;
+            }
+            match fetch_track_duration(state, &song.video_id).await {
+                Ok(d) => {
+                    cache.insert(song.video_id.clone(), d.clone());
+                    if let Some(d) = d {
+                        song.duration = Some(d);
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        video_id = %song.video_id,
+                        error = %err,
+                        "stopping playlist duration backfill after request failure"
+                    );
+                    break;
                 }
             }
-            Err(err) => {
-                tracing::warn!(
-                    video_id = %song.video_id,
-                    error = %err,
-                    "stopping playlist duration backfill after request failure"
-                );
-                break;
-            }
         }
-    }
+    })
+    .await;
 }
 
 /// Add tracks to a playlist on this machine, answering per track whether it went in (`false`: it

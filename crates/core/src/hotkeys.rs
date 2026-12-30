@@ -252,7 +252,6 @@ pub async fn toggle_playlist(
                     state,
                     std::slice::from_mut(song),
                     Some(&playlist_id),
-                    || false,
                 )
                 .await;
             }
