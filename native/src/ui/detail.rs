@@ -209,6 +209,9 @@ pub struct DetailPage {
     cursor: Option<super::rows::Cursor<cursor::Id>>,
     ring: Option<usize>,
     pub(super) covered: bool,
+    /// The Esc being handled was pressed in the songs: one that closed a dialog has given them the
+    /// focus by the time the shell hears it, and must not take it away again.
+    pub(super) leaving: bool,
     /// The way back to the playing row, drawn by the shell over the page and its hovers.
     pub(super) now_pill: Entity<playing::Pill>,
     /// What runs once every page is in.
@@ -275,6 +278,7 @@ impl DetailPage {
             cursor: DetailPage::has_cursor(&page).then(|| super::rows::Cursor::new(cx)),
             ring: None,
             covered: false,
+            leaving: false,
             page,
             data: None,
             error: None,

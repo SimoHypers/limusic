@@ -1559,6 +1559,11 @@ impl Shell {
                 let v = this.videos.read(cx);
                 let (cinema, playing) = (v.cinema, this.models.playback.read(cx).now.clone());
                 let on_stage = v.on_stage(playing.as_ref());
+                let leaving = key == "escape"
+                    && this
+                        .detail
+                        .as_ref()
+                        .is_some_and(|d| d.update(cx, |d, _| std::mem::take(&mut d.leaving)));
                 let p = this.panels.read(cx);
                 let theater = p.theater;
                 let staged = on_stage && (theater || (p.player && now::parts(p, window).0));
@@ -1584,8 +1589,7 @@ impl Shell {
                     });
                     if stepped || this.stop_selecting(cx) {
                         cx.stop_propagation();
-                    } else if this.detail.as_ref().is_some_and(|d| d.read(cx).rows_focused(window))
-                    {
+                    } else if leaving {
                         // Nothing left to close: the keyboard lets go of the list.
                         window.focus(&this.focus, cx);
                         cx.stop_propagation();
