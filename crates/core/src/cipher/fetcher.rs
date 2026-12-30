@@ -14,6 +14,9 @@ use crate::http::WEB_UA;
 
 const IFRAME_API: &str = "https://www.youtube.com/iframe_api";
 const CACHE_TTL: Duration = Duration::from_secs(6 * 60 * 60);
+const API_TIMEOUT: Duration = Duration::from_secs(10);
+/// About 3 MB, on whatever connection there is.
+const PLAYER_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -56,7 +59,7 @@ impl PlayerJsFetcher {
         }
         let url =
             format!("https://www.youtube.com/s/player/{hash}/player_ias.vflset/en_GB/base.js");
-        let js = get(&url).await?.error_for_status()?.text().await?;
+        let js = get(&url, PLAYER_TIMEOUT).await?.error_for_status()?.text().await?;
         std::fs::write(&cached, &js)?;
         std::fs::write(self.cache_dir.join("current_hash.txt"), format!("{hash}\n{}", now_secs()))?;
         tracing::info!(hash, bytes = js.len(), "fetched fresh player.js");
@@ -80,15 +83,16 @@ impl PlayerJsFetcher {
     }
 
     async fn current_hash(&self) -> Result<String, Error> {
-        let body = get(IFRAME_API).await?.error_for_status()?.text().await?;
+        let body = get(IFRAME_API, API_TIMEOUT).await?.error_for_status()?.text().await?;
         extract_hash(&body).ok_or(Error::NoHash)
     }
 }
 
 /// GET as the desktop web player. Both of this module's requests decide what YouTube hands
-/// back based on the User-Agent, so neither may go out without it.
-async fn get(url: &str) -> reqwest::Result<reqwest::Response> {
-    crate::http::client().get(url).header("User-Agent", WEB_UA).send().await
+/// back based on the User-Agent, so neither may go out without it. The limit covers the body too: one
+/// load runs at a time, so a request that hangs would hold up every song behind it.
+async fn get(url: &str, limit: Duration) -> reqwest::Result<reqwest::Response> {
+    crate::http::client().get(url).header("User-Agent", WEB_UA).timeout(limit).send().await
 }
 
 /// Extract the player hash from `iframe_api`. The URL there has escaped slashes
