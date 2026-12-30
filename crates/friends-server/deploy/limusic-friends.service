@@ -10,7 +10,8 @@ Environment=BIND=127.0.0.1
 Environment=PORT=8082
 Environment=DB_PATH=/var/lib/limusic-friends/friends.db
 Environment=WEB_ORIGINS=https://limusic.app
-# The off switch: 0 tells every app to come back later, and nothing else in the app notices.
+# People at once. 0 tells every app to come back later, but profiles, links and sending still work:
+# to switch all of it off, stop the service. The apps carry on without it either way.
 Environment=MAX_ONLINE=5000
 Restart=always
 RestartSec=5

@@ -130,7 +130,7 @@ export default function Friend() {
                 </button>
               </div>
               <p className="mt-8 text-xs text-muted-foreground">
-                Needs Limusic 2.2 or newer.{' '}
+                Needs the newest Limusic, on a computer or an Android phone.{' '}
                 <a href="../privacy/" className="underline underline-offset-4 hover:text-foreground">
                   Privacy
                 </a>

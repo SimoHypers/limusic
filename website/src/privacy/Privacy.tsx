@@ -75,8 +75,8 @@ export default function Privacy() {
 
         <Part title="Listen Together">
           <p>
-            A room exists only while people are in it: the name you picked, the room's code and its queue. Nothing is
-            written down. Linking your own devices uses the same server, in the same way.
+            A room exists only while people are in it: the name and picture you picked, the room's code and its queue.
+            Nothing is written down. Linking your own devices uses the same server, in the same way.
           </p>
         </Part>
 
