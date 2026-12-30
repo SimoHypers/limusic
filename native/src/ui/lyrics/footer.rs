@@ -1134,7 +1134,7 @@ impl Footer {
 
         let reporting = self.rate.form();
         // `max-h-[min(40rem, available)]`: the window can be shorter than the list.
-        let max_h = (f32::from(window.viewport_size().height) - 120.).clamp(240., 640.);
+        let max_h = (f32::from(crate::ui::page_size(window).height) - 120.).clamp(240., 640.);
         // The report form takes the room of the other rows, which are of no use to it.
         let rows = div()
             .flex_none()

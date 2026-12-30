@@ -6,6 +6,7 @@ use gpui::{
     FontWeight, Window,
 };
 use gpui_component::button::ButtonVariants as _;
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme as _, Disableable as _, Icon};
 use limusic_core::db::Db;
 use limusic_core::diagnostics;
@@ -52,6 +53,15 @@ impl Settings {
                     )
                     .child(
                         div()
+                            .id("version")
+                            .cursor_pointer()
+                            .hover(|d| d.bg(primary.opacity(0.2)))
+                            .tooltip(|window, cx| {
+                                Tooltip::new(t("settings.about.copy")).build(window, cx)
+                            })
+                            .on_click(|_, _, cx| {
+                                crate::ui::share::copy_text(&format!("v{}", crate::version()), cx)
+                            })
                             .rounded(theme::radius_4xl())
                             .bg(primary.opacity(0.12))
                             .px_2()

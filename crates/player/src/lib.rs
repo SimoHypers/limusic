@@ -274,12 +274,12 @@ struct Decks {
     fade_gen: AtomicU64,
     /// A preload that arrived mid-fade. The idle deck is the one still fading *out*, so loading
     /// over it would cut the fade short: the ramp thread picks this up when it is done.
-    pending: Mutex<Option<String>>,
+    pending: Mutex<Option<(String, Next)>>,
     /// repeat-one. mpv restarts the file instead of ending it, so such a track must never fade
     /// into the one behind it. Mirrored here because the trigger runs on the event thread, where
     /// asking mpv for a property can stall the pump.
     loop_file: AtomicBool,
-    /// The lookahead is the playing song once more ([`Player::enqueue_again`]).
+    /// The lookahead starts when the playing song has ended, never over it ([`Next::Again`]).
     next_again: AtomicBool,
     /// The URL `load` was told is a live broadcast (#424), so the event thread can tell which
     /// file is on air by its `path`. By path, not a flag: a gapless advance into the lookahead
@@ -893,20 +893,27 @@ impl Player {
     /// inherit the currently-set headers. Phase 1 direct-URL clients need no per-track cookies,
     /// so this is fine; per-track header divergence is a Phase 2+ concern (WEB_REMIX `&pot=`).
     pub fn enqueue(&self, url: &str) -> Result<(), Error> {
-        self.enqueue_next(url, false)
+        self.enqueue_next(url, Next::Fade)
+    }
+
+    /// [`Self::enqueue`] for a song that carries on where the playing one stops (an album meant to
+    /// run through). With crossfade on it goes into mpv's own playlist too, which leaves no gap at
+    /// all, where the other deck would only start once this one had ended.
+    pub fn enqueue_joined(&self, url: &str) -> Result<(), Error> {
+        // Never appended ([`Self::can_enqueue`]), so it waits on the other deck for the end.
+        self.enqueue_next(url, if is_hls(url) { Next::Again } else { Next::Joined })
     }
 
     /// [`Self::enqueue`] for the song that is playing, coming round again (a queue of one on
     /// repeat). With crossfade on it starts when the song has played to its end, never over it: an
     /// overlap of a song with itself sounds like its last seconds were skipped.
     pub fn enqueue_again(&self, url: &str) -> Result<(), Error> {
-        self.enqueue_next(url, true)
+        self.enqueue_next(url, Next::Again)
     }
 
-    fn enqueue_next(&self, url: &str, again: bool) -> Result<(), Error> {
+    fn enqueue_next(&self, url: &str, next: Next) -> Result<(), Error> {
         if self.decks.crossfade_ms.load(Ordering::Relaxed) == 0 {
-            self.mpv().command("loadfile", &[&quoted(url), "append"])?;
-            return Ok(());
+            return append(self.mpv(), url);
         }
         // Crossfading needs the next track on the *other* deck: an appended playlist entry can
         // only ever start once this one has stopped, which is the opposite of an overlap.
@@ -917,16 +924,19 @@ impl Player {
         // `fading` and drops the arm under it too, so the handoff from an armed change to a running
         // fade has no moment where neither flag holds a lookahead back.
         let mut pending = self.decks.pending.lock().unwrap();
-        self.decks.next_again.store(again, Ordering::Release);
+        self.decks.next_again.store(next == Next::Again, Ordering::Release);
         if self.decks.fading.load(Ordering::Acquire) {
-            *pending = Some(url.to_owned());
+            *pending = Some((url.to_owned(), next));
             return Ok(());
         }
         // A manual change's own track is opening on the idle deck. Loading over it would play
         // the song after the one the user asked for; the ramp thread takes this instead.
         if self.decks.manual_fade_ms.load(Ordering::Acquire) > 0 {
-            *pending = Some(url.to_owned());
+            *pending = Some((url.to_owned(), next));
             return Ok(());
+        }
+        if next == Next::Joined {
+            return append(self.mpv(), url);
         }
         let idle = self.idle_mpv()?;
         preload(&self.decks, &idle, url)
@@ -1001,10 +1011,11 @@ impl Player {
         }
     }
 
-    /// Clear the mpv playlist (e.g. when the user jumps to a new track).
+    /// Clear the mpv playlist (e.g. when the user jumps to a new track). Last, because a fade that
+    /// ends meanwhile appends what waited for it ([`finish_fade`]).
     pub fn clear_playlist(&self) -> Result<(), Error> {
-        self.mpv().command("playlist-clear", &[])?;
         self.drop_preload(false);
+        self.mpv().command("playlist-clear", &[])?;
         Ok(())
     }
 
@@ -1130,6 +1141,12 @@ impl Player {
         // Scrubbing is aimed at the track that is playing, which during an overlap is the
         // incoming deck. The outgoing one has nothing to do with the new position.
         self.cancel_fade();
+        self.seek_on(position_secs)
+    }
+
+    /// [`Self::seek`] for a jump the listener did not make: a fade into this track goes on, where
+    /// cutting it short would take the last seconds of the track before.
+    pub fn seek_on(&self, position_secs: f64) -> Result<(), Error> {
         // `demuxer-cache-time` is the *end* of the cached range, so this only catches a forward
         // seek past it. A backward seek can need the network too (mpv prunes behind the reader);
         // the mpv log is what says which, when `LIMUSIC_MPV_LOG` is on.
@@ -1832,7 +1849,7 @@ fn event_loop(mut ev: EventContext, deck: usize, decks: Arc<Decks>) {
                         // A manual change is under way and the app already moved on: advancing
                         // here would skip the track the user picked.
                         EOF if live() && decks.manual_fade_ms.load(Ordering::Acquire) > 0 => None,
-                        // The song again ([`Player::enqueue_again`]), waiting on the other deck:
+                        // The next song ([`Next::Again`]) is waiting on the other deck:
                         // no overlap, that deck simply takes over. It sends the `TrackEnded`.
                         EOF if live()
                             && decks.preloaded.load(Ordering::Acquire)
@@ -2048,6 +2065,24 @@ fn set_deck_gain(decks: &Decks, deck: usize, gain_db: Option<f64>) -> Result<(),
 /// fade has to be told; the one fading out keeps what it had.
 fn set_deck_loop_file(mpv: &Mpv, on: bool) -> Result<(), Error> {
     mpv.set_property("loop-file", if on { "inf" } else { "no" })?;
+    Ok(())
+}
+
+/// How the next song comes in while crossfade is on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Next {
+    /// Over the end of the playing one, from the other deck.
+    Fade,
+    /// From the other deck when the playing one has ended: the same song once more, or a joined
+    /// one that can't be appended.
+    Again,
+    /// Right behind the playing one, on the same deck.
+    Joined,
+}
+
+/// Put `url` behind the playing file in mpv's own playlist, which goes into it without a gap.
+fn append(mpv: &Mpv, url: &str) -> Result<(), Error> {
+    mpv.command("loadfile", &[&quoted(url), "append"])?;
     Ok(())
 }
 
@@ -2333,7 +2368,8 @@ fn preload_pending(decks: &Arc<Decks>, url: String) {
 /// user is listening to. Without that, skipping one second into a five second fade leaves the new
 /// track at a third of its volume, swelling for the next four seconds.
 ///
-/// Returns a lookahead that arrived mid-fade, if one did. Clearing `fading` and taking `pending`
+/// Returns a lookahead that arrived mid-fade, if one did and it belongs on the deck that is free
+/// now; one that joins the playing song is appended here. Clearing `fading` and taking `pending`
 /// happen under the same lock that [`Player::enqueue`] reads `fading` under, so a URL can't slip
 /// between the two and be loaded by nobody.
 fn finish_fade(
@@ -2351,7 +2387,17 @@ fn finish_fade(
         let _ = incoming.set_property("volume", fade_volume(vol, duck));
     }
     decks.fading.store(false, Ordering::Release);
-    pending.take()
+    match pending.take()? {
+        // Crossfade was turned off meanwhile: the app primes again ([`preload_pending`]).
+        (_, Next::Joined) if decks.crossfade_ms.load(Ordering::Relaxed) == 0 => None,
+        (url, Next::Joined) => {
+            if let Err(e) = append(incoming, &url) {
+                tracing::warn!(error = %e, "deferred append failed");
+            }
+            None
+        }
+        (url, _) => Some(url),
+    }
 }
 
 /// How far through a `fade` of that many seconds the ramp is once `elapsed` has gone by, from 0 to
@@ -3276,9 +3322,23 @@ mod tests {
         assert!(p.drop_next());
         p.decks.fading.store(true, super::Ordering::Release);
         assert!(!p.drop_next(), "the lookahead may be the track fading in");
-        *p.decks.pending.lock().unwrap() = Some("next".into());
+        *p.decks.pending.lock().unwrap() = Some(("next".into(), super::Next::Fade));
         assert!(p.drop_next());
         assert!(p.decks.pending.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn only_the_listeners_own_seek_cuts_a_fade() {
+        use super::Ordering::{Release, SeqCst};
+        let dir = tempfile::tempdir().unwrap();
+        let p = super::Player::new(dir.path().to_str().unwrap()).unwrap();
+        p.decks.fading.store(true, Release);
+        let fade = || p.decks.fade_gen.load(SeqCst);
+        let before = fade();
+        let _ = p.seek_on(5.); // nothing is loaded, so mpv refuses both
+        assert_eq!(fade(), before);
+        let _ = p.seek(5.);
+        assert_ne!(fade(), before);
     }
 
     #[test]

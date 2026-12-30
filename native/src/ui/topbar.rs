@@ -49,6 +49,8 @@ use layout::{Item, Side};
 pub(super) struct Status {
     /// The `discord_rpc` setting.
     discord_on: bool,
+    /// It was switched at least once, so its button stays by itself ([`always`]).
+    discord_used: bool,
     /// Discord's socket is open: the app runs and shows the card.
     discord_live: bool,
     /// The Last.fm account scrobbled to, when one is connected.
@@ -121,6 +123,7 @@ const LISTENBRAINZ: &str = "title-listenbrainz";
 pub(super) fn init(state: &Arc<AppState>, cx: &mut App) {
     cx.set_global(Status {
         discord_on: state.db.get_setting("discord_rpc").as_deref() == Some("true"),
+        discord_used: state.db.get_setting("discord_rpc").is_some(),
         discord_live: state.discord_connected(),
         lastfm: user(&limusic_core::lastfm::status(state)),
         listenbrainz: user(&limusic_core::listenbrainz::status(state)),
@@ -171,8 +174,8 @@ fn arrange(f: impl FnOnce(&mut Bar), cx: &mut App) {
     }
 }
 
-/// Whether what `item` stands for is on: a service with nothing to say takes no room, unless the
-/// listener wants it there always.
+/// Whether what `item` stands for is on: a service with nothing to say takes no room, unless it is
+/// there always.
 fn on(item: Item, cx: &App) -> bool {
     let s = cx.global::<Status>();
     match item {
@@ -183,8 +186,15 @@ fn on(item: Item, cx: &App) -> bool {
     }
 }
 
+/// Whether a service shows while it is off too: the listener's own pick, else only Discord once
+/// presence was used, so whoever turned it off from the bar can turn it on again there.
+fn always(item: Item, cx: &App) -> bool {
+    let used = item == Item::Discord && cx.global::<Status>().discord_used;
+    cx.global::<Bar>().always(item).unwrap_or(used)
+}
+
 fn shows(item: Item, cx: &App) -> bool {
-    on(item, cx) || cx.global::<Bar>().always(item)
+    on(item, cx) || always(item, cx)
 }
 
 /// Discord presence on or off, from here.
@@ -223,6 +233,7 @@ pub(in crate::ui) fn discord_switched(on: bool, cx: &mut App) {
     let live = nav::state(cx).discord_connected();
     cx.update_global::<Status, _>(|s, _| {
         s.discord_on = on;
+        s.discord_used = true;
         s.discord_live = live;
     });
 }
@@ -378,10 +389,10 @@ impl TopSearch {
                 suggest::focused(this, cx);
                 cx.notify();
             }
-            // Clicking anywhere else moves the focus away, which is when the panel goes.
             InputEvent::Blur => {
-                this.typeahead.close();
-                cx.notify();
+                if this.typeahead.dismiss_on_blur() {
+                    cx.notify();
+                }
             }
         })
         .detach();
@@ -395,7 +406,7 @@ impl TopSearch {
 
     /// The field's offset and width this frame, or `None` while it folds to a button.
     pub(super) fn place(&self, window: &Window) -> Option<(f32, f32)> {
-        place(self.room.get()?, f32::from(window.viewport_size().width))
+        place(self.room.get()?, f32::from(super::page_size(window).width))
     }
 
     /// Empty the field and shut what hangs off it. `set_value` sends no change of its own.
@@ -453,7 +464,11 @@ impl Render for TopSearch {
         let focused = self.focused(window, cx);
         let typed = !self.input.read(cx).value().is_empty();
         let panel_w = width.max(PANEL_MIN);
-        let panel = focused.then(|| suggest::panel(&self.typeahead, panel_w, false, cx)).flatten();
+        let panel = if focused || self.typeahead.menu_is_open() {
+            suggest::panel(&self.typeahead, panel_w, false, cx)
+        } else {
+            None
+        };
 
         // At the right: the palette's keys while the field is empty, a clear button once it is not.
         let end = if typed {
@@ -1063,7 +1078,7 @@ impl Shell {
         let private = private(cx);
         let mark = if private { 32. } else { 0. };
         let space =
-            f32::from(window.viewport_size().width) - LEAD - controls - account_w - MIDDLE - mark;
+            f32::from(super::page_size(window).width) - LEAD - controls - account_w - MIDDLE - mark;
         // The account's own width is out of the sum already.
         let faces = friends::bar::width(window, cx);
         let width = |i: Item| match i {

@@ -297,10 +297,10 @@ impl SearchPage {
                     suggest::typed(this, typed, cx);
                     cx.notify()
                 }
-                // Clicking anywhere else moves the focus away, which is when the panel goes.
-                InputEvent::Blur if this.typeahead.is_open() => {
-                    this.typeahead.close();
-                    cx.notify()
+                InputEvent::Blur => {
+                    if this.typeahead.dismiss_on_blur() {
+                        cx.notify();
+                    }
                 }
                 _ => {}
             }),
@@ -1101,7 +1101,7 @@ impl Render for SearchPage {
             self.fold();
             self.layout();
         }
-        self.wide = window.viewport_size().width >= px(1024.);
+        self.wide = super::detail::window_width(window, cx) >= 1024.;
         let (dur, ease) = (motion::normal(cx), motion::enter(cx));
         self.boxes = motion::follow("search-boxes", self.selecting, dur, ease, true, window, cx);
         if self.picked.fading() {

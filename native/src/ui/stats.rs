@@ -324,7 +324,7 @@ impl StatsPage {
     }
 
     fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let vw = f32::from(window.viewport_size().width);
+        let vw = super::detail::window_width(window, cx);
         let Some(s) = &self.stats else {
             return self.head(None, vw, cx);
         };
@@ -591,7 +591,7 @@ impl StatsPage {
         let theme = cx.theme();
         let (bg, primary) = (theme.background.to_rgb(), theme.primary.to_rgb());
         // In steps: it is stretched over the page, and its blur hides the rest.
-        let width = ((f32::from(window.viewport_size().width) - super::sidebar::width(window))
+        let width = ((f32::from(super::page_size(window).width) - super::sidebar::width(window))
             / 128.)
             .round()
             .max(4.)

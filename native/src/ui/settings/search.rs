@@ -308,6 +308,11 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
                 Some("settings.playback.crossfade"),
             ),
             (
+                "settings.playback.crossfade_skip_album",
+                Some("settings.playback.crossfade_skip_album_hint"),
+                Some("settings.playback.crossfade"),
+            ),
+            (
                 "settings.playback.prevent_duplicates",
                 Some("settings.playback.prevent_duplicates_hint"),
                 None,
@@ -344,6 +349,7 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
                 Some("settings.playback.ambient_light_hint"),
                 Some("settings.playback.music_videos"),
             ),
+            ("settings.playback.skip_offtopic", Some("settings.playback.skip_offtopic_hint"), None),
             ("settings.playback.hide_videos", Some("settings.playback.hide_videos_hint"), None),
         ],
     ),

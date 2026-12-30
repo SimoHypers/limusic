@@ -739,9 +739,11 @@ buttons) or by a later sibling (the flash, fullscreen's way out); a per-frame up
 notifies a view in a page or the stage. A room or glow change during a video rides a video frame.
 Theater mode, when it comes, hosts the picture through `full_at` (the shell decides which box).
 Unverified: VA-API zero-copy on Intel/AMD (only NVDEC here), Windows and macOS beyond a
-cross-target `cargo check` of the player crate, a minimized window on X11, Windows and macOS (a
-frame arriving with nothing painted for a second stops the decoding; Wayland stops painting a
-hidden window, the others may not), crossfade decks with two videos.
+cross-target `cargo check` of the player crate, a minimized window on X11, Windows and macOS,
+crossfade decks with two videos.
+**Refined (2026-12-30, #1038):** the window's visibility drives the decoding (`video::watch_window`):
+hidden stops it at once, visible starts it without waiting for a paint, focus alone changes nothing. A
+frame arriving with nothing painted for a second still stops it, for a compositor that never says hidden.
 
 ### D45. A browse grid is one route, `Page::Grid { id, params, title }`; mood tiles move in their hover copy (2026-12-04, Search typeahead, recents, Moods & Genres)
 
@@ -881,6 +883,7 @@ app that keeps growing loses its reason to exist. After D51 a real session still
 **Binds:** every cache has a bound and a way to let go, and says both in a comment. A feature that
 holds memory (a list, a player, a bake, a texture) is measured before it merges: the peak while used
 and the level a minute after. A video may go above the budget only while it plays.
+
 ### D53. Dates and hours read in the app's language through chrono's locale tables (2026-12-09, maintainer)
 **Decision:** a date or an hour shown in words goes through chrono's `format_localized` (feature
 `unstable-locales`: glibc's tables, compiled in by `pure-rust-locales`) with the locale mapped from
@@ -920,6 +923,11 @@ go there and are dropped while it is closed. Anything that must outlive the main
 video, the models, where the app is) lives in an app-level entity or global, not in a view. Another
 small window (picture-in-picture) takes the same split per platform and draws its own background,
 rem size and font.
+**Windows, later (2026-12-29):** the mini player is no longer a tool window there: OBS and Streamlabs
+leave those out of their window list. `taskbar::capturable` takes the style off after GPUI opened it
+and deletes the taskbar button each time the shell makes one. A hidden owner window would also keep
+the button away, but Discord and browsers leave owned windows out of theirs. It is in Alt+Tab, as the
+Tauri widget was. The hotkey card stays a tool window.
 
 ### D55. The tray is ksni on async-io, and closing to it closes the window (2026-12-09)
 Refined by D118 (2026-12-19): Windows and macOS have a tray too, and start minimized came with
@@ -1361,7 +1369,7 @@ behind it, and none on its edge: the border is the accent at 30% over the card. 
 colour was tried there first and dropped: a bright red or pink cover made a neon line however far
 it was toned down. The cover is 44 px and, like the title, opens the song's album, dimming a
 little under the pointer. By the
-card's width, the heart leaves for the ⋮ menu under 860 px, the volume's slider under 900 (the
+card's width, the heart leaves for the ⋮ menu under 700 px (860 at first: half a 1920 px screen lost it), the volume's slider under 900 (the
 speaker still takes the wheel and shows the level; D80 narrows it before it goes) and save under 1000; the transport takes a
 quarter again each side's share. The buttons are grouped and each kind speaks one way:
 - Transport: prev and next as foreground icons, a 32 px primary play whose 20 px play and pause
@@ -1509,6 +1517,7 @@ that searches in place. The web's bar showed both integrations to everyone and s
 palette can host.
 **Binds:** a new integration in the bar shows only while it is on, as `topbar::Status`; a new way to
 open something by link goes through `palette::link_of`, not a dialog of its own.
+
 ### D78. Memory, second pass: Vulkan alone, a smaller cover cache, a video let go in seconds (2026-12-13, maintainer)
 The vendored wgpu layer is `vendor/gpui-fast-wgpu` since D81 (2026-12-14).
 **Decision:** four changes. GPUI's wgpu layer is vendored (`vendor/gpui-pre-wgpu`, edits marked
@@ -1837,6 +1846,7 @@ not a Settings tab.
 - Moving a word never shrinks or deletes another one; a new timing rule that would goes back to
   the maintainer.
 - The review page, when built, is a page of its own beside `Page::Team`, reached the same way.
+
 ### D92. On Wayland the mini player is a fixed-size floating window, through a vendored GPUI Linux backend (2026-12-16, maintainer)
 **Decision:** D54's layer surface is gone: on Wayland the mini player is a plain window, as on X11
 and GNOME. GPUI's Linux backend is vendored (`vendor/gpui-fast-linux`, edits marked `LIMUSIC`) so
@@ -1855,6 +1865,7 @@ No GPUI release (0.1.15 to 0.1.23) can ask for a fixed size or move a layer surf
 the wgpu layer (D78). A small window that should float on a tiling compositor (picture-in-picture)
 is opened with `is_resizable: false`. A layer surface is for what stays put: it cannot be dragged
 smoothly on Hyprland.
+
 ### D93. The review page is a split, decisions wait five seconds, and a fix is approved from the editor (2026-12-16, maintainer's brief)
 **Decision:** `Page::Review`, reached from Settings › Contributing (a card with the waiting count)
 like `Page::Team`. From 860 px of content the queue (320 px) and the open submission share the
@@ -2084,7 +2095,8 @@ only two are `rems`, so a rem size would scale almost nothing. A scale factor sc
 once and costs nothing per frame. The web's ceiling of 175% was a guess at where the layout broke;
 tying the steps to the floor fitting the screen removes the guess, so a 4K screen left at 100%
 (#243) can go to 300% and a 1366 by 768 laptop stops at 110%.
-**Binds:** layout reads `viewport_size()`, never `window.bounds().size` (the kit's eight reads of it
+**Binds:** layout reads `page_size(window)` (since 2026-12-29: `viewport_size()` less the clear margin the
+shadow takes where the app draws its own frame, #1075), never `window.bounds().size` (the kit's eight reads of it
 are patched); window sizes handed to `resize` are the window's own pixels, while `WindowOptions`
 bounds are the screen's, so a new window grows its size by `zoom::drawn` at open and calls
 `set_zoom` in its build callback, as the mini player does. A new app-drawn floating thing that
@@ -2476,6 +2488,10 @@ catalogs.
 package manager of their own (Bluefin on GNOME OS) have it there, where the loader does not look. The image holds a link to
 that one file, in a folder of its own, never Homebrew's whole `lib` on the search path: that would put its X11, GTK and
 OpenSSL before the system's. With no Homebrew mpv there, the line to install it is `brew install mpv`.
+**Since 2026-12-28 (#1063):** it first drops every folder of another AppImage from `LD_LIBRARY_PATH`. An update restarts the
+app from inside the copy it replaced, whose mount stays open, so 1.5.0's own libmpv passed the check on SteamOS, which has
+none: the classic app was replaced and nothing started after that. SteamOS is told to take mpv from Homebrew, not pacman: its
+system is read-only, and the next update drops what was added to it.
 
 ### D122. The beta ships without the Windows and macOS check; its users are the check (2026-12-20, maintainer)
 Refines D105.
@@ -3214,6 +3230,16 @@ page. Inside the page a lit card's copy would cover the bar, and its fade would 
 - **`font/fallback`, `shape.rs`:** a script's own font, and the emoji font, are taken in the nearest
   weight when they lack the text's, and a lone "ー" is known as Japanese. Each of those opened about 100
   fonts to end up at the same one.
+- **`font/fallback/unix.rs`:** Chinese, Japanese and Korean also take the fonts of one region ("Noto Sans
+  JP"), not only "Noto Sans CJK" (2026-12-27). The order is "Noto Sans CJK" of the text's region, then
+  that region's own font, then those of other regions. Kana is Japanese and Hangul is Korean; Han
+  characters take the region of the system's language, or Simplified Chinese. With "Noto Sans CJK" alone,
+  20 titles took 196 ms among 1490 fonts and take 5 ms now.
+- **`shape.rs`:** the wide marks of that text ("（Cover）", "Go！") take the Japanese fonts too
+  (2026-12-27). They name no script, so every font was searched, and Medium text got them from a serif.
+- **`font/fallback/mod.rs`:** the search of every font runs once per character, weight and style
+  (2026-12-27). It keeps the font it found, or that no font has the character. 10,495 symbols and
+  titles in Medium took 11.8 s each time, and take 0.4 s from the second time on.
 
 **Why:** the window took 3 to 5 s to open. cosmic-text opened every installed font (933 files here) before
 the first frame, then all of them again for each weight on screen. That hides in the page cache on a
@@ -3411,7 +3437,9 @@ ListenBrainz whether it always shows. The bar itself, behind the dialog, changes
 icon of the bar hides it or opens the tab; Settings › Appearance › Interface opens the dialog.
 - **ListenBrainz has a mark of its own**, beside Last.fm's: each shows while its account is connected, so a listener with
   one of them sees that one. Its card says why when ListenBrainz refuses listens. Always shown and off, a service's mark
-  is faint and its card turns it on or leads to where it is connected.
+  is faint and its card turns it on or leads to where it is connected. For Discord, "Always show" is on by itself once
+  presence has been used: turned off from the bar it went away, and people looked for the button to turn it on again
+  (#1079). Switched off, the icon goes with presence.
 - **What can be added:** the sidebar's links, the bell, the command menu, tempo and pitch, the equalizer, the sleep timer,
   light or dark, and up to four dividers. An icon whose thing is on, or whose page is open, is in the primary.
 - **The account can be moved, not taken off:** it is the only way to sign in. The search field is on or off, always in
@@ -3673,8 +3701,12 @@ the database. The words around a title ("Watched ...") are read off the file, ne
   what goes to whom, with the button that turns it on. Once on, the pill only shows and hides translations; hidden, nothing
   is sent.
 - **One request a song, for a song whose lyrics are on screen**: a view asks (`NowLyrics::untranslated`), after 800 ms, so a song
-  skipped past is never sent. Plain English is not sent for a reader of English. After Google says "too many", songs wait 15
-  minutes; Try again does not.
+  skipped past is never sent. Plain English is not sent for a reader of English.
+- **Google is asked under three client names, in turn** (2026-12-30): `gtx`, the Chrome dictionary's `dict-chrome-ex` and
+  `at`, starting from the one that answered last. Google limits each on its own and answers one with "too many" for minutes
+  at a time, however little the app sent, so a refusal moves on to the next at once. Only when all three refuse do songs
+  wait 15 minutes; Try again does not. A translation service of the project's own, with one cache for everyone, is the
+  next step if listeners still see the limit.
 - **Kept by its words, not by its song**: the key is a hash of the lines, the language and the translator, so another source or
   another upload with the same lyrics costs nothing, and corrected lyrics are translated again.
 - **A source's own translation wins when it is in the language** (Netease, simplified Chinese only), else ours replaces it.
@@ -3850,6 +3882,115 @@ so the whole time, outside what Customize layout can remove, and turns it off.
 - **Not in a backup** (`private_session` is in neither list): a restore could turn it on unseen.
 - **Listen Together is not part of it:** a room is joined to be heard.
 **Binds:** anything new that writes down or sends what plays asks `Db::private_session` first.
+
+### D206. What a page holds stops where the side panels start (2026-12-29, #1071)
+Refines the panels floating over the page, which stays: they still cover the page's background, and nothing under them moves when one opens
+except what would end up out of reach.
+**Decision:** the shell keeps the page's content, and what floats at its edges (the way up, the select bar, the now playing pill, the search
+suggestions), clear of the open panels. Before, a page had to leave that room itself, and most forgot: search filters, a playlist's sort and
+row buttons and the Library's own buttons all sat under the lyrics.
+- **`detail::page_width` is the room a page has**, `detail::window_width` that plus the sidebar, for a layout step that is named after a
+  window's width. Never under 440 px: with less left (both panels open in a window under about 1320 px) they cover the rest of the page. Under
+  1024 px they float over it as before, and a click beside them closes them.
+- **Home's light and a cover's wash** are backgrounds, and the first goes on under the panels.
+- **A shadow is ordered by its box, not its blur,** in the pinned GPUI. With no page fill under the panels any more, the page painted over the
+  shadow beside them, so an empty layer as wide as the blur comes first.
+**Binds:** a page never adds or subtracts a panel's width. It fills what it is given and takes its steps from those two.
+
+### D207. What everyone sings is in the middle, and a group is told by its type (2026-12-29, a listener's idea)
+**Decision:** in a lyric that says who sings, singers take turns on the two sides as before, and a line everyone sings (`v1000`,
+"Everyone" in the lyric editor) is centred, with its name, background vocals, reading and translation. One singer and a chorus
+is enough for it; a song everyone sings from start to end stays on the near side.
+- **Unison, Boidu, LyricsPlus and lyric files say who sings too**, so their duets are laid out like Limusic's own. Their group is
+  as often `v3` as `v1000`: `lyrics::Agents` goes by the type the source declares and gives the lines our ids.
+- **Enlarged, a duet gets a wider column than a solo song** (40 em against 768 px), and each line a box of its own up to 28 em at its
+  side: in 768 px the three places overlap and the lines read as a zigzag.
+- **No kinds of singer beyond that** (character, organization, other): they say nothing a listener would see.
+**Layouts:** all that `LyricsView` draws (D186): the side panel, the now playing view, theater, the mini player, the editor's preview,
+the review page. The line under the cover shows one line at a time and stays beside its cover.
+**Binds:** a new lyrics source that names singers fills `LyricLine::agent` through `Agents`. Where a line sits is `voices::Side`.
+
+### D211. The task that renews the sign-in never waits for a renewal (2026-12-30)
+A keep-alive turned down after a night of sleep waited 90 s for a renewal that only its own task could do, and a page opened meanwhile
+said the session had expired.
+**Decision:** `renew_session` (`crates/core/src/boot.rs`) only renews and saves rotated cookies. The keep-alive is a task of its own and is
+renewed like any other request. `docs/SIGN-IN-SESSIONS.md` has the order of events after waking up.
+- **Half-hourly is a `sleep`, not an `interval`:** Windows' clock counts the time asleep, and an interval sends everything it missed at once.
+**Binds:** a request made in that loop goes through `innertube::without_healing`. Anything on a timer that asks a server sleeps between
+requests.
+
+### D208. A track's loudness is the absolute one, never YouTube's `loudnessDb` (2026-12-30)
+**Decision:** "Same volume for every song" reads the loudness in LUFS (`trackAbsoluteLoudnessLkfs` of the format that plays, else
+`perceptualLoudnessDb`), and `PlaybackData::loudness_db` is that over -7 LUFS, whichever client answered. The target stays -7 LUFS, YouTube
+Music's own, and the lift at most 3 dB with the limiter behind it.
+- **Why:** `loudnessDb` counts from a reference that belongs to the client. In August it was read off VISIONOS, ANDROID_VR and IOS replies as
+  -14 LUFS, which is right for those. WEB_REMIX, which serves nearly every song, counts from -7: a saved reply of it says
+  `loudnessDb -6.58, trackAbsoluteLoudnessLkfs -13.58, loudnessTargetLkfs -7`. So every song was taken for 7 dB quieter than it is: in a sample
+  of 64 all got the full 3 dB lift and the limiter, the loud ones too, and none was levelled.
+- **Now:** a song at -2 LUFS goes down 5 dB (was up 2), one at -7 is left alone (was up 3), one at -15 goes up 3 (as before).
+- **rustypipe** hands on only the raw value. It asks as IOS or TV, so it still counts from -14.
+**Binds:** nothing reads `loudnessDb` of a client without its reference. A change of target is a change of `loudness_gain` alone.
+
+### D210. A list is one tab stop with a cursor in it, and a playlist's page is the first (2026-12-30)
+The app could not be used without a mouse: rows and their menus took no focus. The Tauri app made every row a tab stop
+(`tabindex="0"`), so what came after a list was as many presses away as it had songs.
+**Decision:** a page's list has one focus handle, on an empty element beside it, and a cursor (`ui/rows.rs`) that names a row by its place and
+what it holds. The rule for all of it (order, ring, keys, menus, where focus returns) is rule 24 in SCREENS.md.
+- **No focus handle per row.** GPUI's `list` builds a focused row wherever it is scrolled to, and one that is not built loses the focus. A
+  cursor costs neither, and goes with its song through a sort.
+- **With nothing focused, Tab starts at the list,** ahead of the top bar's and the header's buttons: the songs are what the page is for, and
+  they were about 20 presses away. Everywhere else Tab keeps the order things are drawn in.
+- **Space, Left and Right stay the player's** inside a list. Up, Down, Page Up, Page Down, Home and End are the list's while it has the focus,
+  bound in its key context, which is what makes the app's shortcuts leave them alone (D46). Without focus nothing changes.
+- **An entry of a menu runs with the focus already handed back** (a patch in the kit's `popup_menu.rs`): a dialog remembers what to return to as
+  it opens, and that was the closing menu.
+- **Focus is never on nothing:** when what had it leaves the window, what held it takes it, else the shell. Before, the shell's own keys (Esc,
+  Alt+Left) were dead until a click.
+**Why one page:** the look of the ring and the feel are the maintainer's call, and the other lists follow it.
+**Binds:** a list that takes the keyboard uses `rows::Cursor`, never a focus handle on a row or a key listener of its own.
+
+### D209. Parts of a music video that are not music are skipped from SponsorBlock's marks, off by default (2026-12-30, maintainer's call)
+**Decision:** a switch in Settings, Playback jumps over the talk, scenes and credits in a music video, where SponsorBlock's listeners marked
+them. The earlier no to SponsorBlock stands for everything else it marks.
+- **Music videos only:** the row's `is_video`, which `/player`'s `musicVideoType` settles before it plays, and not an episode, an upload, a
+  file or a broadcast. Whether the picture shows does not matter: the talk is in the sound.
+- **Only `music_offtopic`, only read.** No other category, no votes, no submissions, no counting of skips.
+- **What is sent** is the first five characters of the SHA-256 of the video's id, the service's own private way, and the answer is searched
+  here. One request per video and run, sent when the video is lined up or starts, three seconds at most, never waited for. In a private session
+  none (D202).
+- **Once per play.** Going into a part by hand plays it, Previous included: were the intro skipped again, a second Previous would never reach
+  the track before. A new play, each round of repeat one too, skips again.
+- **A part that runs to the end** stops half a second before it, so the track ends by itself: gapless, crossfade, repeat, the sleep timer and
+  autoplay need to know nothing.
+- **A fade into a video goes on over the skip** (`Player::seek_on`); a seek by hand still cuts it.
+- **In a Listen Together room the host skips and the room follows**, as with any seek of the host's: the host is the room's clock, and one who
+  skipped alone would leave it. A guest never does. Linked devices hear of it the same way.
+- **Marks that do not fit are left alone:** made on a cut more than two seconds longer or shorter, or leaving under 30 seconds of music.
+- **Jumped time is not heard:** a play counts after 30 seconds of the music.
+**Licence:** the data is CC BY-NC-SA 4.0 and asks for credit, which the setting's text gives with name and address. Limusic is free; anything
+sold with it would need the service's permission first.
+**Binds:** what decides is `limusic_core::offtopic`, tested without a player; `AppState::skip_offtopic` only moves it. A seek by the listener
+goes through `user_seek`, which is how it knows one.
+
+### D213. A room shows who is in it and who added what, and a face is never uploaded (2026-12-30, maintainer's ask)
+**Decision:** everyone in a Listen Together room has a face, drawn by `face::face`: a cover from their own music, or one of 23 bundled
+pictures, or their first letter, the last two on one of eight colours. In the queue it sits on the cover of each song they added, with their
+name before the artist.
+- **No picture is uploaded.** A face is a few words in the room's messages (`listen_protocol::Face`): a colour's number, a bundled picture's
+  name, or the address of a cover on Google's image hosts, the rule song covers already have. So the server stores nothing and there is nothing
+  to moderate that a song could not already show. A name this build does not have draws as the letter.
+- **The pictures are Fluent Emoji** (MIT): animals, and things of music. Characters out of anime, films or games belong to somebody, and an
+  app people install cannot carry them.
+- **Nobody has to pick:** without a choice the letter takes its colour from the name, so a room is not a column of grey circles. Picking is a
+  page of the room's own dialog, from the face beside the name, before or during a room, and is worn at once.
+- **The name is on the row, the face on the cover.** The queue's column has about 115 px for text: a pill after the title, as in the Tauri app,
+  took the title's place. The songs of the list the host started with have nobody. Outside a room nothing of it shows.
+- **A song keeps the face of who added it after they left**, for as long as the room lasts.
+- **The list is who is here.** Leaving, closing the app included, takes a name out at once; a dropped connection reads "Reconnecting…" and is
+  not counted, until the server gives the place up after two minutes and says so. Two of the same name are told apart by the server ("Ann 2"),
+  since songs name who added them.
+**Binds:** whatever shows a person of a room uses `face::face` and `together::adder`. A bundled picture is never renamed: other people's apps
+know it by its name.
 
 ### D203. Friends: what it may know, and what it never does (2026-12-28)
 **Decision:** a Friends profile of its own (a nickname, a face, a random id), on a server of its own (`crates/friends-server`), with nothing in it

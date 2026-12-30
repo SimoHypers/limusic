@@ -336,7 +336,7 @@ impl Render for Several {
                     .id("send-people")
                     // The wash runs past the faces, which stand under the title.
                     .mx(px(-8.))
-                    .max_h((window.viewport_size().height - px(330.)).min(px(364.)))
+                    .max_h((crate::ui::page_size(window).height - px(330.)).min(px(364.)))
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()

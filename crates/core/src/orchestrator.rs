@@ -22,6 +22,9 @@ use tokio::sync::Mutex;
 use crate::cipher::CipherDeobfuscator;
 use crate::potoken::PoTokenGenerator;
 
+/// What YouTube Music turns louder songs down to, and what its `loudnessDb` counts from.
+const MUSIC_LUFS: f64 = -7.0;
+
 /// Everything the player + UI + media layer need for one track. context/06 PlaybackData.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct PlaybackData {
@@ -32,6 +35,7 @@ pub struct PlaybackData {
     #[serde(skip)]
     pub headers: std::collections::HashMap<String, String>,
     pub expires_in_seconds: i64,
+    /// Loudness in dB over [`MUSIC_LUFS`], whichever client answered.
     pub loudness_db: Option<f64>,
     /// Where to register this play in watch history (context/01). `None` when no client that
     /// answered carried the tracking block.
@@ -787,7 +791,8 @@ impl Orchestrator {
                 itag: c.itag as i64,
                 headers: std::collections::HashMap::new(),
                 expires_in_seconds: c.expires_in_seconds as i64,
-                loudness_db: c.loudness_db.map(|f| f as f64),
+                // rustypipe asks as IOS or TV and passes on the raw value, counted from -14 LUFS.
+                loudness_db: c.loudness_db.map(|db| f64::from(db) - 14.0 - MUSIC_LUFS),
                 playback_ping: None,
                 title: c.title,
                 artists: c.author,
@@ -1115,7 +1120,7 @@ impl Orchestrator {
             url.to_owned(),
             c.expires,
             &c.client,
-            c.format.loudness_db.or(loudness),
+            format_loudness(&c.format).or(loudness),
             main_resp,
             c.ping,
             headers,
@@ -1202,7 +1207,7 @@ impl Orchestrator {
             itag,
             headers,
             expires_in_seconds: expires,
-            loudness_db: format.and_then(|f| f.loudness_db).or(loudness),
+            loudness_db: format.and_then(format_loudness).or(loudness),
             playback_ping: ping,
             title: vd.and_then(|v| v.title.clone()),
             artists: vd.and_then(|v| v.author.clone()),
@@ -1367,8 +1372,16 @@ fn better(a: &Format, b: Option<&Format>) -> bool {
         > (rank(b), b.audio_channels.unwrap_or(2), codec(b), b.bitrate)
 }
 
+/// The track's loudness over [`MUSIC_LUFS`]. From the absolute value: what the raw `loudnessDb`
+/// counts from depends on the client, so it only stands in when there is nothing else.
 fn main_loudness(resp: &PlayerResponse) -> Option<f64> {
-    resp.player_config.as_ref().and_then(|c| c.audio_config.as_ref()).and_then(|a| a.loudness_db)
+    let a = resp.player_config.as_ref()?.audio_config.as_ref()?;
+    a.perceptual_loudness_db.map(|lufs| lufs - MUSIC_LUFS).or(a.loudness_db)
+}
+
+/// [`main_loudness`] of the one format that plays.
+fn format_loudness(f: &Format) -> Option<f64> {
+    f.track_absolute_loudness_lkfs.map(|lufs| lufs - MUSIC_LUFS)
 }
 
 fn playback_ping(resp: &PlayerResponse, client: &str) -> Option<PlaybackPing> {
@@ -1410,7 +1423,7 @@ fn is_bot_check(reason: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{
         blacklist_blocks, blacklist_insert, claim_heal, content_length, is_bot_check,
         is_youtube_stream, nothing_played, stream_headers, with_pot, Orchestrator, Probe,
@@ -1536,7 +1549,7 @@ mod tests {
         assert!(!refused.affects_every_track(), "a refused track is still skipped");
     }
 
-    fn orchestrator() -> Orchestrator {
+    pub(crate) fn orchestrator() -> Orchestrator {
         let dir = std::env::temp_dir();
         let db = crate::db::Db::open(std::path::Path::new(":memory:")).unwrap();
         let cipher = crate::cipher::CipherDeobfuscator::new(
@@ -1550,6 +1563,32 @@ mod tests {
             Arc::new(cipher),
             Arc::new(crate::potoken::PoTokenGenerator::new(Arc::new(db))),
         )
+    }
+
+    /// `loudnessDb` counts from another reference on each client. The first pair is a saved WEB_REMIX
+    /// reply, the second is "As It Was" on a client that counts from -14 LUFS.
+    #[test]
+    fn loudness_is_read_from_the_absolute_value() {
+        let of = |config: serde_json::Value| {
+            let resp = serde_json::json!({
+                "playabilityStatus": { "status": "OK" },
+                "playerConfig": { "audioConfig": config },
+            });
+            let db = super::main_loudness(&serde_json::from_value(resp).unwrap());
+            db.map(|db| (db * 100.0).round() / 100.0)
+        };
+        let config = |raw: f64, lufs: f64| serde_json::json!({ "loudnessDb": raw, "perceptualLoudnessDb": lufs });
+        assert_eq!(of(config(-6.58, -13.58)), Some(-6.58));
+        assert_eq!(of(config(7.77, -6.23)), Some(0.77));
+        assert_eq!(of(serde_json::json!({ "loudnessDb": -6.58 })), Some(-6.58));
+        assert_eq!(of(serde_json::json!({})), None);
+
+        let format: super::Format = serde_json::from_value(serde_json::json!({
+            "itag": 251, "mimeType": "audio/webm", "loudnessDb": 7.77, "trackAbsoluteLoudnessLkfs": -6.23,
+        }))
+        .unwrap();
+        let db = super::format_loudness(&format).unwrap();
+        assert!((db - 0.77).abs() < 1e-9, "{db}");
     }
 
     /// One silent song is that song's server, two in a row are the network.

@@ -21,7 +21,7 @@ One row per saved Google account.
 | `id` | Opaque account key: `ga-<md5>` over the cookie's long-lived `SAPISID` value (`db::account_key`). Stable across Rust releases, and the SAPISID itself is not recoverable from it. |
 | `session_cookie` | The full `Cookie:` header captured at sign-in (SAPISID, SID, `__Secure-*`, ...): the actual login credential. |
 | `data_sync_id` | Server-issued delegated identity of the selected YouTube channel within this Google account. |
-| `selected_identity_json` | Canonical account model: name, handle, email, thumbnail, channelId, data_sync_id. `NULL` means the login authenticated but a multi-channel pick is still pending. |
+| `selected_identity_json` | Canonical account model: name, handle, email, thumbnail, channelId, data_sync_id, and google_id, the Google account's own id. `NULL` means the login authenticated but a multi-channel pick is still pending. |
 | `account_json` | The JSON shape the UI consumes (`signedIn`, `name`, ...). |
 | `visitor_data` | Login-bound visitorData for this account. |
 | `added_at` | Unix seconds; the account menu lists oldest first (re-logins do not reorder). |
@@ -83,6 +83,15 @@ Auth material (`session_cookie`, `selected_identity_json`, `data_sync_id`, `acco
 `visitor_data`, `account_selection_pending`, `active_account`) is never drawn, logged or written into
 a backup. The window only gets display fields plus opaque selectors (`id`, `selectionKey`).
 
+## One row per Google account
+
+Google mints a new SAPISID on every fresh sign-in, so signing back into an expired account comes in
+under a new `id`. `Db::upsert_account` then replaces the account's older rows. It knows them by the
+email, or, since YouTube leaves the email out for some accounts, by a `data_sync_id` equal to the new
+session's `google_id`: on an account's own channel the two are the same. Two rows' `data_sync_id` are
+never compared with each other, because on a brand channel it is the page's id, and two Google
+accounts can manage one page.
+
 ## Flow summary
 
 - **Sign in** (`login_webview`): ServiceLogin webview, redirect to music.youtube.com, cookies
@@ -98,6 +107,8 @@ a backup. The window only gets display fields plus opaque selectors (`id`, `sele
   YouTube rejects the session outright, or the ping comes back signed out, `heal_session` re-mints
   it from the login webview, but only when that webview still holds the same Google account, so
   healing can never move the app to a different account behind the user's back.
+  Renewing and the ping are two tasks (`renew_session` and `keep_session_alive` in
+  `crates/core/src/boot.rs`): a ping that is turned down waits for the renewal like any other request.
 - **Add account** (`login_webview` with `add_account: true`): webview signed out of Google, then
   Google's `accounts.google.com/AddSession` screen. If the cookie store cannot be cleared the flow
   stops with a `login-error` rather than signing in as the account already there.
@@ -110,3 +121,23 @@ a backup. The window only gets display fields plus opaque selectors (`id`, `sele
   was the active one. Other saved accounts stay listed and switchable.
 - **Channel switch** (`switch_account`): unchanged, picks a YouTube channel *within* the active
   Google account.
+
+## After the computer slept
+
+The short-lived tokens die in a few hours without a request, so the first signed-in request after a
+night is turned down (401). In order:
+
+1. **The ping is due.** Windows counts the time asleep, so it goes out within half a minute of waking,
+   once however long the night was: the task sleeps for half an hour after each ping, it does not
+   catch up. Linux and macOS do not count it, so there it comes up to half an hour later.
+2. **No network yet:** three attempts to connect in about two seconds, then the ping gives up until the
+   next half hour. A failed connection says nothing about the session, so it does not start a renewal
+   or use up the one allowed per five minutes. A connection that died while asleep can take up to three
+   minutes to give up, and holds up nothing but the ping.
+3. **The first request to reach YouTube**, the ping or a page the user opened, is turned down, raises
+   `session_rejected` and waits. The renewing task is free, so `heal_session` starts at once. Requests
+   turned down meanwhile wait for the same renewal.
+4. **The renewal ends**, usually after 5 to 10 seconds. Everything that waited is sent once more, with
+   the new cookies if there are any. Turned down again, it says the session has expired.
+5. **The ping saves** the session it was answered with, unless a sign-in or an account switch holds the
+   `auth` lock: that one saves its own.

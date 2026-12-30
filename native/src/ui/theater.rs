@@ -102,7 +102,7 @@ struct Geo {
 }
 
 fn geo(window: &Window) -> Geo {
-    let vp = window.viewport_size();
+    let vp = super::page_size(window);
     let (w, h) = (f32::from(vp.width), f32::from(vp.height));
     let (xl, short) = (w >= 1280., h <= 800.);
     Geo {

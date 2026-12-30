@@ -191,8 +191,8 @@ pub(in crate::ui) struct Bar {
     left: Vec<Item>,
     right: Vec<Item>,
     search: bool,
-    /// The services drawn while they are off too.
-    always: Vec<Item>,
+    /// The services the listener wants drawn while they are off too, or not.
+    always: Vec<(Item, bool)>,
 }
 
 impl gpui::Global for Bar {}
@@ -217,10 +217,14 @@ impl Bar {
     fn json(&self) -> Value {
         let keys = |items: &[Item]| items.iter().map(|i| i.key()).collect::<Vec<_>>();
         let off: Vec<Item> = Self::comes_with().filter(|i| !self.has(*i)).collect();
+        let always = |on: bool| -> Vec<_> {
+            self.always.iter().filter(|(_, a)| *a == on).map(|(i, _)| i.key()).collect()
+        };
         json!({
             "left": keys(&self.left),
             "right": keys(&self.right),
-            "always": keys(&self.always),
+            "always": always(true),
+            "not_always": always(false),
             "off": keys(&off),
         })
     }
@@ -237,8 +241,10 @@ impl Bar {
                 bar.put(item, side, usize::MAX);
             }
         }
-        for item in items("always").into_iter().filter(|i| i.is_service()) {
-            bar.set_always(item, true);
+        for (key, on) in [("always", true), ("not_always", false)] {
+            for item in items(key).into_iter().filter(|i| i.is_service()) {
+                bar.set_always(item, on);
+            }
         }
         for item in Self::comes_with() {
             if !bar.has(item) && (item == Account || !off.contains(&item)) {
@@ -274,15 +280,14 @@ impl Bar {
         }
     }
 
-    pub fn always(&self, item: Item) -> bool {
-        self.always.contains(&item)
+    /// None until the listener picks.
+    pub fn always(&self, item: Item) -> Option<bool> {
+        self.always.iter().find(|(i, _)| *i == item).map(|(_, on)| *on)
     }
 
     pub fn set_always(&mut self, item: Item, on: bool) {
-        self.always.retain(|i| *i != item);
-        if on {
-            self.always.push(item);
-        }
+        self.always.retain(|(i, _)| *i != item);
+        self.always.push((item, on));
     }
 
     pub fn put(&mut self, item: Item, side: Side, at: usize) {
@@ -416,8 +421,13 @@ mod tests {
         bar.remove(Divider(0));
         bar.put(Go(Link::Home), Side::Left, 1);
         bar.put(Account, Side::Left, 0);
-        bar.set_always(Discord, true);
+        bar.set_always(LastFm, true);
+        bar.set_always(Discord, false);
         assert_eq!(Bar::read(&bar.json()), bar);
+        assert_eq!(
+            [Discord, LastFm, ListenBrainz].map(|i| bar.always(i)),
+            [Some(false), Some(true), None]
+        );
         // Saved before ListenBrainz was in the bar: it comes in after Last.fm. A key this version
         // does not know, or one named twice, is dropped.
         let old = json!({ "left": ["back", "back", "warp"], "right": ["lastfm", "mini"],

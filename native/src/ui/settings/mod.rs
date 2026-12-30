@@ -708,7 +708,7 @@ impl Settings {
 
 /// A window without room for a tab's preview beside its rows.
 fn narrow(window: &Window) -> bool {
-    window.viewport_size().width < px(1024.)
+    crate::ui::page_size(window).width < px(1024.)
 }
 
 fn redraw(view: &WeakEntity<Settings>, cx: &mut App) {
@@ -718,7 +718,7 @@ fn redraw(view: &WeakEntity<Settings>, cx: &mut App) {
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let searching = self.searching(cx);
-        let height = (window.viewport_size().height * 0.8).min(px(608.));
+        let height = (crate::ui::page_size(window).height * 0.8).min(px(608.));
         let rail = self.rail(searching, window, cx);
         let header = self.header(searching, cx);
         self.land(window);

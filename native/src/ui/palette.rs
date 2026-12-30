@@ -85,7 +85,7 @@ fn open(offered: Option<Offer>, window: &mut Window, cx: &mut App) {
         // Not `widgets::dialog`'s centre: the web's palette sits a third of the way down
         // (`mt-[33vh]`), so its rows grow downwards instead of the field jumping as they land.
         dialog
-            .margin_top(window.viewport_size().height * 0.33)
+            .margin_top(super::page_size(window).height * 0.33)
             .entrance(DialogEntrance::FadeSlide)
             .bg(theme.popover)
             .border_color(theme.foreground.opacity(0.05))

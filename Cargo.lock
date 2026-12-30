@@ -1933,7 +1933,7 @@ checksum = "eb540cf7bc4fe6df9d8f7f0c974cfd0dce8ed4e9e8884e73433b503ee78b4e7d"
 
 [[package]]
 name = "friends-protocol"
-version = "2.1.0-beta.1"
+version = "2.1.0-beta.2"
 dependencies = [
  "listen-protocol",
  "serde",
@@ -1942,7 +1942,7 @@ dependencies = [
 
 [[package]]
 name = "friends-server"
-version = "2.1.0-beta.1"
+version = "2.1.0-beta.2"
 dependencies = [
  "axum",
  "base64",
@@ -2774,7 +2774,7 @@ dependencies = [
 
 [[package]]
 name = "innertube"
-version = "2.1.0-beta.1"
+version = "2.1.0-beta.2"
 dependencies = [
  "base64",
  "futures-util",
@@ -2962,7 +2962,7 @@ dependencies = [
 
 [[package]]
 name = "karaoke"
-version = "2.1.0-beta.1"
+version = "2.1.0-beta.2"
 dependencies = [
  "anyhow",
  "flacenc",
@@ -3088,7 +3088,7 @@ dependencies = [
 
 [[package]]
 name = "limusic-core"
-version = "2.1.0-beta.1"
+version = "2.1.0-beta.2"
 dependencies = [
  "any_ascii",
  "base64",
@@ -3137,7 +3137,7 @@ dependencies = [
 
 [[package]]
 name = "limusic-login"
-version = "2.1.0-beta.1"
+version = "2.1.0-beta.2"
 dependencies = [
  "dirs",
  "innertube",
@@ -3415,7 +3415,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "listen-protocol"
-version = "2.1.0-beta.1"
+version = "2.1.0-beta.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -4293,7 +4293,7 @@ checksum = "19f132c84eca552bf34cab8ec81f1c1dcc229b811638f9d283dceabe58c5569e"
 
 [[package]]
 name = "player"
-version = "2.1.0-beta.1"
+version = "2.1.0-beta.2"
 dependencies = [
  "anyhow",
  "hound",
@@ -5751,7 +5751,7 @@ dependencies = [
 
 [[package]]
 name = "sync-server"
-version = "2.1.0-beta.1"
+version = "2.1.0-beta.2"
 dependencies = [
  "futures-util",
  "listen-protocol",

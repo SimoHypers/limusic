@@ -856,17 +856,19 @@ async fn add_one(
         }
         let went = writes::add_to_playlist(st, &target.id, &song.video_id, mode == Mode::Anyway)
             .await
-            .map_err(|e| {
-                let e = if e == NOT_EDITABLE {
-                    tf("toasts.playlist_not_editable", &[("playlist", &target.title)])
-                } else {
-                    e
-                };
-                (added, e)
-            })?;
+            .map_err(|e| (added, why(e, &target.title)))?;
         added += usize::from(went);
     }
     Ok((added, songs.len() - added))
+}
+
+/// What a refused add says.
+pub(super) fn why(e: String, playlist: &str) -> String {
+    if e == NOT_EDITABLE {
+        tf("toasts.playlist_not_editable", &[("playlist", playlist)])
+    } else {
+        e
+    }
 }
 
 fn finish(cx: &mut App, out: Outcome, songs: usize, partial: bool) {
@@ -886,6 +888,11 @@ fn finish(cx: &mut App, out: Outcome, songs: usize, partial: bool) {
         });
     }
     if let Some(error) = out.error {
+        // One playlist and nothing in it: "0 of 1 playlists" says no more than the reason does.
+        if out.total == 1 && !took {
+            toast::error(cx, error);
+            return;
+        }
         toast::error(
             cx,
             tf(

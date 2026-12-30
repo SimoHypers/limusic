@@ -304,6 +304,8 @@ pub struct AccountInfo {
     pub channel_id: Option<String>,
     /// `onBehalfOfUser` id, `||`-split (context/04A). None when absent / single-account.
     pub data_sync_id: Option<String>,
+    /// The Google account's own id, the same on every sign-in, whichever channel is active.
+    pub google_id: Option<String>,
     /// A login-bound visitorData, if the response carried one (context/15).
     pub visitor_data: Option<String>,
 }
@@ -461,13 +463,23 @@ pub fn parse_account_menu(root: &Value) -> AccountInfo {
     let rc = root.get("responseContext");
     // dataSyncId lives in the response context, not the menu header. context/04A.
     let data_sync_id = response_data_sync_id(root);
+    let google_id = raw_data_sync_id(root).and_then(google_account_id);
     let visitor_data = rc
         .and_then(|r| r.get("visitorData"))
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
 
-    AccountInfo { name, handle, email, thumbnail, channel_id, data_sync_id, visitor_data }
+    AccountInfo {
+        name,
+        handle,
+        email,
+        thumbnail,
+        channel_id,
+        data_sync_id,
+        google_id,
+        visitor_data,
+    }
 }
 
 /// Parse every selectable channel from `account/accounts_list`.
@@ -584,12 +596,22 @@ fn channel_browse_id(node: &Value) -> Option<String> {
     })
 }
 
-fn response_data_sync_id(root: &Value) -> Option<String> {
+fn raw_data_sync_id(root: &Value) -> Option<&str> {
     root.get("responseContext")
         .and_then(|r| r.get("mainAppWebResponseContext"))
         .and_then(|m| m.get("datasyncId").or_else(|| m.get("dataSyncId")))
         .and_then(Value::as_str)
-        .and_then(normalize_data_sync_id)
+}
+
+fn response_data_sync_id(root: &Value) -> Option<String> {
+    raw_data_sync_id(root).and_then(normalize_data_sync_id)
+}
+
+/// `datasyncId` is `<user>||` on a Google account's own channel and `<page>||<user>` on a brand
+/// one. Without the bars it could be either, and two accounts can share a page, so that is `None`.
+fn google_account_id(raw: &str) -> Option<String> {
+    let (first, user) = raw.split_once("||")?;
+    nonempty_string(if user.trim().is_empty() { first } else { user })
 }
 
 fn normalize_data_sync_id(raw: &str) -> Option<String> {
@@ -2149,7 +2171,16 @@ mod tests {
         assert_eq!(a.thumbnail.as_deref(), Some("https://example.invalid/avatar-large.jpg"));
         assert_eq!(a.channel_id.as_deref(), Some("UCSANITIZEDPERSONAL"));
         assert_eq!(a.data_sync_id.as_deref(), Some("personal-sync"));
+        assert_eq!(a.google_id.as_deref(), Some("personal-sync"));
         assert_eq!(a.visitor_data.as_deref(), Some("CgtSANITIZEDVISITOR"));
+    }
+
+    #[test]
+    fn the_google_account_is_told_from_its_brand_channel() {
+        assert_eq!(google_account_id("user||").as_deref(), Some("user"));
+        assert_eq!(google_account_id("page||user").as_deref(), Some("user"));
+        assert_eq!(google_account_id("page-or-user"), None);
+        assert_eq!(google_account_id("||"), None);
     }
 
     #[test]

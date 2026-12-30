@@ -29,6 +29,7 @@ mod editor;
 mod effects;
 mod episode;
 mod equalizer;
+mod face;
 mod folders;
 mod friends;
 mod grid;
@@ -57,6 +58,7 @@ mod queue;
 mod rating;
 mod review;
 mod room;
+mod rows;
 mod scrollbar;
 mod search;
 mod select;
@@ -113,6 +115,18 @@ pub use queue::QueueList;
 pub use search::SearchPage;
 use stats::StatsPage;
 use widgets::*;
+
+/// The room the page has. Where the app draws its own frame (KDE, GNOME) `viewport_size()` also
+/// counts the clear margin its shadow is drawn in, 20 px a side, which nothing may be laid out in
+/// (#1075). The mini player's window has no such frame and reads the viewport.
+pub(crate) fn page_size(window: &Window) -> gpui::Size<gpui::Pixels> {
+    let vp = window.viewport_size();
+    if window.client_inset().is_none() {
+        return vp;
+    }
+    let edge = gpui_component::window_paddings(window);
+    gpui::size(vp.width - edge.left - edge.right, vp.height - edge.top - edge.bottom)
+}
 
 /// The room the player bar's card takes at the window's foot: the card, its margin below it and
 /// a little air above it. It floats over the page, so every scrolling page and view leaves this
@@ -204,6 +218,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     episode::init(&state, cx);
     chapters::init(&playback, cx);
     equalizer::init(cx);
+    rows::init(cx);
     karaoke::init(&state, cx);
     topbar::init(&state, cx);
     updates::init(&state, cx);
@@ -260,7 +275,10 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     cx.on_app_quit(move |cx| {
         place::keep_main(cx);
         st.flush_position();
-        async {}
+        let st = st.clone();
+        // GPUI waits 200 ms for this at most.
+        let left = limusic_core::rt::spawn(async move { st.lt.leave_for_good().await });
+        async move { drop(left.await) }
     })
     .detach();
 
@@ -452,6 +470,7 @@ fn main_window(
         // Before anything lays out, so the first frame is drawn at the size the screen allows.
         zoom::apply(window, cx);
         init(window, cx);
+        video::watch_window(window, cx);
         // Every main window, since the tray and the mini player build it again.
         #[cfg(windows)]
         crate::taskbar::attach(window, nav::state(cx));
@@ -1135,7 +1154,19 @@ impl Shell {
             }
         });
         let mut subs = vec![dragged];
-        subs.push(cx.observe_in(&panels, window, |this, _, window, cx| {
+        // What had the focus is gone (a menu's page, a row of buttons scrolled away): what held it has
+        // it now, else the shell, or the shell's keys would die until a click.
+        subs.push(cx.on_focus_lost(window, |this, window, cx| {
+            let to = window.focus_lost_restore_target(cx).unwrap_or_else(|| this.focus.clone());
+            window.focus(&to, cx);
+        }));
+        subs.push(cx.observe_in(&panels, window, |this, panels, window, cx| {
+            // The player view comes over a list that has the keyboard, or goes: its keys go back.
+            if let Some(d) = this.detail.as_ref().map(|d| d.read(cx)) {
+                if d.rows_focused(window) && (d.covered || panels.read(cx).player) {
+                    window.focus(&this.focus, cx);
+                }
+            }
             covers::moved(window, cx);
             this.want_lyrics(cx);
             cx.notify();
@@ -1308,6 +1339,21 @@ impl Shell {
         match (&self.nav.read(cx).page, &self.detail) {
             (Page::Search, _) => leave(&self.search, cx),
             (Page::Album(_) | Page::Playlist(_), Some(d)) => leave(d, cx),
+            _ => false,
+        }
+    }
+
+    /// Tab while nothing is focused, on a page whose rows take the keyboard: to them (D210). The page's
+    /// own buttons are a Shift+Tab away. Not under a view or a dialog that covers the page.
+    fn tab_to_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let p = self.panels.read(cx);
+        let covered =
+            p.player || p.theater || gpui_component::WindowExt::has_active_dialog(window, cx);
+        if covered || window.focused(cx).is_some_and(|f| f != self.focus) {
+            return false;
+        }
+        match (&self.nav.read(cx).page, &self.detail) {
+            (Page::Playlist(_), Some(d)) => d.update(cx, |d, cx| d.focus_rows(window, cx)),
             _ => false,
         }
     }
@@ -1542,6 +1588,11 @@ impl Shell {
                 let v = this.videos.read(cx);
                 let (cinema, playing) = (v.cinema, this.models.playback.read(cx).now.clone());
                 let on_stage = v.on_stage(playing.as_ref());
+                let leaving = key == "escape"
+                    && this
+                        .detail
+                        .as_ref()
+                        .is_some_and(|d| d.update(cx, |d, _| std::mem::take(&mut d.leaving)));
                 let p = this.panels.read(cx);
                 let theater = p.theater;
                 let staged = on_stage && (theater || (p.player && now::parts(p, window).0));
@@ -1566,6 +1617,10 @@ impl Shell {
                         stepped
                     });
                     if stepped || this.stop_selecting(cx) {
+                        cx.stop_propagation();
+                    } else if leaving {
+                        // Nothing left to close: the keyboard lets go of the list.
+                        window.focus(&this.focus, cx);
                         cx.stop_propagation();
                     }
                 } else if (key == "left" && alt && nav::back(cx))
@@ -1766,6 +1821,11 @@ impl Render for Shell {
 
             _ => AnyView::from(self.home.clone()),
         };
+        // How much of the page's right side the side panels are over: its background goes on under
+        // them, what it holds does not (#1071).
+        let under = f32::from(page_size(window).width)
+            - sidebar::width(window)
+            - detail::page_width(window, cx);
         // The page's list for its scrollbar; the editor, the review and the team page have their own
         // panes.
         let page_list = match &page {
@@ -1786,12 +1846,12 @@ impl Render for Shell {
             (page_view.entity_id(), list, at)
         });
         let scrollbar = self.scrolled.as_ref().filter(|_| np < 1.).map(|(page, list, _)| {
-            let (w, x0) = (f32::from(window.viewport_size().width), sidebar::width(window));
-            // Where the side panels start, and the card only where it reaches the bar.
-            let x1 = x0 + detail::page_width(window, cx);
+            // The list ends where the side panels start, and the card counts only where it reaches
+            // the bar.
+            let x1 = sidebar::width(window) + detail::page_width(window, cx);
             let track = f32::from(gpui_component::scroll::Scrollbar::width());
             let foot = if playing { bar::under_card(x1 - track, x1, window, cx) } else { 0. };
-            scrollbar::over(list, w - x1, foot).id(("page-scrollbar", *page))
+            scrollbar::over(list, 0., foot).id(("page-scrollbar", *page))
         });
 
         // The side panels slide 32px in from the right as they fade (`fly x: 32`), and back out.
@@ -1806,7 +1866,7 @@ impl Render for Shell {
 
         // Each panel runs to the window's foot, under the bar's card; where the card is over it,
         // its content stops above the card (D72).
-        let w = f32::from(window.viewport_size().width);
+        let w = f32::from(page_size(window).width);
         let queue_w = if show_queue { PANEL_W } else { 0. };
         // Friends stand to the left of the others, which stay where they are; to the right of
         // enlarged lyrics, which take the rest.
@@ -1821,6 +1881,7 @@ impl Render for Shell {
         let lyrics_foot = foot(lyrics_x0, lyrics_x1, cx);
         let queue_foot = foot(w - PANEL_W, w, cx);
         let friends_foot = foot(friends_x1 - PANEL_W, friends_x1, cx);
+        let lyrics_under = if material && q > 0. { SHEET_R } else { 0. };
 
         let lyrics_panel = (l > 0.).then(|| {
             let panels = self.panels.clone();
@@ -1848,12 +1909,15 @@ impl Render for Shell {
             .relative()
             .left(px(slide(l)))
             .opacity(l)
-            .pb(px(lyrics_foot));
+            .pb(px(lyrics_foot))
+            // On under the queue panel's round corners, like the player (#1001).
+            .mr(px(-lyrics_under))
+            .pr(px(lyrics_under));
             // Enlarged, it covers the page up to the queue panel.
             if big {
                 panel.flex_1().min_w_0()
             } else {
-                panel.w(px(PANEL_W)).flex_none()
+                panel.w(px(PANEL_W + lyrics_under)).flex_none()
             }
         });
         let queue_panel = (q > 0.).then(|| {
@@ -1925,6 +1989,7 @@ impl Render for Shell {
                         .flex()
                         .flex_col()
                         .relative()
+                        .pr(px(under))
                         .opacity(arrive)
                         // Home's header light, under the page so the page stays cached while it
                         // moves (D58).
@@ -1944,15 +2009,23 @@ impl Render for Shell {
             // Hovers over the page, under everything that covers it (D24).
             .when(np < 1., |d| d.child(hover::layer(&cx.global::<Ui>().hover)))
             .children(scrollbar)
-            .when(np < 1. && page == Page::Home, |d| {
-                d.child(AnyView::from(self.home.read(cx).up.clone()))
-            })
             .when(np < 1. && self.editor.is_some() && matches!(page, Page::Editor(_)), |d| {
                 d.child(div().absolute().size_0().child(AnyView::from(self.playhead.clone())))
             })
-            .when_some(select_bar.filter(|_| np < 1.), |d, bar| d.child(bar))
-            .when_some(now_pill.filter(|_| np < 1.), |d, pill| d.child(AnyView::from(pill)))
-            .when_some(dock.filter(|_| np < 1.), |d, dock| d.child(AnyView::from(dock)))
+            // What floats at the page's own edges.
+            .when(np < 1., |d| {
+                let up = (page == Page::Home).then(|| AnyView::from(self.home.read(cx).up.clone()));
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .right(px(under))
+                        .children(up)
+                        .children(select_bar)
+                        .children(now_pill.map(AnyView::from))
+                        .children(dock.map(AnyView::from)),
+                )
+            })
             .when(np > 0., |d| {
                 d.child(
                     div()
@@ -1999,6 +2072,20 @@ impl Render for Shell {
                         .right_0()
                         .when(big && l > 0., |d| d.left_0())
                         .flex()
+                        // GPUI orders a shadow by its box, not by its blur, so the page's own
+                        // fills would paint over the part that falls beside the panel. An empty
+                        // layer as wide as the blur puts the panels above them.
+                        .child(
+                            gpui::canvas(
+                                |_, _, _| (),
+                                |bounds, _, window, _| window.paint_layer(bounds, |_| ()),
+                            )
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(px(-150.))
+                            .w(px(200.)),
+                        )
                         .children(friends_left)
                         .children(lyrics_panel)
                         .children(friends_right)

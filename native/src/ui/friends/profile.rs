@@ -322,7 +322,7 @@ impl Render for Setup {
         });
         div()
             .id("friends-setup")
-            .max_h(window.viewport_size().height - px(160.))
+            .max_h(crate::ui::page_size(window).height - px(160.))
             // Room for the ring round a picked choice, which the scroller would cut.
             .mx(px(-4.))
             .px(px(4.))

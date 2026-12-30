@@ -511,6 +511,8 @@ pub struct RowOpts {
     /// On the suggestions' card (`bg-muted/40`): its lit copy is painted on the card's tint, not
     /// the page's.
     pub card: bool,
+    /// The keyboard is on this row (`rows.rs`): the kit's focus line, just inside its edge.
+    pub ring: bool,
 }
 
 /// What a suggestion's Add pill runs.
@@ -602,6 +604,9 @@ pub(super) fn carried(
         cx.new(|_| super::queue::Ghost { song, grab })
     })
 }
+
+/// The most a queue row gives the name of who added the song: the artist keeps the rest.
+const ADDER_W: f32 = 84.;
 
 /// A row drawn at `look`. `live` takes clicks and has a bare ⋯ spot (the page's row, or a queue row
 /// fading in place); otherwise it is the layer's inert copy. `base` is what an opaque copy is
@@ -730,6 +735,8 @@ pub(super) fn row_face_with(
         }
         _ => None,
     };
+    // In a Listen Together room, who added it: their face on the cover, their name before the artist.
+    let adder = if opts.queue { super::together::adder(song, cx) } else { None };
     let liked = table && !local && super::rating::rating_of(song, cx) == Rating::Like;
     let saved = if table && !local { super::rating::saved_in(song, cx) } else { Vec::new() };
     let title_lines = div()
@@ -772,6 +779,21 @@ pub(super) fn row_face_with(
                 .when(song.explicit && !opts.queue, |d| d.child(explicit(id, live, muted)))
                 .when(opts.queue && song.suggested, |d| d.child(suggested_mark(id, cx)))
                 .when(super::ai::song_is(song, cx), |d| d.child(super::ai::badge(cx)))
+                .when_some(adder.as_ref(), |d, by| {
+                    let said = by.said();
+                    let name = div()
+                        .id(SharedString::from(format!("{id}-adder")))
+                        .flex_none()
+                        .max_w(px(ADDER_W))
+                        .truncate()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(fg)
+                        .child(by.shown())
+                        .tooltip(move |window, cx| {
+                            gpui_component::tooltip::Tooltip::new(said.clone()).build(window, cx)
+                        });
+                    d.child(name).when(!second.is_empty(), |d| d.child("·"))
+                })
                 .map(|d| match table {
                     true => d.child(artist_links(id, song, live, fg)),
                     false => d.child(div().min_w_0().truncate().child(second)),
@@ -814,7 +836,27 @@ pub(super) fn row_face_with(
                 .gap_3()
                 .map(|d| if opts.columns.is_some() { share(d, 4.) } else { d.flex_1().min_w_0() })
                 .children(number)
-                .when(!opts.hide_thumb, |d| d.child(cover(song, 40., theme::radius_md(), 96, cx)))
+                .when(!opts.hide_thumb, |d| {
+                    let art = cover(song, 40., theme::radius_md(), 96, cx);
+                    d.child(match &adder {
+                        Some(by) => div()
+                            .relative()
+                            .flex_none()
+                            .child(art)
+                            .child(
+                                div()
+                                    .absolute()
+                                    .bottom(px(-5.))
+                                    .right(px(-5.))
+                                    .rounded_full()
+                                    .border_2()
+                                    .border_color(theme::extra(cx).card)
+                                    .child(by.face(18.)),
+                            )
+                            .into_any_element(),
+                        None => art.into_any_element(),
+                    })
+                })
                 .child(title_lines)
                 .children(thumbs),
         )
@@ -834,6 +876,11 @@ pub(super) fn row_face_with(
             None => d.children(length).child(more),
         })
         .children(opts.add.map(|added| add_pill(id, added, live, opts.in_place, on_add, cx)))
+        // Drawn by the lit copy too, which would cover it.
+        .when(opts.ring, |d| {
+            let line = div().absolute().inset_0().border_1().border_color(theme.ring);
+            d.child(line.rounded_t(top).rounded_b(bottom))
+        })
 }
 
 /// The two thumbs a table row shows under the pointer, at the end of its title: each one's rating

@@ -406,7 +406,7 @@ impl Render for Look {
             .flex()
             .flex_col()
             .when(floating, |d| {
-                let max = (f32::from(window.viewport_size().height) - 120.).clamp(240., 640.);
+                let max = (f32::from(crate::ui::page_size(window).height) - 120.).clamp(240., 640.);
                 d.w(px(352.)).max_h(px(max)).overflow_hidden().rounded(theme::radius_xl())
             })
             .child(self.preview(prefs, cx))

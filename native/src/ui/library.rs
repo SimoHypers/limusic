@@ -35,7 +35,7 @@ use super::widgets::{
 };
 use super::{cards, motion, rating, room, skeleton, toast};
 use crate::i18n::{t, tf};
-use crate::model::{hidden, Library, LOCAL_MUSIC, YOUR_SONGS, YOUR_UPLOADS};
+use crate::model::{hidden, rest, Library, LOCAL_MUSIC, YOUR_SONGS, YOUR_UPLOADS};
 use crate::theme;
 
 /// YouTube's own Library ▸ Songs (despite the name) and Uploads ▸ Songs. Both browse like a
@@ -946,10 +946,18 @@ impl LibraryPage {
     fn source(&self) -> Source {
         match self.tab {
             Tab::Local => (self.local.songs.clone(), None, LOCAL_MUSIC.into(), None),
-            Tab::Uploads => {
-                (self.uploads.items.clone(), None, YOUR_UPLOADS.into(), self.uploads.more.clone())
-            }
-            _ => (self.songs.items.clone(), None, YOUR_SONGS.into(), self.songs.more.clone()),
+            Tab::Uploads => (
+                self.uploads.items.clone(),
+                None,
+                YOUR_UPLOADS.into(),
+                rest(self.uploads.more.clone(), None),
+            ),
+            _ => (
+                self.songs.items.clone(),
+                None,
+                YOUR_SONGS.into(),
+                rest(self.songs.more.clone(), None),
+            ),
         }
     }
 
@@ -1167,6 +1175,8 @@ impl LibraryPage {
                 div()
                     .mb_6()
                     .flex()
+                    .flex_wrap()
+                    .gap_3()
                     .items_center()
                     .justify_between()
                     .child(
@@ -2061,7 +2071,7 @@ impl BandWash {
         let bg = cx.theme().background.to_rgb();
         // In steps: it is stretched over the band, and its blur hides the rest.
         let width =
-            ((f32::from(window.viewport_size().width) - super::sidebar::width(window) - 48.)
+            ((f32::from(super::page_size(window).width) - super::sidebar::width(window) - 48.)
                 / 128.)
                 .round()
                 .max(4.)

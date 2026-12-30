@@ -284,7 +284,8 @@ impl DetailPage {
                     if let Some(p) = &mut this.picks {
                         p.refused(song, at);
                     }
-                    toast::error(cx, e);
+                    let name = this.name().unwrap_or_default();
+                    toast::error(cx, crate::ui::picker::why(e, &name));
                 }
             }
             this.relayout();
@@ -660,11 +661,11 @@ impl Render for Dock {
             (theme.foreground, theme.muted_foreground, theme.border, theme.accent, theme.primary);
         // Solid, whatever the theme: rows scroll under it (D47).
         let fill = Hsla { a: 1., ..theme::extra(cx).card };
-        let room = f32::from(window.viewport_size().width) - crate::ui::sidebar::width(window);
+        let room = super::page_width(window, cx);
         let at = div().absolute().right(px(24.)).bottom(px(24. + crate::ui::foot(cx)));
         if tray > 0. {
             let w = (room - 48.).clamp(240., 480.);
-            let max_h = (f32::from(window.viewport_size().height) - 192.).clamp(200., 576.);
+            let max_h = (f32::from(crate::ui::page_size(window).height) - 192.).clamp(200., 576.);
             let rows = items.iter().enumerate().map(|(k, song)| {
                 let opts = RowOpts {
                     compact: true,

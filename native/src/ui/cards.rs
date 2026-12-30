@@ -22,7 +22,7 @@ use innertube::{BrowseItem, SongItem};
 use limusic_core::state::{AppState, ON_REPEAT_ID};
 use limusic_core::writes::LIKED_MUSIC_ID;
 
-use crate::model::Library;
+use crate::model::{rest, Library};
 
 use super::detail::Source;
 use super::hover::{self, Draw, Look};
@@ -131,13 +131,13 @@ pub fn play_item(item: &BrowseItem, shuffle: bool, card: Option<ElementId>, cx: 
             let got = if kind == "album" {
                 limusic_core::pages::album(&st, id.clone())
                     .await
-                    .map(|a| (a.items, a.playlist_id, a.continuation))
+                    .map(|a| (a.items, a.playlist_id, rest(a.continuation, None)))
             } else {
                 // On Repeat is built here: it has no radio to seed autoplay with.
                 let source = (id != ON_REPEAT_ID).then(|| id.clone());
                 limusic_core::pages::playlist(&st, id.clone(), None, None)
                     .await
-                    .map(|p| (p.items, source, p.continuation))
+                    .map(|p| (p.items, source, rest(p.continuation, p.subtitle.as_deref())))
             };
             got.map_err(|e| {
                 tracing::warn!("could not play {id}: {e}");
@@ -186,12 +186,12 @@ fn enqueue_item(item: &BrowseItem, next: bool, cx: &mut App) {
         let got = if kind == "album" {
             limusic_core::pages::album(&st, id.clone())
                 .await
-                .map(|a| (a.items, a.playlist_id, a.continuation))
+                .map(|a| (a.items, a.playlist_id, rest(a.continuation, None)))
         } else {
             let source = (id != ON_REPEAT_ID).then(|| id.clone());
             limusic_core::pages::playlist(&st, id.clone(), None, None)
                 .await
-                .map(|p| (p.items, source, p.continuation))
+                .map(|p| (p.items, source, rest(p.continuation, p.subtitle.as_deref())))
         };
         let (items, source, more) = got.map_err(|e| {
             tracing::warn!("could not queue {id}: {e}");
@@ -2108,7 +2108,7 @@ pub fn seeded_shelf(
     let page = window.current_view();
     // What the row may show: never more than the window's width. Its own width is last frame's,
     // which after the window grew left cards out until something redrew the page.
-    let view = f32::from(window.viewport_size().width);
+    let view = f32::from(super::page_size(window).width);
     let mut head = seeded_heading(title.to_owned(), None, more.as_ref(), seed, cx).px_6();
     // Stations are live streams, one at a time: nothing to play all of.
     let songs: Vec<SongItem> = match (shape, mode) {

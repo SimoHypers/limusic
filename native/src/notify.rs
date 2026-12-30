@@ -45,8 +45,14 @@ pub fn track_changed(title: &str, artists: &str, even_focused: bool, cx: &App) {
     let mut n = notify_rust::Notification::new();
     n.summary(title).body(artists).appname(crate::APP_NAME);
     #[cfg(all(unix, not(target_os = "macos")))]
-    // The .desktop file's icon; an AppImage that was never integrated gets the daemon's own.
-    n.icon(crate::APP_ID).hint(notify_rust::Hint::SuppressSound(true));
+    {
+        // The .desktop file's icon; an AppImage that was never integrated gets the daemon's own.
+        n.icon(crate::APP_ID).hint(notify_rust::Hint::SuppressSound(true));
+        n.hint(notify_rust::Hint::Custom(
+            "x-canonical-private-synchronous".into(),
+            "limusic".into(),
+        ));
+    }
     #[cfg(windows)]
     n.app_id(APP_ID);
     let seq = NEXT.fetch_add(1, Ordering::Relaxed) + 1;

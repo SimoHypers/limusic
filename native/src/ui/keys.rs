@@ -19,7 +19,7 @@ use limusic_core::rt;
 use limusic_core::state::AppState;
 
 use super::nav::Page;
-use super::{bar, engine, hotkeys, motion, nav, rating, widgets, widgets::icon, Shell};
+use super::{bar, engine, hotkeys, motion, nav, rating, theater, widgets, widgets::icon, Shell};
 use crate::i18n::{t, tf};
 use crate::theme;
 
@@ -63,6 +63,7 @@ pub(super) enum Shortcut {
     Like,
     Mute,
     PlayerView,
+    Theater,
     Refresh,
     Palette,
     Quit,
@@ -105,13 +106,14 @@ const PLAYBACK: [Entry; 11] = [
     entry(Shortcut::Volume(-VOLUME_STEP), "volume_down", &["down", "secondary-<"]),
 ];
 
-const GENERAL: [Entry; 10] = [
+const GENERAL: [Entry; 11] = [
     entry(Shortcut::Refresh, "refresh", &["f5"]),
     entry(Shortcut::Zoom(1), "zoom_in", &["secondary-+"]),
     entry(Shortcut::Zoom(-1), "zoom_out", &["secondary--"]),
     entry(Shortcut::ZoomReset, "zoom_reset", &["secondary-0"]),
     entry(Shortcut::Palette, "palette", &["secondary-k"]),
     entry(Shortcut::PlayerView, "player_view", &["secondary-e"]),
+    entry(Shortcut::Theater, "theater", &["secondary-t"]),
     entry(Shortcut::Sidebar, "sidebar", &["secondary-b"]),
     entry(Shortcut::FindLibrary, "find_library", &["secondary-shift-f"]),
     entry(Shortcut::Quit, "quit", &["secondary-q"]),
@@ -139,6 +141,7 @@ fn title(s: Shortcut) -> Option<String> {
         Volume(v) if v > 0 => t("dialogs.shortcuts.volume_up"),
         Volume(_) => t("dialogs.shortcuts.volume_down"),
         PlayerView => t("dialogs.shortcuts.toggle_now_playing"),
+        Theater => t("player.theater_mode"),
         Refresh => t("dialogs.shortcuts.refresh_page"),
         Palette => t("dialogs.shortcuts.search_anywhere"),
         Quit => t("dialogs.shortcuts.quit_app"),
@@ -226,8 +229,9 @@ impl Keymap {
             // What may type a character stays with the field, Ctrl+Alt (AltGr on Windows) and the
             // Mac's Option included.
             let types = (m.alt || !(m.control || m.platform)) && !is_f(&k.key);
-            let off =
-                owned || typing && types || !playing && matches!(s, Seek(_) | PlayerView | Like);
+            let off = owned
+                || typing && types
+                || !playing && matches!(s, Seek(_) | PlayerView | Theater | Like);
             return (!off).then_some(s);
         }
         let s = shortcut(k, typing, owned, playing)?;
@@ -343,7 +347,7 @@ fn list_keys(cx: &App) -> Option<String> {
 }
 
 /// What `k` means. `typing`: a text field has focus. `owned`: a focused control binds the key.
-/// `playing`: a song is loaded (the arrows scroll and Ctrl+E/L do nothing without one).
+/// `playing`: a song is loaded (the arrows scroll and Ctrl+E/T/L do nothing without one).
 fn shortcut(k: &Keystroke, typing: bool, owned: bool, playing: bool) -> Option<Shortcut> {
     use Shortcut::*;
     let m = &k.modifiers;
@@ -390,6 +394,7 @@ fn shortcut(k: &Keystroke, typing: bool, owned: bool, playing: bool) -> Option<S
         "-" => Zoom(-1),
         "0" => ZoomReset,
         "e" if playing => PlayerView,
+        "t" if playing => Theater,
         "f" => Next,
         "d" => Prev,
         "s" => Shuffle,
@@ -459,6 +464,15 @@ pub(super) fn init(shell: WeakEntity<Shell>, cx: &mut App) -> gpui::Subscription
                 return;
             }
         }
+        // Tab with nothing focused starts at the page's songs (D210).
+        if ev.keystroke.key == "tab"
+            && !ev.keystroke.modifiers.modified()
+            && !super::mini::is(window, cx)
+            && shell.update(cx, |shell, cx| shell.tab_to_rows(window, cx))
+        {
+            cx.stop_propagation();
+            return;
+        }
         let s = keymap.read(cx).resolve(&ev.keystroke, typing, owned, playing);
         let Some(s) = s else { return };
         // The mini player keeps the transport keys; what changes the main window is not its own.
@@ -467,6 +481,7 @@ pub(super) fn init(shell: WeakEntity<Shell>, cx: &mut App) -> gpui::Subscription
                 s,
                 Shortcut::Refresh
                     | Shortcut::PlayerView
+                    | Shortcut::Theater
                     | Shortcut::List
                     | Shortcut::Palette
                     | Shortcut::Sidebar
@@ -532,6 +547,7 @@ fn run(shell: &mut Shell, s: Shortcut, window: &mut Window, cx: &mut gpui::Conte
             p.set_player(!p.player);
             cx.notify();
         }),
+        Theater => theater::set_open(!shell.panels.read(cx).theater, window, cx),
         Refresh => shell.refresh(window, cx),
         List => toggle_list(window, cx),
         Palette => super::palette::toggle(window, cx),
@@ -872,6 +888,7 @@ mod tests {
         assert_eq!(shortcut(&key(&format!("{M}-shift-.")), true, false, false), Some(Volume(5)));
         assert_eq!(shortcut(&key(&format!("{M}-{HELP_KEY}")), false, false, false), Some(List));
         assert_eq!(shortcut(&key(&format!("{M}-e")), false, false, false), None);
+        assert_eq!(shortcut(&key(&format!("{M}-t")), false, false, false), None);
         assert_eq!(shortcut(&key(&format!("{M}-alt-m")), false, false, true), None);
         assert_eq!(shortcut(&key("f5"), true, false, false), Some(Refresh));
         assert_eq!(shortcut(&key(&format!("{M}-k")), true, false, false), Some(Palette));

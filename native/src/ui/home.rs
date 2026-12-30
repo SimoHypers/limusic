@@ -234,10 +234,10 @@ impl HomePage {
                 suggest::typed(this, typed, cx);
                 cx.notify();
             }
-            // Clicking anywhere else moves the focus away, which is when the panel goes.
-            InputEvent::Blur if this.typeahead.is_open() => {
-                this.typeahead.close();
-                cx.notify();
+            InputEvent::Blur => {
+                if this.typeahead.dismiss_on_blur() {
+                    cx.notify();
+                }
             }
             _ => {}
         })
@@ -905,9 +905,12 @@ impl HomePage {
         div()
             .w_full()
             .flex()
+            // Too narrow for both: the controls go under the greeting rather than over it.
+            .flex_wrap()
             .items_center()
             .justify_between()
-            .gap_6()
+            .gap_x_6()
+            .gap_y_4()
             .px_6()
             .pt_10()
             .pb_4()

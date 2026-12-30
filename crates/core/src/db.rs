@@ -74,7 +74,7 @@ pub struct CachedStream {
     pub url: String,
     pub itag: i64,
     pub expires_at: i64,
-    /// Raw `loudnessDb` (main-client metadata) so a cache-hit replay still normalizes loudness.
+    /// `PlaybackData::loudness_db`, so a cache-hit replay still normalizes loudness.
     pub loudness_db: Option<f64>,
     /// YouTube's `musicVideoType` verdict, cached for the same reason: a hit skips `/player`, and
     /// without it a replay inside the cache window can't tell the player view whether the track
@@ -639,6 +639,16 @@ impl Db {
         tx.commit()
     }
 
+    /// Name the Google account on the selected identity, for one saved before it carried the id.
+    pub fn set_google_id(&self, google_id: &str) {
+        let conn = self.0.lock().unwrap();
+        let _ = conn.execute(
+            "UPDATE settings SET value = json_set(value, '$.google_id', ?1) \
+             WHERE key = 'selected_identity_json' AND json_valid(value)",
+            [google_id],
+        );
+    }
+
     pub fn clear_auth_identity(&self) -> rusqlite::Result<()> {
         let mut conn = self.0.lock().unwrap();
         let tx = conn.transaction()?;
@@ -658,33 +668,40 @@ impl Db {
     /// The id follows the SAPISID, which Google mints anew on every fresh sign-in, so signing back
     /// into an expired account arrives under a new id (#801). Any other row with the same email is
     /// that account's dead session: it is replaced, and its place in the list is kept.
+    ///
+    /// YouTube leaves the email out for some accounts (#1062), so a row on this Google account's
+    /// own channel counts too: there `data_sync_id` is the Google account's id. Never compare two
+    /// rows' `data_sync_id`: on a brand channel it is the page, which two accounts can share.
     pub fn upsert_account(&self, account: &StoredAccount) -> rusqlite::Result<()> {
-        let email = account
-            .account_json
-            .as_deref()
-            .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
-            .and_then(|info| info.get("email")?.as_str().map(str::to_owned))
-            .filter(|email| !email.is_empty());
+        let field = |json: &Option<String>, key: &str| {
+            serde_json::from_str::<serde_json::Value>(json.as_deref()?)
+                .ok()?
+                .get(key)?
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        };
+        // An absent one is NULL below, which matches no row.
+        let email = field(&account.account_json, "email");
+        let google_id = field(&account.selected_identity_json, "google_id");
         let mut conn = self.0.lock().unwrap();
         let tx = conn.transaction()?;
         let mut added_at = account.added_at;
-        if let Some(email) = &email {
-            const SAME: &str = "id <> ?1 AND json_valid(account_json) \
-                 AND lower(json_extract(account_json, '$.email')) = lower(?2)";
-            let older: Option<i64> = tx.query_row(
-                &format!("SELECT MIN(added_at) FROM accounts WHERE {SAME}"),
-                [&account.id, email],
-                |r| r.get(0),
+        const SAME: &str = "id <> ?1 AND (data_sync_id = ?3 OR (json_valid(account_json) \
+             AND lower(json_extract(account_json, '$.email')) = lower(?2)))";
+        let same = rusqlite::params![account.id, email, google_id];
+        let older: Option<i64> =
+            tx.query_row(&format!("SELECT MIN(added_at) FROM accounts WHERE {SAME}"), same, |r| {
+                r.get(0)
+            })?;
+        if let Some(older) = older {
+            added_at = added_at.min(older);
+            tx.execute(&format!("DELETE FROM accounts WHERE {SAME}"), same)?;
+            // The surviving row may predate the stale one (an earlier upsert), so move it up.
+            tx.execute(
+                "UPDATE accounts SET added_at = MIN(added_at, ?2) WHERE id = ?1",
+                rusqlite::params![account.id, older],
             )?;
-            if let Some(older) = older {
-                added_at = added_at.min(older);
-                tx.execute(&format!("DELETE FROM accounts WHERE {SAME}"), [&account.id, email])?;
-                // The surviving row may predate the stale one (an earlier upsert), so move it up.
-                tx.execute(
-                    "UPDATE accounts SET added_at = MIN(added_at, ?2) WHERE id = ?1",
-                    rusqlite::params![account.id, older],
-                )?;
-            }
         }
         tx.execute(
             "INSERT INTO accounts(id, session_cookie, data_sync_id, selected_identity_json, \
@@ -2865,9 +2882,47 @@ mod tests {
             ]
         );
         assert_eq!(accounts[0].added_at, 100, "keeps the replaced row's place");
-        // A row without an email is never folded into another.
+        // A row that says nothing about its Google account is never folded into another.
         d.upsert_account(&row("noemail2", r#"{"name":"C"}"#, 400)).unwrap();
         assert_eq!(d.list_accounts().len(), 4);
+    }
+
+    /// #1062: YouTube sent no email, so the dead row is found by the Google account's id. A brand
+    /// channel's id is no proof: another Google account can manage the same one.
+    #[test]
+    fn a_fresh_sign_in_without_an_email_replaces_the_dead_row_too() {
+        let d = db();
+        let row = |sapisid: &str, channel: &str, google_id: Option<&str>, added_at| StoredAccount {
+            id: account_key(&format!("SAPISID={sapisid}")).unwrap(),
+            session_cookie: format!("SAPISID={sapisid}"),
+            data_sync_id: Some(channel.into()),
+            selected_identity_json: Some(
+                serde_json::json!({ "data_sync_id": channel, "google_id": google_id }).to_string(),
+            ),
+            account_json: Some(r#"{"name":"A","handle":"@a","email":null}"#.into()),
+            visitor_data: None,
+            added_at,
+        };
+        let ids = || d.list_accounts().into_iter().map(|a| a.session_cookie).collect::<Vec<_>>();
+        // Saved by a version that kept no Google id.
+        d.upsert_account(&row("old", "user-1", None, 100)).unwrap();
+        d.upsert_account(&row("friend", "brand", Some("user-2"), 200)).unwrap();
+        d.upsert_account(&row("new", "user-1", None, 300)).unwrap();
+        assert_eq!(ids().len(), 3, "nothing proves it yet");
+
+        // The keep-alive names the account behind the live session.
+        d.set_setting("selected_identity_json", r#"{"data_sync_id":"user-1","name":"A"}"#);
+        d.set_google_id("user-1");
+        let named = d.get_setting("selected_identity_json");
+        assert!(named.as_deref().unwrap().contains(r#""google_id":"user-1""#));
+        let mut live = row("new", "user-1", None, 900);
+        live.selected_identity_json = named;
+        d.upsert_account(&live).unwrap();
+        assert_eq!(ids(), ["SAPISID=new", "SAPISID=friend"], "the dead row's place is kept");
+
+        // The same account signed in on a brand channel the friend manages as well.
+        d.upsert_account(&row("newer", "brand", Some("user-1"), 950)).unwrap();
+        assert_eq!(ids(), ["SAPISID=newer", "SAPISID=friend"]);
     }
 
     /// Switching to a saved account flips the `active_account` pointer in the same transaction as

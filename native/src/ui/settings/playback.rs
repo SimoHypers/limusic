@@ -155,6 +155,9 @@ impl Settings {
             );
             // Read at the next change of song, so there is nothing to apply.
             rows.push(switch_row(self, "crossfade_manual", true, cx, |_, _, _| {}));
+            rows.push(switch_row(self, "crossfade_skip_album", false, cx, |_, _, cx| {
+                nav::run(cx, |st| Box::pin(async move { st.albums_joined_changed().await }))
+            }));
         }
         rows.push(switch_row(self, "prevent_duplicates", false, cx, |_, _, _| {}));
         // No media watcher on macOS, so the web does not offer it there.
@@ -217,6 +220,10 @@ impl Settings {
                 .badge(t("settings.themes.experimental")),
             );
         }
+        // Whether or not the picture shows: the talk is in the sound (D209).
+        rows.push(switch_row(self, limusic_core::offtopic::KEY, false, cx, |_, _, cx| {
+            nav::run(cx, |st| Box::pin(async move { st.offtopic_changed().await }))
+        }));
         // Applies to what is fetched from here on: the live queue keeps what is already in it.
         rows.push(switch_row(self, "hide_videos", false, cx, |st, on, _| {
             st.it.set_hide_videos(on)

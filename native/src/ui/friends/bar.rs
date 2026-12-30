@@ -54,7 +54,7 @@ fn slots(window: f32) -> usize {
 }
 
 fn room(window: &Window) -> usize {
-    slots(f32::from(window.viewport_size().width))
+    slots(f32::from(crate::ui::page_size(window).width))
 }
 
 /// How wide [`row`] comes out.

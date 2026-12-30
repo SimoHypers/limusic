@@ -666,7 +666,10 @@ impl ReviewPage {
                         .collect()
                 })
                 .unwrap_or_default();
-            (fill(proposed), fill(current), romanize::word_readings(&texts))
+            let proposed = fill(proposed);
+            let given: Vec<Option<String>> =
+                proposed.iter().flat_map(|l| &l.lines).map(|l| l.romanized.clone()).collect();
+            (proposed, fill(current), romanize::word_readings(&texts, &given))
         });
         cx.spawn(async move |this, cx| {
             let Ok((p, c, readings)) = job.await else { return };
@@ -742,7 +745,8 @@ impl ReviewPage {
     }
 
     /// The song plays from the start, as a song radio: that is what fetches its cover and album.
-    /// The player view is not opened; this page stays in front.
+    /// The player view is not opened; this page stays in front. From 0, not `None`: that is what
+    /// keeps a music video from playing as the song it is of, which these lyrics are not for.
     fn play(&mut self, item: &QueueItem, cx: &mut Context<Self>) {
         if self.on(item, cx) {
             self.seek(0., cx);
@@ -750,7 +754,7 @@ impl ReviewPage {
         }
         let (id, title) = (item.video_id.clone(), item.title.clone());
         nav::try_run(cx, move |st| async move {
-            st.start_radio("song", &id, Some(title), None).await.map(|_| None)
+            st.start_radio("song", &id, Some(title), Some(0.)).await.map(|_| None)
         });
     }
 
@@ -1092,9 +1096,8 @@ impl ReviewPage {
         cx.notify();
     }
 
-    fn wide(window: &Window) -> bool {
-        let w = f32::from(window.viewport_size().width) - super::sidebar::width(window);
-        w >= SPLIT_FROM
+    fn wide(window: &Window, cx: &App) -> bool {
+        super::detail::page_width(window, cx) >= SPLIT_FROM
     }
 
     fn undo_label(&self) -> Option<String> {

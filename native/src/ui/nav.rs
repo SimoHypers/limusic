@@ -5,7 +5,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use gpui::{App, AppContext as _, Context, Entity, Global, WeakEntity};
-use limusic_core::state::AppState;
+use limusic_core::state::{AppState, Rest};
 
 use super::Panels;
 use crate::i18n::{t, tf};
@@ -363,7 +363,7 @@ pub fn enqueue(
     songs: Vec<innertube::SongItem>,
     next: bool,
     from: Option<String>,
-    more: Option<String>,
+    more: Option<Rest>,
 ) {
     try_run(cx, move |st| async move { Ok(add(&st, songs, next, from, more).await) });
 }
@@ -374,7 +374,7 @@ pub async fn add(
     songs: Vec<innertube::SongItem>,
     next: bool,
     from: Option<String>,
-    more: Option<String>,
+    more: Option<Rest>,
 ) -> Option<String> {
     let n = songs.len();
     if next {
