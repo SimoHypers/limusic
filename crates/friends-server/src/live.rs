@@ -374,14 +374,31 @@ fn gone(app: &App, person: &str, sock: u64) {
 }
 
 type Joined = (String, String, mpsc::Receiver<Utf8Bytes>, u64);
-type Known = (Me, (Status, String), String);
 
-/// Whose key it is, with the session it belongs to. `None` only when nobody has it.
-fn look_up(app: &App, key: &str) -> rusqlite::Result<Option<Known>> {
+/// Whose key it is, with this socket on their list. `None` only when nobody has the key. One step under the database's
+/// lock: a new status or a sign-out is in what is read here, or it finds the socket there.
+fn enter(
+    app: &App,
+    key: &str,
+    idle: bool,
+    tx: &mpsc::Sender<Utf8Bytes>,
+) -> rusqlite::Result<Option<(Me, String, u64)>> {
     let db = app.db();
     let Some((person, session)) = store::session(&db, key)? else { return Ok(None) };
     let _ = store::seen(&db, &person, &session, now_secs());
-    Ok(Some((store::me(&db, &person)?, store::mood(&db, &person)?, session)))
+    let (me, mood) = (store::me(&db, &person)?, store::mood(&db, &person)?);
+    let mut live = app.live();
+    drop(db);
+    live.next += 1;
+    let id = live.next;
+    let p = live.people.entry(person).or_default();
+    if p.socks.len() >= SOCKETS {
+        p.socks.remove(0);
+    }
+    p.socks.push(Sock { id, session: session.clone(), idle, tx: tx.clone() });
+    p.left_at = None;
+    p.mood = mood;
+    Ok(Some((me, session, id)))
 }
 
 async fn join(app: &App, ws: &mut WebSocket, key: &str, idle: bool) -> Option<Joined> {
@@ -390,7 +407,8 @@ async fn join(app: &App, ws: &mut WebSocket, key: &str, idle: bool) -> Option<Jo
         let _ = ws.send(Message::Text(text(&bye("full", 300)))).await;
         return None;
     }
-    let (me, mood, session) = match look_up(app, key) {
+    let (tx, rx) = mpsc::channel(QUEUE);
+    let (me, session, sock) = match enter(app, key, idle, &tx) {
         Ok(Some(who)) => who,
         Ok(None) => {
             let _ = ws.send(Message::Text(text(&bye("signed_out", 0)))).await;
@@ -403,20 +421,6 @@ async fn join(app: &App, ws: &mut WebSocket, key: &str, idle: bool) -> Option<Jo
         }
     };
     let person = me.id.clone();
-    let (tx, rx) = mpsc::channel(QUEUE);
-    let sock = {
-        let mut live = app.live();
-        live.next += 1;
-        let id = live.next;
-        let p = live.people.entry(person.clone()).or_default();
-        if p.socks.len() >= SOCKETS {
-            p.socks.remove(0);
-        }
-        p.socks.push(Sock { id, session: session.clone(), idle, tx: tx.clone() });
-        p.left_at = None;
-        p.mood = mood;
-        id
-    };
     // After the socket is on the list, so nothing that happens in between is missed. Whatever was
     // queued before it is in it too, and says the same.
     let Ok(state) = state(app, me) else {

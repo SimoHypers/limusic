@@ -379,6 +379,7 @@ impl LtSession {
         {
             let mut inner = self.inner.lock().await;
             inner.face = face.clone();
+            inner.lent = None;
             inner.wear();
         }
         self.send(ClientMessage::SetFace { face }).await;
@@ -1418,9 +1419,12 @@ mod tests {
             lt.wear_unless_picked(tint(n)).await;
             assert_eq!(lt.inner.lock().await.face, tint(n));
         }
-        lt.set_face(tint(1)).await;
-        lt.wear_unless_picked(tint(3)).await;
-        assert_eq!(lt.inner.lock().await.face, tint(1));
+        // Picked: also when it is the very face that was worn.
+        for n in [1, 5] {
+            lt.set_face(tint(n)).await;
+            lt.wear_unless_picked(tint(3)).await;
+            assert_eq!(lt.inner.lock().await.face, tint(n));
+        }
     }
 
     #[tokio::test]

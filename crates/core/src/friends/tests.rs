@@ -147,6 +147,15 @@ fn what_friends_never_hear_about() {
     assert_eq!(d.wait(300), NOTHING);
     d.p.set_open(false, false);
     assert_eq!(d.wait(300), ["forget"], "sharing went off as well");
+
+    // Private and then invisible, before anything was sent: the last song still goes.
+    d.p.set_open(true, false);
+    d.p.set_private(true);
+    d.p.set_open(false, true);
+    assert_eq!(d.wait(300), ["forget"]);
+    d.p.set_private(false);
+    d.song("e");
+    d.wait(30);
     d.p.set_open(true, false);
     assert_eq!(d.wait(1), ["e"]);
 
@@ -388,6 +397,25 @@ fn signing_out_needs_no_server() {
         assert!(!s.sign_out().await, "the server still lists it");
         assert_eq!((s.view().phase, s.signed_in()), (Phase::Off, false));
         assert!(KEYS.iter().all(|k| s.db.get_setting(k).is_none()));
+    });
+}
+
+/// The answer to a goodbye can come late: whoever signed in meanwhile is not signed out by it.
+#[test]
+fn a_late_goodbye_leaves_the_next_profile_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::rt::block_on(async {
+        let s = session(dir.path(), "http://127.0.0.1:9");
+        let sam = || serde_json::from_str::<SignedIn>(SAM).unwrap();
+        s.sign_in(sam(), None);
+        let who = s.whose();
+        let next = SignedIn { key: "next".into(), ..sam() };
+        s.sign_in(next, None);
+        s.change(false, |i| i.view.me.id = "next".into());
+        s.leave(who);
+        assert!(s.signed_in());
+        s.leave(s.whose());
+        assert!(!s.signed_in());
     });
 }
 

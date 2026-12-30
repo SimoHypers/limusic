@@ -244,7 +244,8 @@ impl Presence {
     fn hide(&mut self, keep: bool) {
         self.said = None;
         self.over = None;
-        self.hid = Some(!keep);
+        // One that drops the last song is not taken back by a later one that would keep it.
+        self.hid = Some(!keep || self.hid == Some(true));
         self.kept = keep;
     }
 
@@ -1117,6 +1118,7 @@ impl FriendsSession {
             serde_json::to_string(a).unwrap_or_default()
         };
         self.db.set_setting(SETTING, &account);
+        self.change(false, |_| ());
         Ok(r.recovery)
     }
 
@@ -1135,10 +1137,26 @@ impl FriendsSession {
     /// Sign this device out. The profile stays, for the others and for the recovery code. It happens
     /// here whether the server answers or not: false when it did not, and still lists this device.
     pub async fn sign_out(&self) -> bool {
+        let who = self.whose();
         // When the server did that already, what is left to forget is the code.
         let told = !self.signed_in() || self.end_this().await.is_ok();
-        self.forget_account(false);
+        self.leave(who);
         told
+    }
+
+    /// Whose profile is here: the key, and the id once the server said it.
+    fn whose(&self) -> (Option<String>, String) {
+        let i = self.lock();
+        (i.account.as_ref().map(|a| a.key.clone()), i.view.me.id.clone())
+    }
+
+    /// The user let go of `who`. The server took its time to hear it: another profile that came
+    /// here meanwhile stays. The same one can have a new key, or its id by now.
+    fn leave(&self, who: (Option<String>, String)) {
+        let now = self.whose();
+        if now.0.is_none() || now.0 == who.0 || now.1 == who.1 {
+            self.forget_account(false);
+        }
     }
 
     async fn end_this(&self) -> Res<()> {
@@ -1154,8 +1172,9 @@ impl FriendsSession {
 
     /// Delete the profile, for everyone and for good.
     pub async fn delete(&self) -> Res<()> {
+        let who = self.whose();
         self.call(Method::DELETE, "/v1/me", ()).await?;
-        self.forget_account(false);
+        self.leave(who);
         Ok(())
     }
 

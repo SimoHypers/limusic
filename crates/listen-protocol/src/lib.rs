@@ -29,7 +29,7 @@ pub struct Track {
 }
 
 /// Whether `url` is a picture on one of the hosts YouTube's covers are on: `lh3.`, `yt3.` or `i.` before
-/// one of three domains. Not every name under them: anybody can rent a machine that has one.
+/// one of three domains. Not every name under them.
 /// A cover from someone else is loaded without a click, so any other address would let them make
 /// the app fetch what they like, and on Windows a path (`\\host\share`) sends the user's NTLM
 /// credentials to that host.
