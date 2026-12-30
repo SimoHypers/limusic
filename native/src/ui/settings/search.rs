@@ -307,6 +307,11 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
                 Some("settings.playback.crossfade"),
             ),
             (
+                "settings.playback.crossfade_skip_album",
+                Some("settings.playback.crossfade_skip_album_hint"),
+                Some("settings.playback.crossfade"),
+            ),
+            (
                 "settings.playback.prevent_duplicates",
                 Some("settings.playback.prevent_duplicates_hint"),
                 None,

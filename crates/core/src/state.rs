@@ -648,6 +648,22 @@ impl QueueState {
         self.karaoke_next2 = None;
     }
 
+    /// Whether the song at `next` is the one after the playing one on the same album. Shuffled they
+    /// only met by chance, and an album on repeat does not run into its own start.
+    fn runs_into(&self, next: usize) -> bool {
+        if self.shuffle_orig.is_some() || next != self.current + 1 {
+            return false;
+        }
+        let (Some(a), Some(b)) = (self.items.get(self.current), self.items.get(next)) else {
+            return false;
+        };
+        match (&a.album_id, &b.album_id) {
+            (Some(a), Some(b)) => a == b,
+            // A song on this computer has no id for its album.
+            _ => a.album.is_some() && a.album == b.album,
+        }
+    }
+
     /// What the shuffle button shows.
     fn shows_shuffle(&self) -> bool {
         self.shuffle_orig.is_some() || self.room_shuffle
@@ -3724,8 +3740,13 @@ impl AppState {
         }
         // A queue of one on repeat, or the same song twice in a row.
         let again = q.items.get(q.current).is_some_and(|i| i.video_id == next_video);
-        let primed =
-            if again { self.player.enqueue_again(&url) } else { self.player.enqueue(&url) };
+        let primed = if again {
+            self.player.enqueue_again(&url)
+        } else if q.runs_into(next_idx) && joins_albums(&self.db) {
+            self.player.enqueue_joined(&url)
+        } else {
+            self.player.enqueue(&url)
+        };
         if let Err(e) = primed {
             tracing::warn!(error = %e, "enqueue lookahead failed");
             return;
@@ -6511,6 +6532,18 @@ impl AppState {
         true
     }
 
+    /// The "Keep albums continuous" switch moved: the next song was primed for the other way.
+    pub async fn albums_joined_changed(self: &Arc<Self>) {
+        let gen = {
+            let mut q = self.queue.lock().await;
+            if q.forget_lookahead() {
+                let _ = self.player.clear_playlist();
+            }
+            self.generation.load(Ordering::SeqCst)
+        };
+        self.prime_lookahead(gen).await;
+    }
+
     /// The lyric editor's or /review's hold on crossfade (#694). Session only.
     pub async fn set_crossfade_hold(self: &Arc<Self>, on: bool) {
         self.crossfade_hold.store(on, Ordering::SeqCst);
@@ -8719,6 +8752,12 @@ fn fades_picked(db: &Db) -> bool {
     db.get_setting("crossfade_manual").as_deref() != Some("false")
 }
 
+/// Whether songs of one album run into each other with no fade between them. Off unless asked for:
+/// most albums have an end to every song.
+fn joins_albums(db: &Db) -> bool {
+    db.get_setting("crossfade_skip_album").as_deref() == Some("true")
+}
+
 /// Karaoke cache size limit in megabytes (default 2048, valid range 512..=20480).
 pub fn saved_karaoke_cache_limit_mb(db: &Db) -> u64 {
     let mb = db
@@ -10704,6 +10743,42 @@ mod tests {
         assert_eq!(q.suggestion_pivot(), 1, "nothing primed yet: the next track is held anyway");
         let q = QueueState { lookahead_loaded: Some(1), ..q };
         assert_eq!(q.suggestion_pivot(), 1);
+    }
+
+    #[test]
+    fn only_an_album_in_its_own_order_runs_on() {
+        let song = |id: Option<&str>, name: &str| innertube::SongItem {
+            album_id: id.map(Into::into),
+            album: Some(name.into()),
+            ..Default::default()
+        };
+        let mut q = QueueState {
+            items: vec![
+                song(Some("MPRE1"), "Hits"),
+                song(Some("MPRE1"), "Hits"),
+                song(Some("MPRE2"), "Hits"),
+                song(None, "On disk"),
+                song(None, "On disk"),
+                innertube::SongItem::default(),
+                innertube::SongItem::default(),
+            ],
+            ..QueueState::default()
+        };
+        let on = |q: &mut QueueState, at: usize| {
+            q.current = at;
+            q.runs_into(at + 1)
+        };
+        assert!(on(&mut q, 0));
+        assert!(!on(&mut q, 1), "another album with the same name");
+        assert!(!on(&mut q, 2));
+        assert!(on(&mut q, 3), "a local album has no id");
+        assert!(!on(&mut q, 5), "no album named");
+        assert!(!on(&mut q, 6), "the end of the queue");
+        q.current = 1;
+        assert!(!q.runs_into(0), "round to the start again");
+        q.current = 0;
+        q.shuffle_orig = Some(vec![]);
+        assert!(!q.runs_into(1), "shuffled");
     }
 
     // A crossfade flip forgets the primed next track with its karaoke marks, so the EOF that

@@ -1247,6 +1247,8 @@
 			"crossfade_seconds": "{secs}s",
 			"crossfade_manual": "Crossfade when you change songs",
 			"crossfade_manual_hint": "Also fade when you skip or pick another song. Off, only a song that plays to its end fades into the next one.",
+			"crossfade_skip_album": "Keep albums continuous",
+			"crossfade_skip_album_hint": "No crossfade between songs of the same album, so albums made to run without gaps still do. The last song still fades into whatever comes next.",
 			"prevent_duplicates": "Prevent duplicate songs in queue",
 			"prevent_duplicates_hint": "Avoid adding songs that are already in the current queue.",
 			"auto_pause_other_audio": "Pause when other apps play media",
