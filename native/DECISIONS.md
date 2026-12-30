@@ -739,9 +739,11 @@ buttons) or by a later sibling (the flash, fullscreen's way out); a per-frame up
 notifies a view in a page or the stage. A room or glow change during a video rides a video frame.
 Theater mode, when it comes, hosts the picture through `full_at` (the shell decides which box).
 Unverified: VA-API zero-copy on Intel/AMD (only NVDEC here), Windows and macOS beyond a
-cross-target `cargo check` of the player crate, a minimized window on X11, Windows and macOS (a
-frame arriving with nothing painted for a second stops the decoding; Wayland stops painting a
-hidden window, the others may not), crossfade decks with two videos.
+cross-target `cargo check` of the player crate, a minimized window on X11, Windows and macOS,
+crossfade decks with two videos.
+**Refined (2026-12-30, #1038):** the window's visibility drives the decoding (`video::watch_window`):
+hidden stops it at once, visible starts it without waiting for a paint, focus alone changes nothing. A
+frame arriving with nothing painted for a second still stops it, for a compositor that never says hidden.
 
 ### D45. A browse grid is one route, `Page::Grid { id, params, title }`; mood tiles move in their hover copy (2026-12-04, Search typeahead, recents, Moods & Genres)
 
