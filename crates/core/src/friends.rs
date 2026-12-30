@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 pub use listen_protocol::google_image;
 
 pub use friends_protocol::{
-    clean_code, clean_name, clean_note, Blocked, Device, Face, Friend, Item, ItemKind, Link,
-    LinkOwner, Me, Song, Status, Track, FRIENDS_MAX, KNOCK_SECS, NAME_MAX, NOTE_MAX,
+    clean_code, clean_name, clean_note, is_photo, Blocked, Device, Face, Friend, Item, ItemKind,
+    Link, LinkOwner, Me, Song, Status, Track, FRIENDS_MAX, KNOCK_SECS, NAME_MAX, NOTE_MAX,
     PHOTO_MAX_BYTES, PHOTO_SIDE, SEND_MAX, TINTS,
 };
 use friends_protocol::{ClientMessage, Code, Profile, Send, Sent, ServerMessage, SignedIn};
@@ -72,6 +72,9 @@ struct Account {
     /// Out of a backup, so the key is another device's too ([`FriendsSession::own_key`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     copied: bool,
+    /// Made here, and the user has not looked at the recovery code since ([`View::keep_code`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unread: bool,
 }
 
 /// The [`SETTING`] row of a backup as it is restored here, over the row that is here now.
@@ -119,6 +122,8 @@ pub struct View {
     pub signed_out: bool,
     /// The recovery code is still here: [`FriendsSession::come_back`].
     pub way_back: bool,
+    /// There are friends to lose, and the user has not looked at the one way back to them.
+    pub keep_code: bool,
 }
 
 impl View {
@@ -190,8 +195,10 @@ struct Presence {
     /// The song the server has from us, and since when it is no longer what plays.
     said: Option<String>,
     over: Option<Instant>,
-    /// Tell the server to drop the last song too.
-    forget: bool,
+    /// Hidden just now, which the server is still to hear: `true` drops the last song too.
+    hid: Option<bool>,
+    /// Hidden with the last song kept.
+    kept: bool,
     /// When the app was last used, playing included.
     used: Option<Instant>,
     /// What the server was told about that.
@@ -223,33 +230,37 @@ impl Presence {
     fn set_private(&mut self, on: bool) {
         self.private = on;
         self.track = None;
-        self.hide();
+        self.hide(false);
     }
 
-    fn set_open(&mut self, open: bool) {
-        if self.open && !open {
-            self.hide();
+    /// `keep`: who turns invisible looks like somebody who left, and those keep their last song.
+    fn set_open(&mut self, open: bool, keep: bool) {
+        if !open && (self.open || self.kept && !keep) {
+            self.hide(keep);
         }
         self.open = open;
     }
 
-    fn hide(&mut self) {
+    fn hide(&mut self, keep: bool) {
         self.said = None;
         self.over = None;
-        self.forget = true;
+        self.hid = Some(!keep);
+        self.kept = keep;
     }
 
     /// A new socket: the server may have let go of what it had.
     fn connected(&mut self) {
         self.said = None;
         self.over = None;
-        self.forget |= self.private;
+        if self.private {
+            self.hid = Some(true);
+        }
     }
 
     fn step(&mut self, now: Instant) -> (Option<ClientMessage>, Option<Duration>) {
         self.clock(now);
-        if std::mem::take(&mut self.forget) {
-            return (Some(ClientMessage::Stopped { forget: true }), Some(Duration::ZERO));
+        if let Some(forget) = self.hid.take() {
+            return (Some(ClientMessage::Stopped { forget }), Some(Duration::ZERO));
         }
         let unused = now.saturating_duration_since(*self.used.get_or_insert(now));
         if (unused >= IDLE) != self.idle {
@@ -350,9 +361,10 @@ impl Inner {
         v.items.retain(|i| i.kind != ItemKind::Unknown && !self.gone.contains(&i.id));
         v.items.sort_by_key(|i| std::cmp::Reverse(i.at));
         v.unseen = v.items.iter().filter(|i| i.at > self.seen).count();
+        v.keep_code = !v.friends.is_empty() && self.account.as_ref().is_some_and(|a| a.unread);
         self.quiet &= self.owed.iter().any(|w| matches!(w, Wish::Shows(..)));
-        let seen = v.me.sharing && v.me.status != Status::Off && !self.quiet;
-        self.presence.set_open(seen && !v.friends.is_empty());
+        let shares = v.me.sharing && !self.quiet && !v.friends.is_empty();
+        self.presence.set_open(shares && v.me.status != Status::Off, shares);
     }
 
     fn put_friend(&mut self, f: Friend) {
@@ -863,8 +875,13 @@ impl FriendsSession {
     // --- The profile --------------------------------------------------------------------------
 
     fn sign_in(self: &Arc<Self>, s: SignedIn, recovery: Option<String>) {
-        let account =
-            Account { key: s.key, recovery: s.recovery.or(recovery), ..Account::default() };
+        let account = Account {
+            key: s.key,
+            // The server gives one out only with a new profile.
+            unread: s.recovery.is_some(),
+            recovery: s.recovery.or(recovery),
+            ..Account::default()
+        };
         self.db.set_setting(SETTING, &serde_json::to_string(&account).unwrap_or_default());
         self.db.set_setting(SEEN, "0");
         self.change(true, |i| {
@@ -1096,25 +1113,43 @@ impl FriendsSession {
             let mut i = self.lock();
             let Some(a) = &mut i.account else { return Err("signed_out".into()) };
             a.recovery = Some(r.recovery.clone());
+            a.unread = false;
             serde_json::to_string(a).unwrap_or_default()
         };
         self.db.set_setting(SETTING, &account);
         Ok(r.recovery)
     }
 
-    /// Sign this device out. The profile stays, for the others and for the recovery code.
-    pub async fn sign_out(&self) -> Res<()> {
-        // The server did that already: what is left to forget is the code.
-        if !self.signed_in() {
-            self.forget_account(false);
-            return Ok(());
-        }
-        let mine = self.devices().await?.into_iter().find(|d| d.this);
-        if let Some(d) = mine {
-            self.end_device(&d.id, false).await?;
-        }
+    /// The user looked at the recovery code, or wants no more reminding of it.
+    pub fn code_read(&self) {
+        let account = {
+            let mut i = self.lock();
+            let Some(a) = i.account.as_mut().filter(|a| a.unread) else { return };
+            a.unread = false;
+            serde_json::to_string(a).unwrap_or_default()
+        };
+        self.db.set_setting(SETTING, &account);
+        self.change(false, |_| ())
+    }
+
+    /// Sign this device out. The profile stays, for the others and for the recovery code. It happens
+    /// here whether the server answers or not: false when it did not, and still lists this device.
+    pub async fn sign_out(&self) -> bool {
+        // When the server did that already, what is left to forget is the code.
+        let told = !self.signed_in() || self.end_this().await.is_ok();
         self.forget_account(false);
-        Ok(())
+        told
+    }
+
+    async fn end_this(&self) -> Res<()> {
+        let end = async {
+            match self.devices().await?.into_iter().find(|d| d.this) {
+                Some(d) => self.end_device(&d.id, false).await,
+                None => Ok(()),
+            }
+        };
+        // The server knows nothing of this device any more, which is what was asked for.
+        end.await.or_else(|e| if e == "signed_out" { Ok(()) } else { Err(e) })
     }
 
     /// Delete the profile, for everyone and for good.
@@ -1262,8 +1297,8 @@ impl FriendsSession {
     /// without the host having to say yes again.
     pub async fn invite(&self, to: Vec<String>) -> Res<()> {
         let st = self.app.try_state().ok_or("internal")?;
-        let me = self.lock().view.me.name.clone();
         if !st.lt.in_room().await {
+            let me = self.enter(&st.lt).await;
             st.lt.create_room(me).await;
         }
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -1285,6 +1320,23 @@ impl FriendsSession {
         self.send(Send { to, kind: ItemKind::Room, invite: Some(invite), ..Send::default() })
             .await
             .map(|_| ())
+    }
+
+    /// The name to go into a room by. Friends know each other by their faces, so ours comes along
+    /// unless the user picked one for rooms. A picture of their own stays here: rooms take none.
+    async fn enter(&self, lt: &crate::listentogether::LtSession) -> String {
+        if let Some(face) = self.room_face() {
+            lt.wear_unless_picked(face).await;
+        }
+        self.lock().view.me.name.clone()
+    }
+
+    /// Our face as rooms know them, while there is a profile.
+    pub fn room_face(&self) -> Option<listen_protocol::Face> {
+        let i = self.lock();
+        i.account.as_ref()?;
+        let me = &i.view.me.face;
+        Some(listen_protocol::Face { tint: Some(me.tint), cover: me.cover.clone(), pic: None })
     }
 
     /// Say yes to a knock.
@@ -1313,7 +1365,7 @@ impl FriendsSession {
             st.db.set_setting("lt_server_url", &i.server);
             st.lt.set_server_url(i.server).await;
         }
-        let me = self.lock().view.me.name.clone();
+        let me = self.enter(&st.lt).await;
         st.lt.join_room(i.code, me).await;
         self.dismiss(std::slice::from_ref(&room.id));
         Ok(())
@@ -1352,7 +1404,7 @@ impl FriendsSession {
                 let Ok(r) = r else { continue };
                 let Ok(jpeg) = r.bytes().await else { continue };
                 let _ = std::fs::create_dir_all(&me.photos);
-                if jpeg.len() <= PHOTO_MAX_BYTES && std::fs::write(&path, jpeg).is_ok() {
+                if is_photo(&jpeg) && std::fs::write(&path, jpeg).is_ok() {
                     me.emit();
                 }
             }

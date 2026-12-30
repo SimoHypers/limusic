@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket};
 use friends_protocol::{
-    ClientMessage, Friend, Item, ItemKind, Me, ServerMessage, Song, Status, Track, KNOCK_SECS,
-    ROOM_SECS,
+    clean_words, ClientMessage, Friend, Item, ItemKind, Me, ServerMessage, Song, Status, Track,
+    KNOCK_SECS, ROOM_SECS,
 };
 use tokio::sync::mpsc;
 
@@ -40,8 +40,7 @@ pub struct Live {
 #[derive(Default)]
 struct Person {
     socks: Vec<Sock>,
-    /// The song, and the socket that said so.
-    now: Option<(Song, u64)>,
+    now: Option<Now>,
     last: Option<Song>,
     /// When the socket behind `now` went away.
     lost_at: Option<i64>,
@@ -61,6 +60,14 @@ impl Person {
             false => self.socks.iter().all(|s| s.idle),
         }
     }
+}
+
+/// The song somebody plays, and who said so.
+struct Now {
+    song: Song,
+    sock: u64,
+    /// The device, which can come back on another socket.
+    session: String,
 }
 
 struct Sock {
@@ -86,9 +93,14 @@ impl Live {
         p.socks.retain(|s| s.tx.try_send(m.clone()).is_ok());
     }
 
-    /// Close the sockets of `person`, or only those of one device.
+    /// Close the sockets of `person`, or only those of one device, which takes what it played along.
+    /// The caller announces that.
     pub fn sign_out(&mut self, person: &str, session: Option<&str>) {
         let Some(p) = self.people.get_mut(person) else { return };
+        if p.now.as_ref().is_some_and(|n| session.is_none_or(|id| id == n.session)) {
+            (p.now, p.lost_at) = (None, None);
+        }
+        p.last = None;
         let bye = text(&ServerMessage::Bye { reason: "signed_out".into(), retry_after_s: 0 });
         p.socks.retain(|s| {
             let stays = session.is_some_and(|id| id != s.session);
@@ -114,7 +126,7 @@ impl Live {
     fn songs(&self, person: &str) -> (Option<Song>, Option<Song>) {
         self.people
             .get(person)
-            .map(|p| (p.now.as_ref().map(|(s, _)| s.clone()), p.last.clone()))
+            .map(|p| (p.now.as_ref().map(|n| n.song.clone()), p.last.clone()))
             .unwrap_or_default()
     }
 
@@ -129,8 +141,12 @@ impl Live {
         }
     }
 
-    /// The caller tells their friends.
-    pub fn set_mood(&mut self, person: &str, mood: (Status, String)) {
+    /// The caller tells their friends. Somebody who turns invisible looks like somebody who left: what
+    /// they played ends, and stays their last song.
+    pub fn set_mood(&mut self, person: &str, mood: (Status, String), now: i64) {
+        if mood.0 == Status::Off {
+            self.stop(person, now);
+        }
         let Some(p) = self.people.get_mut(person) else { return };
         p.mood = mood;
         let status = self.status(person).0;
@@ -178,8 +194,8 @@ impl Live {
     /// What plays ended: it becomes the last song. False when nothing played.
     fn stop(&mut self, person: &str, now: i64) -> bool {
         let Some(p) = self.people.get_mut(person) else { return false };
-        let Some((song, _)) = p.now.take() else { return false };
-        p.last = Some(Song { at: now, ..song });
+        let Some(n) = p.now.take() else { return false };
+        p.last = Some(Song { at: now, ..n.song });
         p.lost_at = None;
         true
     }
@@ -189,10 +205,13 @@ fn signal_ends(i: &Item) -> i64 {
     i.at + if i.kind == ItemKind::Knock { KNOCK_SECS } else { ROOM_SECS }
 }
 
-/// Tell whoever may see it what `person` plays now.
+/// Tell whoever may see it what `person` plays now. Here and wherever else who may see something is
+/// read: the database stays locked until `live` is, or somebody hidden from in between is told after.
 pub fn announce(app: &App, person: &str) {
-    let watchers = store::watchers(&app.db(), person).unwrap_or_default();
+    let db = app.db();
+    let watchers = store::watchers(&db, person).unwrap_or_default();
     let mut live = app.live();
+    drop(db);
     let (now, last) = live.songs(person);
     let m = ServerMessage::Playing { id: person.into(), now, last };
     for w in &watchers {
@@ -202,8 +221,10 @@ pub fn announce(app: &App, person: &str) {
 
 /// Tell friends when `person` appears another way than they were told last.
 fn appear(app: &App, person: &str) {
-    let friends = store::friend_ids(&app.db(), person).unwrap_or_default();
+    let db = app.db();
+    let friends = store::friend_ids(&db, person).unwrap_or_default();
     let mut live = app.live();
+    drop(db);
     let (status, note) = live.status(person);
     let Some(p) = live.people.get_mut(person) else { return };
     if std::mem::replace(&mut p.told, status) == status {
@@ -266,11 +287,16 @@ pub fn tick(app: &App, now: i64) {
     }
 }
 
-/// A track as it may be passed on: a YouTube id and texts of a sane length.
+/// The longest title and artist passed on, in bytes. What is over it is cut off.
+const WORDS_MAX: usize = 400;
+
+/// A track as it may be passed on: a YouTube id and texts that draw as one line.
 pub fn clean_track(mut t: Track) -> Option<Track> {
     let id = t.id.len() == 11
         && t.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-    if !id || t.title.trim().is_empty() || t.title.len() > 400 || t.artist.len() > 400 {
+    t.title = clean_words(&t.title, WORDS_MAX);
+    t.artist = clean_words(&t.artist, WORDS_MAX);
+    if !id || t.title.is_empty() {
         return None;
     }
     t.thumbnail = t.thumbnail.filter(|u| u.len() <= 512);
@@ -280,11 +306,11 @@ pub fn clean_track(mut t: Track) -> Option<Track> {
 }
 
 fn state(app: &App, me: Me) -> rusqlite::Result<ServerMessage> {
-    let (friends, mut items) = {
-        let db = app.db();
-        (store::friends(&db, &me.id)?, store::items(&db, &me.id, now_secs())?)
-    };
+    let db = app.db();
+    let friends = store::friends(&db, &me.id)?;
+    let mut items = store::items(&db, &me.id, now_secs())?;
     let live = app.live();
+    drop(db);
     items.extend(live.signals_for(&me.id).cloned());
     items.sort_by_key(|i| std::cmp::Reverse(i.at));
     let friends = friends.into_iter().map(|f| live.as_seen(f)).collect();
@@ -325,23 +351,26 @@ pub async fn socket(app: Arc<App>, mut ws: WebSocket) {
                 if !app.allow("ws", &session, 600, 60) {
                     break;
                 }
-                heard_message(&app, &person, sock, m);
+                heard_message(&app, &person, &session, sock, m);
             }
         }
     }
-    let mut live = app.live();
-    if let Some(p) = live.people.get_mut(&person) {
-        p.socks.retain(|s| s.id != sock);
-        if p.socks.is_empty() {
-            p.left_at = Some(now_secs());
-        }
-        if p.now.as_ref().is_some_and(|(_, s)| *s == sock) {
-            p.lost_at = Some(now_secs());
-        }
-    }
-    drop(live);
+    gone(&app, &person, sock);
     // The device that is left may be the idle one.
     appear(&app, &person);
+}
+
+/// A socket ended.
+fn gone(app: &App, person: &str, sock: u64) {
+    let mut live = app.live();
+    let Some(p) = live.people.get_mut(person) else { return };
+    p.socks.retain(|s| s.id != sock);
+    if p.socks.is_empty() {
+        p.left_at = Some(now_secs());
+    }
+    if p.now.as_ref().is_some_and(|n| n.sock == sock) {
+        p.lost_at = Some(now_secs());
+    }
 }
 
 type Joined = (String, String, mpsc::Receiver<Utf8Bytes>, u64);
@@ -390,26 +419,39 @@ async fn join(app: &App, ws: &mut WebSocket, key: &str, idle: bool) -> Option<Jo
     };
     // After the socket is on the list, so nothing that happens in between is missed. Whatever was
     // queued before it is in it too, and says the same.
-    let state = state(app, me).ok()?;
+    let Ok(state) = state(app, me) else {
+        gone(app, &person, sock);
+        return None;
+    };
     let _ = tx.try_send(text(&state));
     Some((person, session, rx, sock))
 }
 
-fn heard_message(app: &App, person: &str, sock: u64, m: ClientMessage) {
+fn heard_message(app: &App, person: &str, session: &str, sock: u64, m: ClientMessage) {
     match m {
         ClientMessage::Song { track } => {
             let Some(track) = clean_track(track) else { return };
+            // Each one goes to all of their friends. An app says one after 20 seconds of it.
+            if !app.allow("song", person, 30, 60) {
+                return;
+            }
             {
                 let mut live = app.live();
                 let Some(p) = live.people.get_mut(person) else { return };
-                p.lost_at = None;
-                // The same song again is a socket that came back.
-                if p.now.as_ref().is_some_and(|(s, _)| s.track.id == track.id) {
-                    p.now = p.now.take().map(|(s, _)| (s, sock));
+                // The apps say nothing while they are invisible. If one does, it is not kept.
+                if p.mood.0 == Status::Off {
                     return;
                 }
-                p.last = p.now.take().map(|(s, _)| Song { at: now_secs(), ..s });
-                p.now = Some((Song { track, at: now_secs() }, sock));
+                p.lost_at = None;
+                let session = session.to_owned();
+                // The same song again is a socket that came back.
+                if let Some(n) = p.now.as_mut().filter(|n| n.song.track.id == track.id) {
+                    (n.sock, n.session) = (sock, session);
+                    return;
+                }
+                let at = now_secs();
+                p.last = p.now.take().map(|n| Song { at, ..n.song });
+                p.now = Some(Now { song: Song { track, at }, sock, session });
             }
             announce(app, person);
         }
@@ -417,11 +459,9 @@ fn heard_message(app: &App, person: &str, sock: u64, m: ClientMessage) {
             let changed = {
                 let mut live = app.live();
                 // Another device of theirs took over since: this one has nothing to stop.
-                let ours = live
-                    .people
-                    .get(person)
-                    .is_some_and(|p| p.now.as_ref().is_none_or(|(_, s)| *s == sock));
-                let stopped = (ours || forget) && live.stop(person, now_secs());
+                let now = live.people.get(person).and_then(|p| p.now.as_ref());
+                let ours = now.is_some_and(|n| n.session == session);
+                let stopped = ours && live.stop(person, now_secs());
                 let had =
                     forget && live.people.get_mut(person).is_some_and(|p| p.last.take().is_some());
                 stopped || had
@@ -431,6 +471,10 @@ fn heard_message(app: &App, person: &str, sock: u64, m: ClientMessage) {
             }
         }
         ClientMessage::Idle { on } => {
+            // As with songs.
+            if !app.allow("idle", person, 30, 60) {
+                return;
+            }
             let mut live = app.live();
             let socks = live.people.get_mut(person).into_iter().flat_map(|p| &mut p.socks);
             for s in socks.filter(|s| s.id == sock) {

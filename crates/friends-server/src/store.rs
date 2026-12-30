@@ -360,7 +360,7 @@ fn friend_row(r: &Row) -> Result<(Friend, bool)> {
 }
 
 const FRIEND: &str = "SELECT p.id, p.name, p.tint, p.cover, p.photo, p.hidden, mine.shows,
-        theirs.shows AND p.sharing AND p.status <> 'off'
+        theirs.shows AND p.sharing
     FROM friends mine
     JOIN people p ON p.id = mine.friend
     JOIN friends theirs ON theirs.person = mine.friend AND theirs.friend = mine.person
@@ -384,11 +384,12 @@ pub fn friend_ids(conn: &Connection, person: &str) -> Result<Vec<String>> {
         .collect()
 }
 
-/// Who may see what `person` plays: nobody while they do not share or are invisible.
+/// Who may see what `person` plays: nobody while they do not share. While they are invisible nothing
+/// plays, as far as this server knows (`Live::set_mood`).
 pub fn watchers(conn: &Connection, person: &str) -> Result<Vec<String>> {
     conn.prepare_cached(
         "SELECT f.friend FROM friends f JOIN people p ON p.id = f.person
-         WHERE f.person = ?1 AND f.shows AND p.sharing AND p.status <> 'off'",
+         WHERE f.person = ?1 AND f.shows AND p.sharing",
     )?
     .query_map([person], |r| r.get(0))?
     .collect()

@@ -135,9 +135,19 @@ fn what_friends_never_hear_about() {
     assert_eq!(d.wait(30), ["e"]);
 
     // Sharing off, and on again: the song on is told once more.
-    d.p.set_open(false);
+    d.p.set_open(false, false);
     assert_eq!(d.wait(300), ["forget"]);
-    d.p.set_open(true);
+    d.p.set_open(true, false);
+    assert_eq!(d.wait(1), ["e"]);
+
+    // Invisible looks like gone, and whoever is gone leaves their last song.
+    d.p.set_open(false, true);
+    assert_eq!(d.wait(300), ["stop"]);
+    d.p.set_open(false, true);
+    assert_eq!(d.wait(300), NOTHING);
+    d.p.set_open(false, false);
+    assert_eq!(d.wait(300), ["forget"], "sharing went off as well");
+    d.p.set_open(true, false);
     assert_eq!(d.wait(1), ["e"]);
 
     // The lyric editor loops lines.
@@ -360,10 +370,42 @@ fn signed_out_by_the_server_keeps_the_recovery_code() {
         // The user's own sign-out takes the code along, also when the server did the rest already.
         s.forget_account(true);
         assert!(s.db.get_setting(SETTING).unwrap().contains("K7QM"));
-        s.sign_out().await.unwrap();
+        assert!(s.sign_out().await);
         assert!(!s.view().way_back && s.recovery().is_none());
         assert_eq!(s.db.get_setting(SETTING), None);
     });
+}
+
+/// Whoever wants the profile off this computer does not have to wait for a server.
+#[test]
+fn signing_out_needs_no_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::open(&dir.path().join("t.db")).unwrap();
+    db.set_setting(SETTING, r#"{"key":"k","recovery":"K7QM"}"#);
+    drop(db);
+    crate::rt::block_on(async {
+        let s = session(dir.path(), "http://127.0.0.1:9");
+        assert!(!s.sign_out().await, "the server still lists it");
+        assert_eq!((s.view().phase, s.signed_in()), (Phase::Off, false));
+        assert!(KEYS.iter().all(|k| s.db.get_setting(k).is_none()));
+    });
+}
+
+/// Whoever made a profile here is told of the way back into it, once there is somebody to lose.
+#[test]
+fn a_new_profile_reminds_of_its_recovery_code_until_it_was_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::open(&dir.path().join("t.db")).unwrap();
+    db.set_setting(SETTING, r#"{"key":"k","recovery":"K7QM","unread":true}"#);
+    drop(db);
+    let s = session(dir.path(), "http://127.0.0.1:9");
+    assert!(!s.view().keep_code, "nobody to lose yet");
+    s.change(false, |i| i.put_friend(Friend { id: "l".into(), ..Friend::default() }));
+    assert!(s.view().keep_code);
+    s.code_read();
+    assert!(!s.view().keep_code);
+    let kept: Account = serde_json::from_str(&s.db.get_setting(SETTING).unwrap()).unwrap();
+    assert_eq!((kept.unread, kept.recovery.as_deref()), (false, Some("K7QM")));
 }
 
 /// Two computers on one key are one to the server: a restored backup gets a key of its own first.
@@ -607,7 +649,7 @@ fn two_desktops_and_a_server() {
         let l = laptop.clone();
         until("the laptop knows Maya", Box::new(move || l.view().friends.len() == 1)).await;
         assert_eq!(sam.devices().await.unwrap().len(), 2);
-        laptop.sign_out().await.unwrap();
+        assert!(laptop.sign_out().await);
         assert_eq!((laptop.view().phase, sam.devices().await.unwrap().len()), (Phase::Off, 1));
         assert!(laptop.db.get_setting(SETTING).is_none());
         laptop.recover(&sam.recovery().unwrap()).await.unwrap();

@@ -7,7 +7,5 @@ description = "Shared wire types for Limusic Friends"
 
 [dependencies]
 serde = { workspace = true }
-listen-protocol = { workspace = true }
-
-[dev-dependencies]
 serde_json = { workspace = true }
+listen-protocol = { workspace = true }

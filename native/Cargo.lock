@@ -2714,6 +2714,7 @@ version = "2.1.0-beta.2"
 dependencies = [
  "listen-protocol",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -26,7 +26,7 @@ pub struct Config {
     pub bind: String,
     pub port: u16,
     pub db_path: String,
-    /// Sockets at once. 0 is the off switch: every app is told to come back later.
+    /// Sockets at once. With 0 every app is told to come back later.
     pub max_online: usize,
     /// Sites that may ask who a link is from.
     pub web_origins: Vec<String>,

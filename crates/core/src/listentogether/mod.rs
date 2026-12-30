@@ -154,6 +154,8 @@ struct Inner {
     expected: Vec<(String, std::time::Instant)>,
     /// What this listener picked to stand for them. A preference like the two above.
     face: Face,
+    /// The Friends face `face` was last set to: a newer one takes its place, a picked one does not.
+    lent: Option<Face>,
     /// The room's flag: the host lets guests control it. What a guest's controls go by.
     guest_control: bool,
     /// Host: when the last guest track change ran, for [`GUEST_SKIP_GAP`].
@@ -361,6 +363,15 @@ impl LtSession {
         self.inner.lock().await.allow_guests = on;
         self.announce_guest_control().await;
         self.emit_state().await;
+    }
+
+    /// `face` for the next rooms, unless the user picked one for them.
+    pub async fn wear_unless_picked(&self, face: Face) {
+        let mut inner = self.inner.lock().await;
+        if inner.face == Face::default() || inner.lent.as_ref() == Some(&inner.face) {
+            inner.face = face.clone();
+            inner.lent = Some(face);
+        }
     }
 
     /// The face for this and every later room; the room we are in sees it at once.
@@ -1396,6 +1407,20 @@ mod tests {
         let heard = server.await.unwrap();
         assert!(heard[0].contains(r#""face":{"pic":"fox"}"#), "{heard:?}");
         assert_eq!(heard.last().unwrap(), r#"{"type":"leave_room"}"#);
+    }
+
+    #[tokio::test]
+    async fn a_friends_face_is_worn_until_one_is_picked() {
+        let front = crate::host::App::new(crate::boot::tests::NoWindow);
+        let (lt, _sync) = LtSession::new(front, String::new(), false, false, Face::default());
+        let tint = |n| Face { tint: Some(n), ..Face::default() };
+        for n in [3, 5] {
+            lt.wear_unless_picked(tint(n)).await;
+            assert_eq!(lt.inner.lock().await.face, tint(n));
+        }
+        lt.set_face(tint(1)).await;
+        lt.wear_unless_picked(tint(3)).await;
+        assert_eq!(lt.inner.lock().await.face, tint(1));
     }
 
     #[tokio::test]

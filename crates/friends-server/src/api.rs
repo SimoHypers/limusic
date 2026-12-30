@@ -14,8 +14,8 @@ use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use base64::Engine as _;
 use friends_protocol::{
-    clean_code, clean_name, clean_note, Code, Face, Item, ItemKind, LinkOwner, Profile, Send, Sent,
-    ServerMessage, SignedIn, PHOTO_MAX_BYTES, SEND_MAX, TINTS,
+    clean_code, clean_name, clean_note, is_photo, Code, Face, Item, ItemKind, LinkOwner, Profile,
+    Send, Sent, ServerMessage, SignedIn, PHOTO_MAX_BYTES, SEND_MAX, TINTS,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -26,6 +26,12 @@ const HOUR: i64 = 3600;
 /// Songs one friend can have waiting for another.
 const WAITING_MAX: i64 = 20;
 const DEVICE_CODE_SECS: i64 = 120;
+
+// Per address and window. A phone network or a school is one address to everybody in it, so these
+// leave room for all of them, and what one person may do is counted by person.
+const PROFILES: u32 = 30;
+const SOCKETS: u32 = 5000;
+const LINKS: u32 = 300;
 
 pub struct Fail(StatusCode, &'static str);
 type Res<T> = Result<T, Fail>;
@@ -119,7 +125,7 @@ pub fn router(app: Arc<App>) -> Router {
 }
 
 async fn socket(State(app): State<Arc<App>>, from: From_, ws: WebSocketUpgrade) -> Res<Response> {
-    if !app.allow("socket", &from.0, 1200, HOUR) {
+    if !app.allow("socket", &from.0, SOCKETS, HOUR) {
         return Err(SLOW_DOWN);
     }
     // The library's own buffers are 128 KB a socket, which at thousands of quiet ones is all the
@@ -149,7 +155,7 @@ const BAD_NAME: Fail = Fail(StatusCode::BAD_REQUEST, "bad_name");
 async fn create(State(app): State<Arc<App>>, from: From_, body: Bytes) -> Res<Response> {
     let p: Profile = read(&body)?;
     let name = p.name.as_deref().and_then(clean_name).ok_or(BAD_NAME)?;
-    if !app.allow("create", &from.0, 10, store::DAY) {
+    if !app.allow("create", &from.0, PROFILES, store::DAY) {
         return Err(SLOW_DOWN);
     }
     let face = face(p.face.unwrap_or_default());
@@ -161,18 +167,17 @@ async fn create(State(app): State<Arc<App>>, from: From_, body: Bytes) -> Res<Re
 
 /// `me` changed: tell their other devices, and their friends who they are now.
 fn tell_changed(app: &App, id: &str) -> Res<friends_protocol::Me> {
-    let (me, mood, theirs) = {
-        let db = app.db();
-        let mut theirs = Vec::new();
-        for f in store::friend_ids(&db, id)? {
-            if let Some(row) = store::friend(&db, &f, id)? {
-                theirs.push((f, row));
-            }
+    let db = app.db();
+    let mut theirs = Vec::new();
+    for f in store::friend_ids(&db, id)? {
+        if let Some(row) = store::friend(&db, &f, id)? {
+            theirs.push((f, row));
         }
-        (store::me(&db, id)?, store::mood(&db, id)?, theirs)
-    };
+    }
+    let (me, mood) = (store::me(&db, id)?, store::mood(&db, id)?);
     let mut live = app.live();
-    live.set_mood(id, mood);
+    drop(db);
+    live.set_mood(id, mood, now_secs());
     live.tell(id, &ServerMessage::Me { me: me.clone() });
     for (to, row) in theirs {
         let friend = live.as_seen(row);
@@ -210,29 +215,6 @@ async fn update(State(app): State<Arc<App>>, who: Who, body: Bytes) -> Res<Respo
         }
     }
     Ok(Json(tell_changed(&app, &who.id)?).into_response())
-}
-
-/// A JPEG from its first marker to its last, and small enough that drawing it costs nobody much.
-/// The apps make the picture themselves, so anything else did not come from one.
-fn is_photo(b: &[u8]) -> bool {
-    if b.len() > PHOTO_MAX_BYTES
-        || !b.starts_with(&[0xff, 0xd8, 0xff])
-        || !b.ends_with(&[0xff, 0xd9])
-    {
-        return false;
-    }
-    let mut i = 2;
-    while let Some(&[0xff, marker, hi, lo]) = b.get(i..i + 4).and_then(|s| s.first_chunk::<4>()) {
-        // The frame header, whichever kind of JPEG it is: height and width follow its length.
-        if matches!(marker, 0xc0..=0xc3) {
-            let Some(d) = b.get(i + 5..i + 9) else { return false };
-            let side = |a: u8, b: u8| u32::from(u16::from_be_bytes([a, b]));
-            let ok = |n: u32| (1..=2 * friends_protocol::PHOTO_SIDE).contains(&n);
-            return ok(side(d[0], d[1])) && ok(side(d[2], d[3]));
-        }
-        i += 2 + usize::from(u16::from_be_bytes([hi, lo]));
-    }
-    false
 }
 
 async fn set_photo(State(app): State<Arc<App>>, who: Who, body: Bytes) -> Res<Response> {
@@ -289,6 +271,7 @@ async fn end_device(
         return Err(GONE);
     }
     app.live().sign_out(&who.id, Some(&id));
+    live::announce(&app, &who.id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -356,7 +339,7 @@ async fn link_owner(
     Path(code): Path<String>,
 ) -> Response {
     let answer = || -> Res<Response> {
-        if !app.allow("link", &from.0, 60, HOUR) {
+        if !app.allow("link", &from.0, LINKS, HOUR) {
             return Err(SLOW_DOWN);
         }
         let db = app.db();
@@ -384,25 +367,22 @@ async fn open_link(
     who: Who,
     Path(code): Path<String>,
 ) -> Res<Response> {
-    if !app.allow("link", &from.0, 60, HOUR) {
+    if !app.allow("link", &from.0, LINKS, HOUR) {
         return Err(SLOW_DOWN);
     }
     let conflict = |code| Err(Fail(StatusCode::CONFLICT, code));
-    let (owner, item, mine, theirs) = {
-        let mut db = app.db();
-        match store::open_link(&mut db, &clean_code(&code), &who.id, now_secs())? {
-            store::Opened::Friends { owner, item } => {
-                let mine = store::friend(&db, &who.id, &owner)?.ok_or(GONE)?;
-                let theirs = store::friend(&db, &owner, &who.id)?.ok_or(GONE)?;
-                (owner, item, mine, theirs)
-            }
-            store::Opened::Gone => return Err(GONE),
-            store::Opened::Own => return conflict("own"),
-            store::Opened::Already => return conflict("already"),
-            store::Opened::Full => return conflict("full"),
-        }
+    let mut db = app.db();
+    let (owner, item) = match store::open_link(&mut db, &clean_code(&code), &who.id, now_secs())? {
+        store::Opened::Friends { owner, item } => (owner, item),
+        store::Opened::Gone => return Err(GONE),
+        store::Opened::Own => return conflict("own"),
+        store::Opened::Already => return conflict("already"),
+        store::Opened::Full => return conflict("full"),
     };
+    let mine = store::friend(&db, &who.id, &owner)?.ok_or(GONE)?;
+    let theirs = store::friend(&db, &owner, &who.id)?.ok_or(GONE)?;
     let mut live = app.live();
+    drop(db);
     let friend = live.as_seen(mine);
     let them = live.as_seen(theirs);
     live.tell(&who.id, &ServerMessage::Friend { friend: friend.clone() });
@@ -423,15 +403,14 @@ async fn shows(
     body: Bytes,
 ) -> Res<StatusCode> {
     let s: Shows = read(&body)?;
-    if !store::set_shows(&app.db(), &who.id, &id, s.shows)? {
+    let db = app.db();
+    if !store::set_shows(&db, &who.id, &id, s.shows)? {
         return Err(GONE);
     }
     // Our own other devices are told that it changed, the friend's only what they may see now.
-    let (ours, theirs) = {
-        let db = app.db();
-        (store::friend(&db, &who.id, &id)?, store::friend(&db, &id, &who.id)?)
-    };
+    let (ours, theirs) = (store::friend(&db, &who.id, &id)?, store::friend(&db, &id, &who.id)?);
     let mut live = app.live();
+    drop(db);
     if let Some(row) = ours {
         let friend = live.as_seen(row);
         live.tell(&who.id, &ServerMessage::Friend { friend });
@@ -530,18 +509,17 @@ async fn send(State(app): State<Arc<App>>, who: Who, body: Bytes) -> Res<Respons
         ItemKind::Friend | ItemKind::Unknown => return Err(BAD),
     };
     // Everybody gets it or nobody does: an answer that is an error names nothing to take back.
+    // The database stays locked to the end: somebody who blocks them meanwhile gets nothing after.
     let mut all = Vec::new();
-    {
-        let db = app.db();
-        for to in &s.to {
-            if store::friend(&db, &who.id, to)?.is_none() {
-                continue;
-            }
-            if s.kind == ItemKind::Song && store::waiting_songs(&db, to, &who.id)? >= WAITING_MAX {
-                return Err(Fail(StatusCode::TOO_MANY_REQUESTS, "waiting"));
-            }
-            all.push(to);
+    let db = app.db();
+    for to in &s.to {
+        if store::friend(&db, &who.id, to)?.is_none() {
+            continue;
         }
+        if s.kind == ItemKind::Song && store::waiting_songs(&db, to, &who.id)? >= WAITING_MAX {
+            return Err(Fail(StatusCode::TOO_MANY_REQUESTS, "waiting"));
+        }
+        all.push(to);
     }
     if !all.iter().all(|_| app.allow(what, &who.id, max, store::DAY)) {
         return Err(SLOW_DOWN);
@@ -552,7 +530,7 @@ async fn send(State(app): State<Arc<App>>, who: Who, body: Bytes) -> Res<Respons
         if matches!(s.kind, ItemKind::Room | ItemKind::Knock) {
             item.id = store::new_id();
         } else {
-            item = store::put_item(&app.db(), to, item)?;
+            item = store::put_item(&db, to, item)?;
         }
         ids.push(item.id.clone());
         let mut live = app.live();
@@ -580,31 +558,4 @@ async fn unsend(State(app): State<Arc<App>>, who: Who, body: Bytes) -> Res<Statu
         }
     }
     Ok(StatusCode::NO_CONTENT)
-}
-
-#[cfg(test)]
-pub mod tests {
-    use super::*;
-
-    /// The parts of a JPEG the check reads: a start, one header with a size, an end.
-    pub fn jpeg(w: u16, h: u16) -> Vec<u8> {
-        let mut b = vec![0xff, 0xd8, 0xff, 0xe0, 0, 4, 1, 1, 0xff, 0xc0, 0, 11, 8];
-        b.extend(h.to_be_bytes());
-        b.extend(w.to_be_bytes());
-        b.extend([1, 0, 0, 0, 0xff, 0xd9]);
-        b
-    }
-
-    #[test]
-    fn only_a_small_jpeg_is_a_photo() {
-        assert!(is_photo(&jpeg(256, 256)));
-        assert!(!is_photo(&jpeg(9000, 9000)));
-        assert!(!is_photo(&jpeg(0, 256)));
-        assert!(!is_photo(b"\x89PNG\r\n\x1a\n"));
-        assert!(!is_photo(b"<svg onload=alert(1)>"));
-        assert!(!is_photo(&jpeg(256, 256)[..12]));
-        let mut big = jpeg(256, 256);
-        big.splice(2..2, std::iter::repeat_n(0xff, PHOTO_MAX_BYTES));
-        assert!(!is_photo(&big));
-    }
 }

@@ -12,6 +12,12 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::{admin, api, live, now_secs, store, App, Config};
 
+/// The parts of a JPEG the check reads: a start, one frame with a size, a scan, an end.
+fn jpeg(w: u8, h: u8) -> Vec<u8> {
+    let frame = [0xff, 0xc0, 0, 8, 8, 0, h, 0, w, 1];
+    [&[0xff, 0xd8][..], &frame, &[0xff, 0xda, 0, 3, 1, 7, 0xff, 0xd9]].concat()
+}
+
 struct Server {
     app: Arc<App>,
     addr: SocketAddr,
@@ -303,15 +309,19 @@ async fn friends_see_a_status() {
     at_sam.next().await;
     set(json!({ "status": "off" })).await;
     let ServerMessage::Friend { friend } = at_sam.any().await else { panic!() };
-    let nothing = Friend { id: maya.me.id.clone(), name: "Maya".into(), ..Friend::default() };
-    assert_eq!(friend, Friend { shows: true, ..nothing });
+    // As if they had left: what they played is the last song now.
+    assert_eq!(friend.last.as_ref().unwrap().track.id, A);
+    let left = Friend { id: maya.me.id.clone(), name: "Maya".into(), ..Friend::default() };
+    assert_eq!(friend, Friend { shows: true, last: friend.last.clone(), ..left });
     at_maya.play(B).await;
     at_maya.quiet_after_me().await;
     at_sam.silent().await;
     assert_eq!(sam.come().await.1[0], friend);
     // Their own app still knows, and so does the next start.
     assert_eq!(set(json!({ "status": "on" })).await.1["note"], "exam week");
-    assert_eq!(shown(at_sam.any().await), is(Status::Idle, "exam week"));
+    let ServerMessage::Friend { friend } = at_sam.any().await else { panic!() };
+    assert_eq!((friend.status, &friend.now), (Status::Idle, &None), "B was never kept");
+    assert_eq!(friend.last.unwrap().track.id, A);
 
     // Gone, but not for a blink of the network.
     at_maya.0.close(None).await.unwrap();
@@ -480,7 +490,7 @@ async fn a_picture_is_seen_by_friends_and_through_the_link() {
         put(vec![0; PHOTO_MAX_BYTES + 1]).await.unwrap().status(),
         StatusCode::PAYLOAD_TOO_LARGE
     );
-    let jpeg = api::tests::jpeg(256, 256);
+    let jpeg = jpeg(200, 200);
     assert_eq!(put(jpeg.clone()).await.unwrap().status(), StatusCode::OK);
     let ServerMessage::Friend { friend } = at_maya.next().await else { panic!() };
     let id = friend.face.photo.unwrap();
@@ -564,6 +574,10 @@ async fn other_devices_and_the_recovery_code() {
     desk.say(ClientMessage::Stopped { forget: false }).await;
     desk.quiet_after_me().await;
     at_maya.quiet().await;
+    // Nor does it by turning private, which drops the last song.
+    desk.say(ClientMessage::Stopped { forget: true }).await;
+    let ServerMessage::Playing { now, last, .. } = at_maya.next().await else { panic!() };
+    assert_eq!((now.unwrap().track.id.as_str(), last), (B, None));
 
     let (_, list) = sam.ask(Method::GET, "/v1/me/devices", Value::Null).await;
     let list: Vec<Device> = serde_json::from_value(list).unwrap();
@@ -574,6 +588,8 @@ async fn other_devices_and_the_recovery_code() {
     assert!(
         matches!(at_phone.next().await, ServerMessage::Bye { reason, .. } if reason == "signed_out")
     );
+    let ServerMessage::Playing { now, last, .. } = at_maya.next().await else { panic!() };
+    assert_eq!((now, last), (None, None), "its song goes with it");
     let mut again = s.sock(&phone).await;
     assert!(
         matches!(again.next().await, ServerMessage::Bye { reason, .. } if reason == "signed_out")
@@ -599,7 +615,7 @@ async fn deleting_a_profile_leaves_no_row_anywhere() {
         a.ask(Method::POST, "/v1/reports", json!({ "id": b.me.id })).await;
     }
     sam.ask(Method::POST, "/v1/blocks", json!({ "id": leo.me.id })).await;
-    store::set_photo(&mut s.app.db(), &sam.me.id, &api::tests::jpeg(9, 9)).unwrap();
+    store::set_photo(&mut s.app.db(), &sam.me.id, &jpeg(9, 9)).unwrap();
     let (mut at_maya, ..) = maya.come().await;
     let (mut at_sam, ..) = sam.come().await;
     assert_eq!(sam.ask(Method::DELETE, "/v1/me", Value::Null).await.0, StatusCode::NO_CONTENT);
@@ -794,10 +810,35 @@ async fn limits_hold_and_other_sites_cannot_read_links() {
     let theirs = ask("9.9.9.9", "https://evil.example", code).await.unwrap();
     assert!(!theirs.headers().contains_key("access-control-allow-origin"));
     let mut last = StatusCode::OK;
-    for _ in 0..60 {
+    for _ in 0..300 {
         last = ask("2001:db8::1", "x", "0000000000".into()).await.unwrap().status();
     }
     assert_eq!(last, StatusCode::NOT_FOUND);
     let next = ask("2001:db8::2", "x", "0000000000".into()).await.unwrap().status();
     assert_eq!(next, StatusCode::TOO_MANY_REQUESTS, "one subscriber has the whole /64");
+}
+
+/// Every song goes to all friends, so one app gone wrong must not flood them. What a title may not
+/// hold is left out of it, and the song still goes.
+#[tokio::test]
+async fn songs_come_in_a_sane_number_and_size() {
+    let s = server().await;
+    let (sam, maya) = (s.person("Sam").await, s.person("Maya").await);
+    maya.befriend(&sam).await;
+    let (mut at_sam, ..) = sam.come().await;
+    let (mut at_maya, ..) = maya.come().await;
+    let title = format!("Low\n\u{202e}{}", "x".repeat(600));
+    at_maya.say(ClientMessage::Song { track: Track { title, ..track(A) } }).await;
+    let ServerMessage::Playing { now, .. } = at_sam.next().await else { panic!() };
+    assert_eq!(now.unwrap().track.title, format!("Low {}", "x".repeat(396)));
+    for i in 0..40 {
+        at_maya.play(&format!("{i:0>11}")).await;
+    }
+    at_maya.quiet_after_me().await;
+    at_sam.say(ClientMessage::Ping).await;
+    let mut heard = 0;
+    while at_sam.next().await != ServerMessage::Pong {
+        heard += 1;
+    }
+    assert_eq!(heard, 29);
 }

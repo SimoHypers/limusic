@@ -6,6 +6,7 @@
 
 use listen_protocol::google_image;
 pub use listen_protocol::Track;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub const VERSION: u32 = 1;
@@ -169,13 +170,21 @@ pub enum ClientMessage {
     Unknown,
 }
 
+/// A list without the entries this reader cannot make out: one of them must not cost all the others.
+fn readable<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {
+    let all = Vec::<serde_json::Value>::deserialize(d)?;
+    Ok(all.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect())
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMessage {
     /// Everything, after `hello`.
     State {
         me: Me,
+        #[serde(deserialize_with = "readable")]
         friends: Vec<Friend>,
+        #[serde(deserialize_with = "readable")]
         items: Vec<Item>,
     },
     Me {
@@ -313,18 +322,52 @@ pub struct Blocked {
     pub name: String,
 }
 
-/// Trimmed, with inner runs of spaces made one, or `None` when it is too long or holds a character
-/// that draws nothing or turns the text around.
+/// Draws nothing, or turns the text around.
+fn hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}'
+            | '\u{200b}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
+            | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
+}
+
+/// Marks one letter can carry. The languages that stack them need up to three; a pile of them runs
+/// over the lines above and below.
+const MARKS: usize = 3;
+
+/// Goes on or under the letter before it, in the scripts such piles are made of.
+fn mark(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36f}' | '\u{483}'..='\u{489}' | '\u{610}'..='\u{61a}'
+        | '\u{64b}'..='\u{65f}' | '\u{6d6}'..='\u{6ed}' | '\u{e31}' | '\u{e34}'..='\u{e3a}'
+        | '\u{e47}'..='\u{e4e}' | '\u{1ab0}'..='\u{1aff}' | '\u{1dc0}'..='\u{1dff}'
+        | '\u{20d0}'..='\u{20ff}' | '\u{fe20}'..='\u{fe2f}')
+}
+
+/// `text` without the marks past [`MARKS`] on one letter.
+fn unpiled(text: &str) -> String {
+    let mut run = 0;
+    let fits = |c: &char| {
+        run = if mark(*c) { run + 1 } else { 0 };
+        run <= MARKS
+    };
+    text.chars().filter(fits).collect()
+}
+
+/// Trimmed, with inner runs of spaces made one, or `None` when it is too long or holds something that
+/// is [`hidden`] or a pile of [`mark`]s.
 fn clean(raw: &str, max: usize) -> Option<String> {
     let text = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    let bad = |c: char| {
-        c.is_control()
-            || matches!(c, '\u{ad}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}'
-                | '\u{200b}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
-                | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
-    };
     let ok = text.chars().count() <= max && text.len() <= 4 * max;
-    (ok && !text.chars().any(bad)).then_some(text)
+    (ok && !text.chars().any(hidden) && unpiled(&text) == text).then_some(text)
+}
+
+/// A title or an artist as it is passed on: somebody else's words, so what [`clean`] refuses is left
+/// out instead, and what is over `max` bytes cut off.
+pub fn clean_words(raw: &str, max: usize) -> String {
+    let words = raw.split(|c: char| c.is_whitespace() || c.is_control());
+    let line = words.filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    let mut text = unpiled(&line.chars().filter(|c| !hidden(*c)).collect::<String>());
+    text.truncate(text.floor_char_boundary(max));
+    text.trim().to_owned()
 }
 
 /// The two joiners pass [`clean`], Persian names and family emoji need them, but not on their own.
@@ -340,6 +383,45 @@ pub fn clean_name(raw: &str) -> Option<String> {
 /// The line next to a status as it is kept. Empty is fine: there is none then.
 pub fn clean_note(raw: &str) -> Option<String> {
     clean(raw, NOTE_MAX).map(|n| if empty(&n) { String::new() } else { n })
+}
+
+/// Whether `b` is a profile picture as the apps make them: one plain JPEG, small enough that drawing it
+/// costs nobody much, with nothing in it but what draws it. No notes of a camera, no second picture,
+/// nothing after its end.
+pub fn is_photo(b: &[u8]) -> bool {
+    if b.len() > PHOTO_MAX_BYTES || !b.starts_with(&[0xff, 0xd8]) {
+        return false;
+    }
+    let (mut i, mut sized) = (2, false);
+    while let Some(&[0xff, marker, hi, lo]) = b.get(i..).and_then(|s| s.first_chunk::<4>()) {
+        let len = usize::from(u16::from_be_bytes([hi, lo]));
+        // Its length counts the two bytes that hold it.
+        let Some(part) = b.get(i + 4..i + 2 + len) else { return false };
+        i += 2 + len;
+        match marker {
+            // JFIF, the colours' profile, and the tables.
+            0xe0 | 0xe2 | 0xdb | 0xc4 | 0xdd => {}
+            // The frame: height and width follow its depth.
+            0xc0 if !sized => {
+                let Some(d) = part.get(1..5) else { return false };
+                let ok =
+                    |a, b| (1..=2 * PHOTO_SIDE).contains(&u32::from(u16::from_be_bytes([a, b])));
+                if !ok(d[0], d[1]) || !ok(d[2], d[3]) {
+                    return false;
+                }
+                sized = true;
+            }
+            // The picture itself: up to the first marker in it that is no restart, which is the end.
+            0xda if sized => {
+                let scan = &b[i..];
+                let marked = |w: &[u8]| w[0] == 0xff && !matches!(w[1], 0 | 0xd0..=0xd7);
+                let end = scan.windows(2).position(marked);
+                return end.is_some_and(|at| scan[at + 1] == 0xd9 && at + 2 == scan.len());
+            }
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// A code as typed or pasted, down to its letters: no spaces, dashes or case, and the letters that
@@ -369,6 +451,13 @@ mod tests {
             serde_json::from_str(r#"{"id":"a","from":"b","kind":"playlist","at":1,"x":2}"#)
                 .unwrap();
         assert_eq!(i.kind, ItemKind::Unknown);
+        let m: ServerMessage = serde_json::from_str(
+            r#"{"type":"state","me":{"id":"a","name":"b"},"items":[],
+                "friends":[{"id":"x","name":7},{"id":"y","name":"Maya"}]}"#,
+        )
+        .unwrap();
+        let ServerMessage::State { friends, .. } = m else { panic!("{m:?}") };
+        assert_eq!(friends.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["y"]);
     }
 
     #[test]
@@ -393,6 +482,57 @@ mod tests {
         assert!(clean_name("علی\u{200c}رضا").is_some());
         assert_eq!(clean_name(&"x".repeat(25)), None);
         assert_eq!(clean_name(&"名".repeat(24)).map(|n| n.chars().count()), Some(24));
+        assert_eq!(clean_name("M\u{300}\u{301}\u{302}\u{303}aya"), None, "a pile of marks");
+        assert!(clean_name("Ng\u{75}\u{31b}\u{303}").is_some());
+    }
+
+    #[test]
+    fn words_of_a_song() {
+        assert_eq!(clean_words("  One\nTwo\u{202e} \u{200b}Three ", 400), "One Two Three");
+        assert_eq!(clean_words(&"名".repeat(200), 400).chars().count(), 133);
+        assert_eq!(clean_words(&format!("a{}", "\u{336}".repeat(9)), 400).chars().count(), 4);
+        assert_eq!(clean_words("\u{200b}\n", 400), "");
+    }
+
+    /// One part of a JPEG: its marker, its length and what is in it.
+    fn part(marker: u8, of: &[u8]) -> Vec<u8> {
+        let mut b = vec![0xff, marker];
+        b.extend((of.len() as u16 + 2).to_be_bytes());
+        b.extend(of);
+        b
+    }
+
+    fn jpeg(w: u16, h: u16, more: &[u8]) -> Vec<u8> {
+        let ([ha, hb], [wa, wb]) = (h.to_be_bytes(), w.to_be_bytes());
+        let parts = [
+            vec![0xff, 0xd8],
+            part(0xe0, b"JFIF"),
+            more.to_vec(),
+            part(0xc0, &[8, ha, hb, wa, wb, 1]),
+            part(0xda, &[1]),
+            vec![1, 0xff, 0, 2, 0xff, 0xd0, 3, 0xff, 0xd9],
+        ];
+        parts.concat()
+    }
+
+    #[test]
+    fn only_a_small_plain_jpeg_is_a_photo() {
+        assert!(is_photo(&jpeg(256, 256, &[])));
+        assert!(is_photo(&jpeg(256, 256, &part(0xe2, b"ICC"))));
+        assert!(!is_photo(&jpeg(9000, 9000, &[])));
+        assert!(!is_photo(&jpeg(0, 256, &[])));
+        assert!(!is_photo(&jpeg(256, 256, &part(0xe1, b"Exif"))), "where it was taken");
+        assert!(!is_photo(&jpeg(256, 256, &part(0xfe, b"a note"))));
+        assert!(!is_photo(&jpeg(256, 256, &part(0xc2, &[8, 1, 0, 1, 0, 1]))), "progressive");
+        assert!(!is_photo(b"\x89PNG\r\n\x1a\n"));
+        assert!(!is_photo(b"<svg onload=alert(1)>"));
+        let whole = jpeg(256, 256, &[]);
+        for n in 0..whole.len() {
+            assert!(!is_photo(&whole[..n]), "cut at {n}");
+        }
+        assert!(!is_photo(&[&whole[..], b"PK"].concat()), "something behind it");
+        assert!(!is_photo(&[&whole[..], &whole].concat()), "a second one behind it");
+        assert!(!is_photo(&jpeg(256, 256, &part(0xe2, &[0; PHOTO_MAX_BYTES]))));
     }
 
     #[test]
