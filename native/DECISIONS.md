@@ -3899,3 +3899,12 @@ is enough for it; a song everyone sings from start to end stays on the near side
 **Layouts:** all that `LyricsView` draws (D186): the side panel, the now playing view, theater, the mini player, the editor's preview,
 the review page. The line under the cover shows one line at a time and stays beside its cover.
 **Binds:** a new lyrics source that names singers fills `LyricLine::agent` through `Agents`. Where a line sits is `voices::Side`.
+
+### D211. The task that renews the sign-in never waits for a renewal (2026-12-30)
+A keep-alive turned down after a night of sleep waited 90 s for a renewal that only its own task could do, and a page opened meanwhile
+said the session had expired.
+**Decision:** `renew_session` (`crates/core/src/boot.rs`) only renews and saves rotated cookies. The keep-alive is a task of its own and is
+renewed like any other request. `docs/SIGN-IN-SESSIONS.md` has the order of events after waking up.
+- **Half-hourly is a `sleep`, not an `interval`:** Windows' clock counts the time asleep, and an interval sends everything it missed at once.
+**Binds:** a request made in that loop goes through `innertube::without_healing`. Anything on a timer that asks a server sleeps between
+requests.

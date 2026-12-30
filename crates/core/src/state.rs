@@ -588,6 +588,9 @@ struct QueueState {
     /// during the walk used to stop it for good, leaving a shuffled 4,000-track playlist playing
     /// out of its first page or two (issue #316).
     epoch: u64,
+    /// How often [`AppState::play_tracks`] was asked. It can wait for a shuffle's first song before
+    /// it replaces the queue, and by then only the last one asked may ([`AppState::opener`]).
+    asked: u64,
     /// The ids a playlist `/next` has already paired in queue `.0`, so a playlist played in order
     /// asks once per window, not once per track (`refresh_playlist_twins`, #542).
     paired: (u64, HashSet<String>),
@@ -2114,15 +2117,21 @@ impl AppState {
         // queues (issue #117: off by default, so an album opened while shuffle is on plays in
         // order).
         let (before, keep_shuffled) = {
-            let q = self.queue.lock().await;
-            (q.epoch, shuffle || (sticky && q.shuffle_orig.is_some()))
+            let mut q = self.queue.lock().await;
+            q.asked += 1;
+            ((q.epoch, q.asked), shuffle || (sticky && q.shuffle_orig.is_some()))
         };
         let opener = match &rest {
             Some(rest) if keep_shuffled && start.is_none() => {
                 let song = self.opener(rest).await;
-                if self.queue.lock().await.epoch != before {
-                    return; // something else was played while it was fetched
+                if self.lt.is_guest().await {
+                    return; // joined a room while it was fetched
                 }
+                let q = self.queue.lock().await;
+                if (q.epoch, q.asked) != before {
+                    return; // something else was played, or asked for, while it was fetched
+                }
+                drop(q);
                 song
             }
             _ => None,
@@ -9362,6 +9371,52 @@ mod tests {
             queued: by.is_some(),
             queued_by: by.map(Into::into),
             ..Default::default()
+        }
+    }
+
+    /// A shuffle waits for its first song before it touches the queue. What was asked for last
+    /// plays, whichever song comes in first.
+    #[tokio::test]
+    async fn the_last_thing_asked_for_plays_while_a_shuffle_waits() {
+        use crate::boot::tests::{app_state, Server};
+        const SOON: std::time::Duration = std::time::Duration::from_secs(5);
+        const TOKEN: &str = "4qmFsgKHARIkVkxQTDVkRHg2ODFUNGJSN1pGMUl1V3pPdjFvbWxSYkU3UGlKGjplaDVRVkRwRFIyTnBSVVJCTTFGVlJrWlNWVlV3VWxWRmVFNXJSa1JSZWtXU0FRTUl1Z1R3QVFBJTNEmgIiUEw1ZER4NjgxVDRiUjdaRjFJdVd6T3Yxb21sUmJFN1BpSg%3D%3D";
+        for meanwhile in ["older answer first", "newer answer first", "a song", "a room"] {
+            let server = Server::start().await;
+            let st = app_state(server.client());
+            // A file that is gone: what plays never gets as far as asking YouTube for a stream.
+            let gone = || song("LOCAL:/nowhere/a.mp3", None);
+            let shuffle = |list: &str| {
+                let (st, id) = (st.clone(), Some(list.to_owned()));
+                // So long that the first song is all but surely not on the page that is here.
+                let rest = Some(super::Rest { token: TOKEN.into(), total: 1 << 40 });
+                tokio::spawn(async move {
+                    st.play_tracks(vec![gone()], None, id, None, true, rest, None).await
+                })
+            };
+            let mut waiting = vec![(shuffle("A"), server.next(SOON).await.expect("A's song"))];
+            let plays = match meanwhile {
+                "a song" => {
+                    st.play_song(gone()).await;
+                    None
+                }
+                "a room" => {
+                    st.lt.be_a_guest().await;
+                    None
+                }
+                _ => {
+                    waiting.push((shuffle("B"), server.next(SOON).await.expect("B's song")));
+                    Some("B")
+                }
+            };
+            if meanwhile == "newer answer first" {
+                waiting.reverse();
+            }
+            for (asked, request) in waiting {
+                request.answer(200, "{}").await;
+                asked.await.unwrap();
+            }
+            assert_eq!(st.queue.lock().await.source_id.as_deref(), plays, "{meanwhile}");
         }
     }
 

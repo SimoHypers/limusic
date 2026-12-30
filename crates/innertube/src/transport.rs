@@ -299,9 +299,9 @@ impl InnerTube {
         })
     }
 
-    /// Point `post` somewhere else (a local test server).
-    #[cfg(test)]
-    pub(crate) fn set_base_url(&mut self, url: &str) {
+    /// Point `post` somewhere else: a local test server, here and in the engine's tests.
+    #[doc(hidden)]
+    pub fn set_base_url(&mut self, url: &str) {
         self.base_url = url.to_owned();
     }
 

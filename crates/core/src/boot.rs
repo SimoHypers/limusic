@@ -333,51 +333,10 @@ impl Engine {
             });
         }
 
-        // Keep the login alive by itself (#165 / KI-2). Two signals from the transport:
-        // `cookie_changed` when a response rotated `__Secure-*SIDTS` (persist it, or the next
-        // launch starts from a dead snapshot again), and `session_rejected` when YouTube turned
-        // the session down (re-mint it through the front-end's `heal_session`, instead of leaving
-        // the user with a "sign in again" they have to act on).
-        {
-            let st = app_state.clone();
-            let rejected = st.it.session_rejected();
-            let rotated = st.it.cookie_changed();
-            rt::spawn(async move {
-                // Ask once, up front, rather than waiting for whatever the UI happens to request
-                // first: the app can start straight to the tray, with nothing on screen to run into
-                // the dead session and report it. One request, and the 401 it may come back with
-                // goes down the same healing path as any other.
-                if st.it.is_logged_in() {
-                    if let Some(client) = st.clients.get(innertube::METADATA_CLIENT) {
-                        // No heal-waiting for it: this runs *before* the loop below, so there is
-                        // nobody to answer a wait yet, and a dead session would stall the healer's
-                        // own startup for the whole timeout. Its 401 raises the flag instead, and
-                        // the loop picks that up on entry.
-                        let _ = innertube::without_healing(st.it.account_menu(client)).await;
-                    }
-                }
-                // Google rolls its short-lived tokens on the requests the app makes, so an idle
-                // night leaves the jar to expire on its own. Half-hourly is well inside the window
-                // and costs one request.
-                let mut keepalive = tokio::time::interval(Duration::from_secs(30 * 60));
-                keepalive.tick().await; // the first tick is immediate; the ping above covered it
-                loop {
-                    tokio::select! {
-                        _ = rejected.notified() => {
-                            // The guard is what parked requests are watching: while it lives they
-                            // keep waiting however long this takes, and dropping it releases them
-                            // whether or not anything was re-minted. They retry either way, so the
-                            // ones that really are dead can say so instead of holding a spinner
-                            // until the timeout.
-                            let _heal = st.it.begin_heal();
-                            innertube::without_healing(st.app.heal_session(st.clone())).await;
-                        }
-                        _ = rotated.notified() => st.persist_rotated_cookie(),
-                        _ = keepalive.tick() => st.keep_session_alive().await,
-                    }
-                }
-            });
-        }
+        // Keep the login alive by itself (#165 / KI-2). Two tasks: a refused keep-alive waits for a
+        // renewal like any other request, so it must not hold up the task that renews.
+        rt::spawn(renew_session(app_state.clone()));
+        rt::spawn(keep_session_alive(app_state.clone()));
 
         // Pump mpv events → UI events + queue advance. context/11 events, context/14 §TrackEnded.
         spawn_event_pump(app_state, events);
@@ -420,6 +379,54 @@ impl Engine {
                 cipher.teardown_if_idle(Duration::from_secs(600)).await;
             }
         });
+    }
+}
+
+/// Answer the transport's two signals: `cookie_changed` when a response rotated `__Secure-*SIDTS`
+/// (persist it, or the next launch starts from a dead snapshot again), and `session_rejected` when
+/// YouTube turned the session down (re-mint it through the front-end's `heal_session`, instead of
+/// leaving the user with a "sign in again" they have to act on).
+///
+/// Nothing in this loop may wait for a heal: it is the only one that runs them.
+async fn renew_session(st: Arc<AppState>) {
+    let rejected = st.it.session_rejected();
+    let rotated = st.it.cookie_changed();
+    // Ask once, up front, rather than waiting for whatever the UI happens to request first: the
+    // app can start straight to the tray, with nothing on screen to run into the dead session and
+    // report it. One request, and the 401 it may come back with goes down the same healing path as
+    // any other.
+    if st.it.is_logged_in() {
+        if let Some(client) = st.clients.get(innertube::METADATA_CLIENT) {
+            // No heal-waiting for it: this runs *before* the loop below, so there is nobody to
+            // answer a wait yet, and a dead session would stall the healer's own startup for the
+            // whole timeout. Its 401 raises the flag instead, and the loop picks that up on entry.
+            let _ = innertube::without_healing(st.it.account_menu(client)).await;
+        }
+    }
+    loop {
+        tokio::select! {
+            _ = rejected.notified() => {
+                // The guard is what parked requests are watching: while it lives they keep waiting
+                // however long this takes, and dropping it releases them whether or not anything
+                // was re-minted. They retry either way, so the ones that really are dead can say
+                // so instead of holding a spinner until the timeout.
+                let _heal = st.it.begin_heal();
+                innertube::without_healing(st.app.heal_session(st.clone())).await;
+            }
+            _ = rotated.notified() => st.persist_rotated_cookie(),
+        }
+    }
+}
+
+/// Google rolls its short-lived tokens on the requests the app makes, so an idle night leaves the
+/// jar to expire on its own. Half-hourly is well inside the window and costs one request.
+///
+/// A sleep and not an interval: Windows' clock counts the time the computer slept, and an interval
+/// would send every keep-alive of the night at once on waking.
+async fn keep_session_alive(st: Arc<AppState>) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(30 * 60)).await;
+        st.keep_session_alive().await;
     }
 }
 
@@ -551,9 +558,122 @@ fn spawn_event_pump(state: Arc<AppState>, mut events: UnboundedReceiver<PlayerEv
 }
 
 #[cfg(test)]
-mod tests {
-    use super::PositionThrottle;
-    use std::time::{Duration, Instant};
+pub(crate) mod tests {
+    use super::*;
+    use std::time::Instant;
+    use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
+    use tokio::net::{TcpListener, TcpStream};
+
+    /// YouTube on localhost, for tests that decide which request is answered when.
+    pub(crate) struct Server(TcpListener);
+
+    pub(crate) struct Request {
+        stream: BufReader<TcpStream>,
+        pub head: String,
+    }
+
+    impl Server {
+        pub async fn start() -> Self {
+            Server(TcpListener::bind("127.0.0.1:0").await.unwrap())
+        }
+
+        /// A transport signed in as `SAPISID=a`, asking this server.
+        pub fn client(&self) -> InnerTube {
+            let session = Session { cookie: Some("SAPISID=a".into()), ..Default::default() };
+            let mut it = InnerTube::new(session, None).unwrap();
+            it.set_base_url(&format!("http://{}/", self.0.local_addr().unwrap()));
+            it
+        }
+
+        /// The next request, `None` when none comes within `wait`.
+        pub async fn next(&self, wait: Duration) -> Option<Request> {
+            let (stream, _) = tokio::time::timeout(wait, self.0.accept()).await.ok()?.unwrap();
+            let mut stream = BufReader::new(stream);
+            let mut head = String::new();
+            while !head.ends_with("\r\n\r\n") {
+                assert_ne!(stream.read_line(&mut head).await.unwrap(), 0, "cut off: {head}");
+            }
+            let len = head.lines().find_map(|l| l.strip_prefix("content-length: ")).unwrap_or("0");
+            let mut body = vec![0; len.parse().unwrap()];
+            stream.read_exact(&mut body).await.unwrap();
+            Some(Request { stream, head })
+        }
+    }
+
+    impl Request {
+        pub async fn answer(mut self, status: u16, body: &str) {
+            let len = body.len();
+            let reply = format!(
+                "HTTP/1.1 {status} X\r\ncontent-length: {len}\r\nconnection: close\r\n\r\n{body}"
+            );
+            self.stream.write_all(reply.as_bytes()).await.unwrap();
+        }
+    }
+
+    /// A window that shows nothing and renews the sign-in at once.
+    pub(crate) struct NoWindow;
+
+    impl crate::host::Frontend for NoWindow {
+        fn emit_json(&self, _event: &str, _json: String) {}
+        fn heal_session(&self, state: Arc<AppState>) -> crate::host::BoxFuture {
+            Box::pin(async move { state.it.set_cookie(Some("SAPISID=a; PREF=renewed".into())) })
+        }
+    }
+
+    /// The app's state around `it`, its loops not running. Its orchestrator is not on `it`: only
+    /// play local files.
+    pub(crate) fn app_state(it: InnerTube) -> Arc<AppState> {
+        let app = App::new(NoWindow);
+        let dir = std::env::temp_dir().join("limusic-core-tests");
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Arc::new(Db::open(Path::new(":memory:")).unwrap());
+        Arc::new(AppState::new(
+            it,
+            Clients::bundled(),
+            Player::new(&dir.to_string_lossy()).unwrap(),
+            db.clone(),
+            app.clone(),
+            Arc::new(crate::orchestrator::tests::orchestrator()),
+            listentogether::LtSession::new(app.clone(), String::new(), false, false).0,
+            devicelink::LinkSession::new(app.clone(), db).0,
+            dir.clone(),
+            dir,
+            None,
+            None,
+            lastfm::spawn(app, None, None, Default::default()),
+        ))
+    }
+
+    /// The computer slept for a night and the sign-in died meanwhile. One keep-alive goes out, and
+    /// what it is refused with is renewed at once: it used to wait 90 s for its own task.
+    #[tokio::test]
+    async fn after_a_night_one_keep_alive_goes_out_and_is_renewed_at_once() {
+        const SOON: Duration = Duration::from_secs(5);
+        let menu = include_str!("../../innertube/tests/fixtures/account_menu_single.json");
+        let server = Server::start().await;
+        let st = app_state(server.client());
+        let account = crate::db::account_key("SAPISID=a").unwrap();
+        st.db.set_setting("active_account", &account);
+        tokio::spawn(renew_session(st.clone()));
+        tokio::spawn(keep_session_alive(st.clone()));
+        server.next(SOON).await.expect("asks once on startup").answer(200, menu).await;
+        assert!(server.next(Duration::from_millis(200)).await.is_none(), "not due yet");
+
+        // What waking up is on Windows: the clock moved on by the whole night.
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(8 * 60 * 60)).await;
+        tokio::time::resume();
+
+        let ping = server.next(SOON).await.expect("a keep-alive is due");
+        assert!(ping.head.contains("account/account_menu"), "{}", ping.head);
+        ping.answer(401, "{}").await;
+        let again = server.next(SOON).await.expect("the refusal is renewed at once");
+        assert!(again.head.contains("PREF=renewed"), "{}", again.head);
+        again.answer(200, menu).await;
+        assert!(server.next(Duration::from_millis(500)).await.is_none(), "one for the whole night");
+        let kept = st.db.get_setting("session_cookie");
+        assert_eq!(kept.as_deref(), Some("SAPISID=a; PREF=renewed"), "and it is saved");
+    }
 
     #[test]
     fn steady_playback_throttles_to_250ms() {
