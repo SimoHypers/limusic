@@ -1,0 +1,77 @@
+[
+  {
+    "videoID": "QmYNc7phpbM",
+    "segments": [
+      {
+        "category": "music_offtopic",
+        "actionType": "skip",
+        "segment": [
+          3286.65,
+          3342
+        ],
+        "UUID": "b2ba132a",
+        "videoDuration": 7367.441,
+        "locked": 0,
+        "votes": 0,
+        "description": ""
+      },
+      {
+        "category": "music_offtopic",
+        "actionType": "skip",
+        "segment": [
+          7355.821,
+          7367.441
+        ],
+        "UUID": "343c3f46",
+        "videoDuration": 7367.441,
+        "locked": 0,
+        "votes": 0,
+        "description": ""
+      }
+    ]
+  },
+  {
+    "videoID": "sOnqjkJTMaA",
+    "segments": [
+      {
+        "category": "music_offtopic",
+        "actionType": "skip",
+        "segment": [
+          0,
+          253.179
+        ],
+        "UUID": "32f20fa2",
+        "videoDuration": 821.901,
+        "locked": 1,
+        "votes": 11,
+        "description": ""
+      },
+      {
+        "category": "music_offtopic",
+        "actionType": "skip",
+        "segment": [
+          481.784,
+          508.178
+        ],
+        "UUID": "4db7a941",
+        "videoDuration": 821.901,
+        "locked": 1,
+        "votes": 9,
+        "description": ""
+      },
+      {
+        "category": "music_offtopic",
+        "actionType": "skip",
+        "segment": [
+          650.331,
+          726.469
+        ],
+        "UUID": "380445a1",
+        "videoDuration": 821.901,
+        "locked": 1,
+        "votes": 6,
+        "description": ""
+      }
+    ]
+  }
+]

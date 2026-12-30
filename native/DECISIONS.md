@@ -881,6 +881,7 @@ app that keeps growing loses its reason to exist. After D51 a real session still
 **Binds:** every cache has a bound and a way to let go, and says both in a comment. A feature that
 holds memory (a list, a player, a bake, a texture) is measured before it merges: the peak while used
 and the level a minute after. A video may go above the budget only while it plays.
+
 ### D53. Dates and hours read in the app's language through chrono's locale tables (2026-12-09, maintainer)
 **Decision:** a date or an hour shown in words goes through chrono's `format_localized` (feature
 `unstable-locales`: glibc's tables, compiled in by `pure-rust-locales`) with the locale mapped from
@@ -1514,6 +1515,7 @@ that searches in place. The web's bar showed both integrations to everyone and s
 palette can host.
 **Binds:** a new integration in the bar shows only while it is on, as `topbar::Status`; a new way to
 open something by link goes through `palette::link_of`, not a dialog of its own.
+
 ### D78. Memory, second pass: Vulkan alone, a smaller cover cache, a video let go in seconds (2026-12-13, maintainer)
 The vendored wgpu layer is `vendor/gpui-fast-wgpu` since D81 (2026-12-14).
 **Decision:** four changes. GPUI's wgpu layer is vendored (`vendor/gpui-pre-wgpu`, edits marked
@@ -1842,6 +1844,7 @@ not a Settings tab.
 - Moving a word never shrinks or deletes another one; a new timing rule that would goes back to
   the maintainer.
 - The review page, when built, is a page of its own beside `Page::Team`, reached the same way.
+
 ### D92. On Wayland the mini player is a fixed-size floating window, through a vendored GPUI Linux backend (2026-12-16, maintainer)
 **Decision:** D54's layer surface is gone: on Wayland the mini player is a plain window, as on X11
 and GNOME. GPUI's Linux backend is vendored (`vendor/gpui-fast-linux`, edits marked `LIMUSIC`) so
@@ -1860,6 +1863,7 @@ No GPUI release (0.1.15 to 0.1.23) can ask for a fixed size or move a layer surf
 the wgpu layer (D78). A small window that should float on a tiling compositor (picture-in-picture)
 is opened with `is_resizable: false`. A layer surface is for what stays put: it cannot be dragged
 smoothly on Hyprland.
+
 ### D93. The review page is a split, decisions wait five seconds, and a fix is approved from the editor (2026-12-16, maintainer's brief)
 **Decision:** `Page::Review`, reached from Settings › Contributing (a card with the waiting count)
 like `Page::Team`. From 860 px of content the queue (320 px) and the open submission share the
@@ -3908,6 +3912,7 @@ renewed like any other request. `docs/SIGN-IN-SESSIONS.md` has the order of even
 - **Half-hourly is a `sleep`, not an `interval`:** Windows' clock counts the time asleep, and an interval sends everything it missed at once.
 **Binds:** a request made in that loop goes through `innertube::without_healing`. Anything on a timer that asks a server sleeps between
 requests.
+
 ### D208. A track's loudness is the absolute one, never YouTube's `loudnessDb` (2026-12-30)
 **Decision:** "Same volume for every song" reads the loudness in LUFS (`trackAbsoluteLoudnessLkfs` of the format that plays, else
 `perceptualLoudnessDb`), and `PlaybackData::loudness_db` is that over -7 LUFS, whichever client answered. The target stays -7 LUFS, YouTube
@@ -3919,6 +3924,7 @@ Music's own, and the lift at most 3 dB with the limiter behind it.
 - **Now:** a song at -2 LUFS goes down 5 dB (was up 2), one at -7 is left alone (was up 3), one at -15 goes up 3 (as before).
 - **rustypipe** hands on only the raw value. It asks as IOS or TV, so it still counts from -14.
 **Binds:** nothing reads `loudnessDb` of a client without its reference. A change of target is a change of `loudness_gain` alone.
+
 ### D210. A list is one tab stop with a cursor in it, and a playlist's page is the first (2026-12-30)
 The app could not be used without a mouse: rows and their menus took no focus. The Tauri app made every row a tab stop
 (`tabindex="0"`), so what came after a list was as many presses away as it had songs.
@@ -3936,3 +3942,26 @@ what it holds. The rule for all of it (order, ring, keys, menus, where focus ret
   Alt+Left) were dead until a click.
 **Why one page:** the look of the ring and the feel are the maintainer's call, and the other lists follow it.
 **Binds:** a list that takes the keyboard uses `rows::Cursor`, never a focus handle on a row or a key listener of its own.
+
+### D209. Parts of a music video that are not music are skipped from SponsorBlock's marks, off by default (2026-12-30, maintainer's call)
+**Decision:** a switch in Settings, Playback jumps over the talk, scenes and credits in a music video, where SponsorBlock's listeners marked
+them. The earlier no to SponsorBlock stands for everything else it marks.
+- **Music videos only:** the row's `is_video`, which `/player`'s `musicVideoType` settles before it plays, and not an episode, an upload, a
+  file or a broadcast. Whether the picture shows does not matter: the talk is in the sound.
+- **Only `music_offtopic`, only read.** No other category, no votes, no submissions, no counting of skips.
+- **What is sent** is the first five characters of the SHA-256 of the video's id, the service's own private way, and the answer is searched
+  here. One request per video and run, sent when the video is lined up or starts, three seconds at most, never waited for. In a private session
+  none (D202).
+- **Once per play.** Going into a part by hand plays it, Previous included: were the intro skipped again, a second Previous would never reach
+  the track before. A new play, each round of repeat one too, skips again.
+- **A part that runs to the end** stops half a second before it, so the track ends by itself: gapless, crossfade, repeat, the sleep timer and
+  autoplay need to know nothing.
+- **A fade into a video goes on over the skip** (`Player::seek_on`); a seek by hand still cuts it.
+- **In a Listen Together room the host skips and the room follows**, as with any seek of the host's: the host is the room's clock, and one who
+  skipped alone would leave it. A guest never does. Linked devices hear of it the same way.
+- **Marks that do not fit are left alone:** made on a cut more than two seconds longer or shorter, or leaving under 30 seconds of music.
+- **Jumped time is not heard:** a play counts after 30 seconds of the music.
+**Licence:** the data is CC BY-NC-SA 4.0 and asks for credit, which the setting's text gives with name and address. Limusic is free; anything
+sold with it would need the service's permission first.
+**Binds:** what decides is `limusic_core::offtopic`, tested without a player; `AppState::skip_offtopic` only moves it. A seek by the listener
+goes through `user_seek`, which is how it knows one.

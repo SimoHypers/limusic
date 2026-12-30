@@ -171,6 +171,8 @@ pub struct AppState {
     listen: std::sync::Mutex<Listen>,
     /// The current play's watch time (#764). See [`crate::watchtime`].
     watch: std::sync::Mutex<Watch>,
+    /// The parts of a music video that are not music. See [`Self::skip_offtopic`].
+    pub(crate) offtopic: std::sync::Mutex<crate::offtopic::Skips>,
     /// Mirror of mpv's pause flag (set in `media_set_playing`). Position ticks must consult this
     /// instead of assuming "playing" — mpv fires `time-pos` on seeks while paused too.
     is_playing: AtomicBool,
@@ -1088,6 +1090,7 @@ impl AppState {
             history_pinged: AtomicBool::new(false),
             listen: std::sync::Mutex::default(),
             watch: std::sync::Mutex::new(Watch::new(String::new(), std::time::Instant::now())),
+            offtopic: Default::default(),
             is_playing: AtomicBool::new(false),
             auto_pause_enabled: AtomicBool::new(false),
             external_audio: AtomicBool::new(false),
@@ -3750,6 +3753,8 @@ impl AppState {
             );
             // Resolved now, minutes early, so the picture is there the moment the track starts.
             self.attach_video(&qi.video_id, qi.is_video, &url);
+            // As early, so that a video that opens on talk opens on the music.
+            crate::offtopic::ask(self, qi, data.live);
         }
         tracing::debug!(index = next_idx, "gapless lookahead primed");
     }
@@ -4674,6 +4679,7 @@ impl AppState {
         // on the user's public profile. Pressing play runs `start_current`, which lands here again.
         if stream_client != "restored" {
             self.lastfm.set_track(item);
+            crate::offtopic::playing(self, item, live);
         }
         // New track ⇒ let the next position tick through immediately instead of waiting out the
         // ~1s throttle, so a restored seek position (and the play-state self-heal) lands at once.
@@ -5343,6 +5349,7 @@ impl AppState {
                 }
             }
         }
+        self.skip_offtopic(pos).await;
         // Latched: nothing below can fire again for this play, so don't queue up behind the
         // queue mutex on every tick just to be told so. See `AppState::history_pinged`.
         if self.history_pinged.load(Ordering::Relaxed) {
@@ -5350,10 +5357,12 @@ impl AppState {
         }
         let crossed = {
             let mut q = self.queue.lock().await;
+            // What was jumped over was not heard: the music alone counts.
+            let skipped = self.offtopic.lock().unwrap().skipped();
             // `swap` and not a store: the early-return above reads the flag outside the lock,
             // so the latch has to be the thing that decides, not the read. Latches even if the
             // ping below is missing or fails, so it is never retried.
-            if pos >= history_threshold(q.duration)
+            if pos - skipped >= history_threshold(q.duration - skipped)
                 && !self.history_pinged.swap(true, Ordering::Relaxed)
             {
                 // Taken, not cloned: a tracking block is good for one play, so a Repeat One loop
@@ -5401,6 +5410,45 @@ impl AppState {
             return;
         };
         crate::rt::spawn(async move { me.register_play(&video_id, ping, &cpn).await });
+    }
+
+    /// Playback runs into a part of a music video that is not music ([`crate::offtopic`]): on past
+    /// it, once. Like the listener's own seek to whoever follows this player, a room it hosts and
+    /// linked devices. A guest's timeline is the host's, so a guest never does.
+    async fn skip_offtopic(&self, pos: f64) {
+        let due = self.offtopic.lock().unwrap().due(pos);
+        // The lyric editor and /review need the whole song, talk included.
+        let held = self.crossfade_hold.load(Ordering::Relaxed);
+        if !due || held || !self.is_playing.load(Ordering::Relaxed) || self.lt.is_guest().await {
+            return;
+        }
+        // mpv's own word for where it is: this tick can be the file's before.
+        let Some(now) = self.player.clock() else { return };
+        let to = {
+            let q = self.queue.lock().await;
+            // The queue has left the file that still plays.
+            let Some(item) = q.items.get(q.current).filter(|_| !self.current_loading()) else {
+                return;
+            };
+            let secs = if q.duration > 0.0 { q.duration } else { row_secs(item) };
+            self.offtopic.lock().unwrap().skip(&item.video_id, now, secs)
+        };
+        let Some(to) = to else { return };
+        tracing::info!(from = now, to, "skipping a part that is not music");
+        if let Err(e) = self.player.seek_on(to) {
+            tracing::warn!(error = %e, "could not skip it");
+            return;
+        }
+        self.latest_position.store(to.to_bits(), Ordering::SeqCst);
+        self.announce_seek(to).await;
+    }
+
+    /// The switch in Settings, for the track already playing.
+    pub async fn offtopic_changed(&self) {
+        let live = self.queue.lock().await.live;
+        if let Some(item) = self.current_item().await.filter(|_| !self.player.is_idle()) {
+            crate::offtopic::playing(self, &item, live);
+        }
     }
 
     /// Register a play in watch history, then report its watch time from here on (#764).
@@ -6024,6 +6072,7 @@ impl AppState {
     fn new_play(&self, q: &mut QueueState) {
         q.cpn = innertube::generate_cpn();
         self.history_pinged.store(false, Ordering::Relaxed);
+        self.offtopic.lock().unwrap().new_play();
         self.end_listen();
         let now = std::time::Instant::now();
         let old =
@@ -6540,13 +6589,19 @@ impl AppState {
             }
             return Ok(());
         }
+        self.offtopic.lock().unwrap().went_to(position);
         self.player.seek(position).map_err(|e| e.to_string())?;
+        self.announce_seek(position).await;
+        Ok(())
+    }
+
+    /// Tell who follows this player, linked devices and a room it hosts, that it moved.
+    async fn announce_seek(&self, position: f64) {
         let p = Playback::at(PlaybackKind::Seek, (position * 1000.0) as i64);
         self.link.publish(p.clone());
         if self.lt.is_host().await {
             self.lt.broadcast_playback(p).await;
         }
-        Ok(())
     }
 
     /// The shuffle button: off, shuffle, dynamic shuffle, off again. Dynamic is skipped where the
