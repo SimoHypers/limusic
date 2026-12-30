@@ -21,6 +21,7 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::popover::Popover;
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
 use innertube::BrowseItem;
+use limusic_core::friends::ItemKind;
 use limusic_core::limusic::Note;
 use limusic_core::state::AppState;
 
@@ -30,7 +31,7 @@ use super::stats::Dates;
 use super::tracks::Hi;
 use super::updates::{self, Updates};
 use super::widgets::{button, ghost, icon, placeholder, thumb};
-use super::{cards, covers, motion, nav};
+use super::{cards, covers, friends, motion, nav};
 use crate::i18n::{t, tf};
 use crate::theme;
 use crate::update::Update;
@@ -102,6 +103,8 @@ pub(super) struct Bell {
     /// The reviewers' notes cleared from the card. The service keeps them, so they are hidden
     /// here as they arrive; an id the service no longer lists is forgotten.
     hidden: Vec<i64>,
+    /// Songs from friends cleared from the card: they still wait under the title bar.
+    kept: Vec<String>,
     /// When the card last opened: its rows fade in one after another from there.
     opened: Option<Instant>,
     /// Notices on their way off the card, each with when its fade starts.
@@ -126,8 +129,15 @@ fn path() -> std::path::PathBuf {
     crate::data_dir().join("native-notifications.json")
 }
 
-type Loaded =
-    (Vec<Item>, i64, Option<String>, HashMap<String, Vec<String>>, HashMap<String, i64>, Vec<i64>);
+type Loaded = (
+    Vec<Item>,
+    i64,
+    Option<String>,
+    HashMap<String, Vec<String>>,
+    HashMap<String, i64>,
+    Vec<i64>,
+    Vec<String>,
+);
 
 fn load() -> Loaded {
     let v: serde_json::Value = std::fs::read(path())
@@ -162,7 +172,8 @@ fn load() -> Loaded {
     let update_seen = v["update_seen"].as_str().map(str::to_owned);
     let views = serde_json::from_value(v["views"].clone()).unwrap_or_default();
     let hidden = serde_json::from_value(v["hidden"].clone()).unwrap_or_default();
-    (items, v["read_at"].as_i64().unwrap_or(0), update_seen, seen, views, hidden)
+    let kept = serde_json::from_value(v["kept"].clone()).unwrap_or_default();
+    (items, v["read_at"].as_i64().unwrap_or(0), update_seen, seen, views, hidden, kept)
 }
 
 impl Bell {
@@ -193,6 +204,7 @@ impl Bell {
             "seen": self.seen,
             "views": self.views,
             "hidden": self.hidden,
+            "kept": self.kept,
         });
         let tmp = path().with_extension("json.tmp");
         let written = serde_json::to_vec(&json)
@@ -231,6 +243,7 @@ impl Bell {
     /// an action, and the banner keeps its own ✕.
     fn dismiss(&mut self, key: &str) {
         self.items.retain(|i| i.key() != key);
+        self.kept.extend(key.strip_prefix("f:").map(str::to_owned));
         if let Some(id) = key.strip_prefix("n:").and_then(|id| id.parse().ok()) {
             self.notes.retain(|n| n.id != id);
             self.hidden.push(id);
@@ -280,7 +293,9 @@ fn failing(cx: &App) -> Option<String> {
 const BACKUP_KEY: &str = "b:backup";
 
 pub(super) fn init(state: &AppState, library: &Entity<crate::model::Library>, cx: &mut App) {
-    let (mut items, read_at, update_seen, seen, views, hidden) = load();
+    let (mut items, read_at, update_seen, seen, views, hidden, mut kept) = load();
+    // Nothing waits longer than two weeks: the newest ids are all that can still matter.
+    kept.drain(..kept.len().saturating_sub(200));
     // An update just installed says so once, with its notes a click away. A first launch has
     // nothing to compare with.
     let version = env!("CARGO_PKG_VERSION");
@@ -306,6 +321,7 @@ pub(super) fn init(state: &AppState, library: &Entity<crate::model::Library>, cx
         seen,
         views,
         hidden,
+        kept,
         opened: None,
         going: Vec::new(),
         due: false,
@@ -546,11 +562,17 @@ fn set_open(open: Option<&'static str>, cx: &mut App) {
         return;
     }
     let mut seen_note = None;
+    let sent = theirs(cx).into_iter().filter(|(_, new)| *new).map(|(i, _)| format!("f:{}", i.id));
+    let sent: Vec<String> = sent.collect();
+    if open.is_some() {
+        nav::state(cx).friends.mark_seen();
+    }
     bell.update(cx, |b, cx| {
         b.open = open;
         if open.is_some() {
             b.opened = Some(Instant::now());
             b.lit = b.unread(up.as_ref());
+            b.lit.extend(sent);
             if failed.is_some() && b.backup_seen != failed {
                 b.lit.push(BACKUP_KEY.into());
             }
@@ -609,14 +631,18 @@ fn leave(keys: Vec<String>, all: bool, cx: &mut App) {
     });
     let wait = last.saturating_duration_since(start) + motion::fast(cx);
     let keys: Vec<String> = bell.read(cx).going.iter().map(|(k, _)| k.clone()).collect();
+    // What is done with once read. A song somebody sent still waits under the title bar.
+    let done = theirs(cx).into_iter().filter(|(i, _)| i.kind != ItemKind::Song);
+    let done: Vec<String> =
+        done.filter(|(i, _)| keys.contains(&format!("f:{}", i.id))).map(|(i, _)| i.id).collect();
     cx.spawn(async move |cx| {
         cx.background_executor().timer(wait).await;
         cx.update(|cx| {
+            friends::dismiss(done, cx);
             bell.update(cx, |b, cx| {
+                keys.iter().for_each(|k| b.dismiss(k));
                 if all {
                     b.clear();
-                } else {
-                    keys.iter().for_each(|k| b.dismiss(k));
                 }
                 cx.notify();
             })
@@ -665,7 +691,8 @@ fn with_card(
         let b = bell.read(cx);
         let failed = failing(cx);
         let unseen = failed.is_some() && b.backup_seen != failed;
-        (b.unread(offered(cx).as_ref()).len() + usize::from(unseen), b.open == Some(id))
+        let sent = theirs(cx).iter().filter(|(_, new)| *new).count();
+        (b.unread(offered(cx).as_ref()).len() + usize::from(unseen) + sent, b.open == Some(id))
     };
     let small = id == TITLE;
     let shown = motion::follow(
@@ -722,6 +749,8 @@ enum Entry {
     Backup(String),
     Kept(Item),
     Note(Note),
+    /// Something a friend sent, and whether it is new.
+    Friend(friends::Item),
 }
 
 impl Entry {
@@ -731,13 +760,24 @@ impl Entry {
             Entry::Backup(_) => BACKUP_KEY.into(),
             Entry::Kept(item) => item.key(),
             Entry::Note(n) => format!("n:{}", n.id),
+            Entry::Friend(i) => format!("f:{}", i.id),
         }
     }
 }
 
+/// What friends sent, newest first, less the songs cleared here, and which of it is new.
+fn theirs(cx: &App) -> Vec<(friends::Item, bool)> {
+    let model = friends::model(cx);
+    let view = &model.read(cx).view;
+    let kept = &self::model(cx).read(cx).kept;
+    let items = view.items.iter().enumerate().map(|(n, i)| (i.clone(), n < view.unseen));
+    items.filter(|(i, _)| !kept.contains(&i.id)).collect()
+}
+
 fn card(bell: &Entity<Bell>, window: &mut Window, cx: &mut App) -> AnyElement {
     // Cleared to nothing: the empty card fades in where the rows were.
-    let empty = bell.read(cx).items.is_empty() && bell.read(cx).notes.is_empty();
+    let sent = theirs(cx);
+    let empty = bell.read(cx).items.is_empty() && bell.read(cx).notes.is_empty() && sent.is_empty();
     let empty = empty && offered(cx).is_none();
     let fade = motion::arrive(
         "home-bell-empty",
@@ -751,6 +791,7 @@ fn card(bell: &Entity<Bell>, window: &mut Window, cx: &mut App) -> AnyElement {
     let mut dated: Vec<(i64, Entry)> =
         b.items.iter().map(|i| (i.at(), Entry::Kept(i.clone()))).collect();
     dated.extend(b.notes.iter().map(|n| (n.at, Entry::Note(n.clone()))));
+    dated.extend(sent.into_iter().map(|(i, _)| (i.at, Entry::Friend(i))));
     dated.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
     let entries: Vec<Entry> = offered(cx)
         .map(Entry::Offered)
@@ -1007,6 +1048,18 @@ fn entry(
                     row(ix, p, body, Some(at), lit, Some(go), Some(key), shown, dates, now, cx)
                 }
             }
+        }
+        Entry::Friend(i) => {
+            let key = format!("f:{}", i.id);
+            let (picture, said, under) = friends::told(&i, PIC, cx);
+            // One line alone stands in the middle of the picture beside it.
+            let alone = under.is_none();
+            let body = div().child(line(said)).children(under.map(detail));
+            let body = body.when(alone, |d| d.min_h(px(PIC)).flex().flex_col().justify_center());
+            // A song plays, a question gets its yes; a new friend is only told.
+            let go = friends::action_of(&i).map(|(_, go)| -> Click { Box::new(move |cx| go(cx)) });
+            let lit = lit.contains(&key);
+            row(ix, picture, body, Some(i.at), lit, go, Some(key), shown, dates, now, cx)
         }
         Entry::Note(n) => {
             let key = format!("n:{}", n.id);
@@ -1276,6 +1329,7 @@ mod tests {
             seen: HashMap::new(),
             views: HashMap::new(),
             hidden: Vec::new(),
+            kept: Vec::new(),
             opened: None,
             going: Vec::new(),
             due: false,

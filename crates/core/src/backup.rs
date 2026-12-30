@@ -100,7 +100,8 @@ pub const UI_SETTINGS: [&str; 37] = [
 /// carried as `SettingsPart::native`. An allow list like the rest, so a row it adds later is
 /// neither carried nor deleted until it is named here; `native/` has a test that fails on any
 /// `native_` key named in neither this list nor `NATIVE_INTERNAL_KEYS`.
-pub const NATIVE_KEYS: [&str; 83] = [
+pub const NATIVE_KEYS: [&str; 84] = [
+    "native_friends_notify",
     "native_ai_filter",
     "native_ai_marked",
     "native_ai_allowed",
@@ -280,7 +281,8 @@ const CONNECTION_KEYS: [&str; 7] = [
 /// restored account's channel. `device_link` is in no section: its device id names this computer
 /// to the others, and a second computer restored from the file joined as this one, so neither
 /// listed the other (#1010).
-const CREDENTIAL_KEYS: [&str; 10] = [
+/// `friends` is this device's key to the friends server, and the way back in if the machine is lost.
+const CREDENTIAL_KEYS: [&str; 11] = [
     "session_cookie",
     "selected_identity_json",
     "data_sync_id",
@@ -291,6 +293,7 @@ const CREDENTIAL_KEYS: [&str; 10] = [
     "listenbrainz_token",
     "limusic_token",
     "account_selection_pending",
+    crate::friends::SETTING,
 ];
 
 /// A preference that stays on this machine: `proxy` is the address this install reaches the network
@@ -638,10 +641,25 @@ pub fn restore(db: &Db, b: &Backup, kinds: &[String]) -> Result<Restored, String
             write_settings(conn, &only(c, |k| CONNECTION_KEYS.contains(&k)))?;
         }
         if let Some(cr) = b.credentials.as_ref().filter(|_| want("credentials")) {
-            for key in CREDENTIAL_KEYS {
+            // A file without a friends profile leaves the one here: its key is the only way in, where
+            // every other account can be signed in to again. One with a profile takes the old list too.
+            let friends = cr.values.contains_key(crate::friends::SETTING);
+            let here: Option<String> = conn
+                .query_row(
+                    "SELECT value FROM settings WHERE key = ?1",
+                    [crate::friends::SETTING],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let old = CREDENTIAL_KEYS.into_iter().filter(|k| *k != crate::friends::SETTING);
+            for key in old.chain(crate::friends::KEYS.into_iter().filter(|_| friends)) {
                 conn.execute("DELETE FROM settings WHERE key = ?1", [key])?;
             }
-            write_settings(conn, &only(&cr.values, |k| CREDENTIAL_KEYS.contains(&k)))?;
+            let mut values = only(&cr.values, |k| CREDENTIAL_KEYS.contains(&k));
+            if let Some(row) = values.get_mut(crate::friends::SETTING) {
+                *row = crate::friends::restored(row, here.as_deref());
+            }
+            write_settings(conn, &values)?;
             conn.execute("DELETE FROM accounts", [])?;
             for a in &cr.accounts {
                 conn.execute(
@@ -809,6 +827,36 @@ fn accounts(conn: &Connection) -> rusqlite::Result<Vec<AccountRow>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A friends key in a "settings only" copy would hand the profile to whoever gets the file, and
+    /// who someone's friends are belongs in none.
+    #[test]
+    fn friends_travel_with_the_credentials_or_not_at_all() {
+        assert!(CREDENTIAL_KEYS.contains(&crate::friends::SETTING));
+        for key in [crate::friends::SETTING, crate::friends::CACHE] {
+            assert!(!is_preference(key) && !CONNECTION_KEYS.contains(&key), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_restore_never_mixes_two_friends_profiles_or_loses_the_only_key() {
+        let there = db();
+        let creds = ["credentials".to_owned()];
+        let without = export(&there, &creds, None).unwrap();
+        there.set_setting(crate::friends::SETTING, "theirs");
+        let with = export(&there, &creds, None).unwrap();
+        let here = db();
+        for key in crate::friends::KEYS {
+            here.set_setting(key, "ours");
+        }
+        restore(&here, &without, &creds).unwrap();
+        assert!(crate::friends::KEYS
+            .iter()
+            .all(|k| here.get_setting(k).as_deref() == Some("ours")));
+        restore(&here, &with, &creds).unwrap();
+        let now = crate::friends::KEYS.map(|k| here.get_setting(k));
+        assert_eq!(now, [Some("theirs".into()), None, None]);
+    }
 
     #[test]
     fn backup_publication_preserves_previous_files_and_leaves_valid_json() {

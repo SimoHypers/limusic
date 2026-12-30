@@ -193,6 +193,9 @@ pub fn track_menu(
             Rc::new(move |cx| nav::go(Page::Album(id.clone()), cx)),
         ));
     }
+    if !matches!(from, From::Picked(..) | From::Queue(_, Some(_))) {
+        menu = super::friends::send::menu_entry(menu, song, window, cx);
+    }
     if !local {
         menu = super::share::copy_entry(menu, super::share::ShareItem::from(song));
     }

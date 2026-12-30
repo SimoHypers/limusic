@@ -18,8 +18,8 @@ use crate::orchestrator::Orchestrator;
 use crate::potoken::PoTokenGenerator;
 use crate::state::{self, AppState};
 use crate::{
-    audioproxy, autopause, blocked, devicelink, discord, http, karaoke, karaoke_model, lastfm,
-    listentogether, local, media, rt, videoproxy,
+    audioproxy, autopause, blocked, devicelink, discord, friends, http, karaoke, karaoke_model,
+    lastfm, listentogether, local, media, rt, videoproxy,
 };
 
 /// Startup failed in a way the app cannot run without: what failed, and the detail for the log.
@@ -210,6 +210,8 @@ pub fn build(
     );
     // Device link: opens a socket only once the user has linked a device.
     let (link, link_rx) = devicelink::LinkSession::new(front.clone(), db.clone());
+    // Friends: the same, once there is a profile.
+    let friends = friends::FriendsSession::new(front.clone(), db.clone(), data_dir);
 
     let state = Arc::new(AppState::new(
         it,
@@ -220,6 +222,7 @@ pub fn build(
         orchestrator,
         lt,
         link,
+        friends,
         cache_dir,
         data_dir.to_path_buf(),
         media,
@@ -648,7 +651,8 @@ pub(crate) mod tests {
                 Default::default(),
             )
             .0,
-            devicelink::LinkSession::new(app.clone(), db).0,
+            devicelink::LinkSession::new(app.clone(), db.clone()).0,
+            friends::FriendsSession::new(app.clone(), db, &dir),
             dir.clone(),
             dir,
             None,

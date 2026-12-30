@@ -5,6 +5,8 @@ members = [
     "crates/player",
     "crates/listen-protocol",
     "crates/sync-server",
+    "crates/friends-protocol",
+    "crates/friends-server",
     "crates/karaoke",
     "crates/core",
     "crates/login",
@@ -27,6 +29,7 @@ thiserror = "2"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 rand = "0.8"
 listen-protocol = { path = "crates/listen-protocol" }
+friends-protocol = { path = "crates/friends-protocol" }
 
 # Release profile: thin LTO + one codegen unit for cross-crate optimization, symbols stripped
 # for size (this binary ships via AppImage self-update — size = every user's download).

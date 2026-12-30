@@ -28,21 +28,23 @@ pub struct Track {
     pub queued_by: Option<String>,
 }
 
-/// Whether `url` is a picture on one of Google's image hosts, the only ones YouTube's covers are on.
+/// Whether `url` is a picture on one of the hosts YouTube's covers are on: `lh3.`, `yt3.` or `i.` before
+/// one of three domains. Not every name under them.
 /// A cover from someone else is loaded without a click, so any other address would let them make
 /// the app fetch what they like, and on Windows a path (`\\host\share`) sends the user's NTLM
 /// credentials to that host.
 ///
-/// The host has to be plain letters, digits, dots and dashes up to the first slash: no user, port,
-/// backslash, query or fragment for a real URL parser to read differently.
+/// The host ends at the first slash: no user, port, backslash, query or fragment for a real URL parser
+/// to read differently.
 pub fn google_image(url: &str) -> bool {
     let Some((host, _)) = url.strip_prefix("https://").and_then(|r| r.split_once('/')) else {
         return false;
     };
-    host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
-        && ["googleusercontent.com", "ggpht.com", "ytimg.com"]
-            .iter()
-            .any(|d| host.strip_suffix(d).is_some_and(|sub| sub.is_empty() || sub.ends_with('.')))
+    let Some((name, domain)) = host.split_once('.') else { return false };
+    let digits = name.trim_start_matches(|c: char| c.is_ascii_lowercase());
+    matches!(&name[..name.len() - digits.len()], "lh" | "yt" | "i")
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && matches!(domain, "googleusercontent.com" | "ggpht.com" | "ytimg.com")
 }
 
 fn read_cover<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
@@ -601,6 +603,7 @@ mod tests {
             "https://lh3.googleusercontent.com/abc=w544-h544-l90-rj",
             "https://yt3.ggpht.com/a",
             "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg?sqp=a&rs=b",
+            "https://i9.ytimg.com/a",
         ] {
             assert!(google_image(url), "{url}");
         }
@@ -619,6 +622,12 @@ mod tests {
             r"https://evil.com\.ytimg.com/a",
             "https://i.ytimg.com:8080/a",
             "https://evil.com/.ytimg.com/a",
+            "https://ytimg.com/a",
+            "https://a.i.ytimg.com/a",
+            "https://other.googleusercontent.com/a",
+            "https://lh3x.googleusercontent.com/a",
+            "https://9.googleusercontent.com/a",
+            "https://s2.googleusercontent.com/s2/favicons?domain=evil.com",
         ] {
             assert!(!google_image(url), "{url}");
         }

@@ -2709,6 +2709,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "friends-protocol"
+version = "2.1.0-beta.2"
+dependencies = [
+ "listen-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "fsevent-sys"
 version = "4.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4849,6 +4858,7 @@ dependencies = [
  "deno_core",
  "discord-rich-presence",
  "flate2",
+ "friends-protocol",
  "futures-util",
  "gethostname",
  "http-body-util",

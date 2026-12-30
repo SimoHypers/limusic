@@ -67,7 +67,8 @@ the pinned crate.
 | Something the listener should learn of later (a release, an update, a reviewer's note) | A notice in the bell (`bell.rs`): an `Item` kept on disk, or an `Entry` drawn from state another module keeps; never a YouTube request of its own (D88) |
 | `Changelog.svelte`, a release's notes | `changelog::open(Some(version), window, cx)`, or `changelog::show` with no window at hand; never the release page in a browser (D116) |
 | A system notification (`notify.rs` in the Tauri app) | `crate::notify`, over notify-rust, never GPUI's `show_system_notification` (D116) |
-| Toast | `toast::error` / `success` / `info`, never a kit `Notification` of its own (D76); it shows over an open dialog, so an action in one can toast; an action that can fail runs through `nav::try_run` (D16) |
+| Toast | `toast::error` / `success` / `info`, never a kit `Notification` of its own (D76); it shows over an open dialog, so an action in one can toast; an action that can fail runs through `nav::try_run` (D16). One that can be taken back: `toast::success_with(cx, text, label, go)` |
+| A friend's face, or what one sent | `friends::face(face, name, side, cx)`, `friends::told(item, side, cx)`, with how they are on it `status::worn(friend, side, base, cx)`, `base` being the opaque colour it stands on (D205); an engine call with its errors in words: `friends::act` (D204) |
 | `<Skeleton>` | A shape in `ui/skeleton.rs` (`card`, `grid`, `shelves`, `detail`, `band`, `row`); a new screen adds its own. Never a spinner (D15) |
 | ErrorState | `widgets::error_state(id, msg, cx, retry)` (D19) |
 | `MediaCard` | `cards::card(item, id, cx)` |
@@ -641,10 +642,14 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   field it does not remake would be subscribed twice and commit twice (backup interval, D97).
 - **A field focused in a dialog view's constructor loses the focus to the dialog as it opens.**
   Focus it from `cx.defer_in(window, ..)` instead (Ctrl+K palette, save picker, 2026-12-10).
+  In a dialog over a dialog it costs more: the focus goes back to that dead field on closing, and the dialog
+  underneath no longer answers Escape (editing a Friends profile, 2026-12-28).
 - **With nothing focused inside it, a dialog answers `enter` as its own `Confirm`, which closes it.**
   A dialog whose field is only sometimes there keeps the focus itself when it is not (a
   `track_focus` root, focused from `cx.defer_in` in the constructor so it lands after the dialog
   opens) and captures `gpui_base::actions::Confirm` beside `Enter` (save picker, 2026-12-05).
+  With a one-line field focused it closes just the same, after the field's own `PressEnter`: a dialog that asks a server
+  first says `.on_ok(|_, _, _| false)` and closes itself on a yes, or a failed answer takes what was typed with it (`friends/profile.rs`, 2026-12-31).
   A step that drops the field it was focused in takes the focus itself, and a capture that routes
   Enter returns without it when a button in the subtree has it: Tab-then-Enter must reach the
   button, not whatever the row above it does (the save picker's duplicates step, 2026-12-05).
@@ -1083,3 +1088,31 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   while the list has the focus: read every time, each panel opening would draw the page again (D210, 2026-12-30).
 - **A key that closes a dialog goes on to the shell's key-down**, and by then the focus is back where it was. Something the shell does with
   Esc asks where the key was pressed (`DetailPage::leaving`), not where the focus is now, or one press does two things (D210, 2026-12-30).
+- **A list that changes by itself keeps everyone's place.** Sorted by the newest song, the Friends cards traded places under the
+  pointer and a click landed on somebody else. New ones come in front, the rest stay where they were (`friends::in_order`, 2026-12-28).
+- **A name inside a translated sentence is one `StyledText` with a highlight** (`friends::named`), never three divs in a row: those cannot
+  wrap together, and each of them was cut short on its own (2026-12-28).
+- **Space from one scale: 4, 8, 12, 16, 24, and one left edge.** The first Friends dialogs had 16 px round them, rows with paddings of their
+  own and five different gaps, and read as cramped and crooked. Now a dialog is 24 round and 24 between its groups, 8 to 12 inside one;
+  everything starts at the title's left edge, and a row whose wash needs room takes it outside (`mx(px(-8.))`). (2026-12-28)
+- **One value, one control.** A code with Show, Copy and Save to a file under it was three buttons for one job: now it is one box, a click
+  uncovers it and its one button copies (`settings/friends.rs`). Ask what each button is for before adding the second. (2026-12-28)
+- **Rows of one list share one height and one shape.** Songs that waited stood above the people as blocks of 130 px, and three of them pushed
+  everybody out of sight. As rows like the rest (a small picture, two lines, icons at the end, a click for the first thing you would do) the same
+  list fits without scrolling (`friends/panel.rs`, `Row`). (2026-12-28)
+- **A popover opens on the press, not the click.** Anything inside its trigger that stops a mouse down keeps it shut, with nothing in the log. The
+  kit's popover stops the press itself, so a trigger in the title bar needs no guard against moving the window; a `HoverCard`'s does.
+  (2026-12-28)
+- **The kit clips a `HoverCard` at its box**, and the edge of `popover_style` is a shadow outside it: with a frame of your own the card has no edge
+  in a light theme until its `overflow` is visible (`friends/bar.rs`). (2026-12-28)
+- **`.text_size()` on a kit `Button` or `Input` changes nothing**: the kit sets the size on the label inside, from the control's own size. Smaller
+  words take `.xsmall()` (12 px), with `.h()` and `.px()` after it. A compact panel kept 14 px in every button that way. (2026-12-28)
+- **A sign under 12 px needs its parts apart.** A filled bell at 10 px is a blob: the clapper has to stand a pixel off the body to read. Look at it
+  at 1x, scaled up without smoothing. (2026-12-28)
+- **An action stands at the end of the row it is about**, over the words and only while the pointer is there (`friends/panel.rs`, `Row::tools`: a
+  fade from clear to the row's own colour under them, so a long title is cut only then). Where a card has room for buttons, they run from edge to
+  edge with words on them. Four icon buttons of four widths in one row were the part of the Friends card nobody could read. (2026-12-29)
+- **A side panel is 95% of its colour**, so a row that paints its full background shows as a patch on it, plainly in a light theme. Paint the hover
+  wash alone, and keep the opaque colour for what is cut out of it (a status mark's edge). (2026-12-29)
+- **`hover::menu_spot` works in any row with a `context_menu`**, not only in the hover layer: the ⋯ and the right-click are then one menu, and it
+  stays open when the row's own hover is gone. A `dropdown_menu` on a button that fades out with the row goes with it. (2026-12-29)

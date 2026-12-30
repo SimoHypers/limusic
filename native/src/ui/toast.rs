@@ -2,8 +2,11 @@
 //! own: the kind's icon on a tinted disc, the card lit from that side in the kind's colour. The
 //! web UI's `toast` (`player.svelte.ts`).
 
+use std::rc::Rc;
+
 use gpui::{
-    div, linear_color_stop, linear_gradient, prelude::*, px, App, FontWeight, Hsla, SharedString,
+    div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, App, FontWeight, Hsla,
+    SharedString,
 };
 use gpui_component::notification::Notification;
 use gpui_component::{ActiveTheme as _, Theme, WindowExt as _};
@@ -62,14 +65,46 @@ pub fn info(cx: &mut App, msg: impl Into<SharedString>) {
 /// A success with a link the listener may want to follow (a form to report something on): a small
 /// button that opens `url` and closes the toast, which still hides by itself.
 pub fn success_link(cx: &mut App, msg: impl Into<SharedString>, label: String, url: &'static str) {
-    show_with(cx, Kind::Success, msg.into(), Some((label, url)));
+    show_with(
+        cx,
+        Kind::Success,
+        msg.into(),
+        Some((label, Rc::new(move |cx| cx.open_url(url)))),
+        None,
+    );
 }
+
+/// A success that can be taken back, or taken further: a small button that does `go`.
+pub(super) fn success_with(
+    cx: &mut App,
+    msg: impl Into<SharedString>,
+    label: String,
+    go: impl Fn(&mut App) + 'static,
+) {
+    show_with(cx, Kind::Success, msg.into(), Some((label, Rc::new(go))), None);
+}
+
+/// Something a friend sent: their face where the kind's icon goes.
+pub(super) fn from_friend(cx: &mut App, art: Art, msg: String, action: Option<Action>) {
+    show_with(cx, Kind::Info, msg.into(), action, Some(art));
+}
+
+/// A toast's button: its label and what it does.
+pub(super) type Action = (String, Rc<dyn Fn(&mut App)>);
+/// What stands in the icon's place.
+pub(super) type Art = Rc<dyn Fn(&App) -> AnyElement>;
 
 fn show(cx: &mut App, kind: Kind, msg: SharedString) {
-    show_with(cx, kind, msg, None);
+    show_with(cx, kind, msg, None, None);
 }
 
-fn show_with(cx: &mut App, kind: Kind, msg: SharedString, link: Option<(String, &'static str)>) {
+fn show_with(
+    cx: &mut App,
+    kind: Kind,
+    msg: SharedString,
+    action: Option<Action>,
+    art: Option<Art>,
+) {
     // Deferred: a click handler runs while its window is being updated, and an update of the same
     // window from inside it fails.
     cx.defer(move |cx| {
@@ -82,12 +117,12 @@ fn show_with(cx: &mut App, kind: Kind, msg: SharedString, link: Option<(String, 
             px(super::window_foot(cx) + super::updates::lift(cx) + AIR);
         // The main window's: the mini player's has no kit root to show them, nor any place to.
         if let Some(w) = cx.try_global::<super::Main>().and_then(|m| m.window) {
-            let note = note(kind, msg, cx).when_some(link, |n, (label, url)| {
+            let note = note(kind, msg, art, cx).when_some(action, |n, (label, go)| {
                 n.action(move |_, _, cx| {
-                    let me = cx.entity();
+                    let (me, go) = (cx.entity(), go.clone());
                     super::widgets::button("toast-link").outline().label(label.clone()).on_click(
                         move |_, window, cx| {
-                            cx.open_url(url);
+                            go(cx);
                             me.update(cx, |n, cx| n.dismiss(window, cx));
                         },
                     )
@@ -102,13 +137,13 @@ fn show_with(cx: &mut App, kind: Kind, msg: SharedString, link: Option<(String, 
     });
 }
 
-fn note(kind: Kind, msg: SharedString, cx: &App) -> Notification {
+fn note(kind: Kind, msg: SharedString, art: Option<Art>, cx: &App) -> Notification {
     let theme = cx.theme();
     // Opaque: it floats over covers and the player bar (D47).
     let base = Hsla { a: 1., ..theme.popover };
     let ink = ink(kind, cx);
     Notification::new()
-        .content(move |_, _, cx| face(kind, &msg, cx).into_any_element())
+        .content(move |_, _, cx| face(kind, &msg, art.as_ref(), cx).into_any_element())
         .rounded(crate::theme::radius_xl())
         .border_color(theme.border.blend(ink.opacity(0.25)))
         .bg(linear_gradient(
@@ -131,7 +166,7 @@ fn ink(kind: Kind, cx: &App) -> Hsla {
     }
 }
 
-fn face(kind: Kind, msg: &SharedString, cx: &App) -> impl IntoElement {
+fn face(kind: Kind, msg: &SharedString, art: Option<&Art>, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let ink = ink(kind, cx);
     let glyph = match kind {
@@ -145,8 +180,9 @@ fn face(kind: Kind, msg: &SharedString, cx: &App) -> impl IntoElement {
         .gap_3()
         // Room for the kit's close button, which shows over the top right on hover.
         .pr_5()
-        .child(
-            div()
+        .child(match art {
+            Some(art) => art(cx),
+            None => div()
                 .flex_none()
                 .size(px(32.))
                 .rounded_full()
@@ -154,8 +190,9 @@ fn face(kind: Kind, msg: &SharedString, cx: &App) -> impl IntoElement {
                 .items_center()
                 .justify_center()
                 .bg(ink.opacity(0.16))
-                .child(super::widgets::icon(glyph).size(px(18.)).text_color(ink)),
-        )
+                .child(super::widgets::icon(glyph).size(px(18.)).text_color(ink))
+                .into_any_element(),
+        })
         .child(
             div()
                 .flex_1()

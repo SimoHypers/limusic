@@ -147,8 +147,15 @@ struct Inner {
     /// `auto_admit`: each host announces it on taking the role, since the server drops it on a
     /// host change.
     allow_guests: bool,
+    /// Host: people invited by name, who come in without being asked about. Each name lets one
+    /// person into this room, for as long as an invite is good.
+    // shortcut: a name is no proof. Whoever has the room's code and takes the name first gets in; a
+    // ticket in the join message when the sync server's protocol is next extended.
+    expected: Vec<(String, std::time::Instant)>,
     /// What this listener picked to stand for them. A preference like the two above.
     face: Face,
+    /// The Friends face `face` was last set to: a newer one takes its place, a picked one does not.
+    lent: Option<Face>,
     /// The room's flag: the host lets guests control it. What a guest's controls go by.
     guest_control: bool,
     /// Host: when the last guest track change ran, for [`GUEST_SKIP_GAP`].
@@ -158,6 +165,9 @@ struct Inner {
 /// Host: the least time between two guest track changes. Each is a stream resolve on the host's
 /// IP, so a guest holding Next must not turn into a burst of them.
 const GUEST_SKIP_GAP: Duration = Duration::from_millis(500);
+
+/// How long an invite by name holds: what the friends server keeps one for.
+const INVITED_FOR: Duration = Duration::from_secs(friends_protocol::ROOM_SECS as u64);
 
 impl Default for Role {
     fn default() -> Self {
@@ -193,6 +203,7 @@ impl Inner {
         self.current_track = None;
         self.queue.clear();
         self.pending_joins.clear();
+        self.expected.clear();
         self.suggestions.clear();
         self.guest_control = false;
         self.outbound = None;
@@ -204,7 +215,7 @@ impl Inner {
     /// What to do with a join request: approve it on the spot, list it for the host, or nothing
     /// (a re-sent request we already list).
     fn join_request(&mut self, user_id: &str, username: &str, face: Face) -> Join {
-        if self.auto_admit && self.role == Role::Host {
+        if self.role == Role::Host && (self.auto_admit || self.was_invited(username)) {
             return Join::Approve;
         }
         if self.pending_joins.iter().any(|(id, ..)| id == user_id) {
@@ -212,6 +223,12 @@ impl Inner {
         }
         self.pending_joins.push((user_id.to_string(), username.to_string(), face));
         Join::Ask
+    }
+
+    fn was_invited(&mut self, username: &str) -> bool {
+        self.expected.retain(|(_, at)| at.elapsed() < INVITED_FOR);
+        let at = self.expected.iter().position(|(n, _)| n == username);
+        at.map(|i| self.expected.remove(i)).is_some()
     }
 
     /// Set the preference; on, the host approves whoever is already waiting. Their rows go when
@@ -334,6 +351,12 @@ impl LtSession {
         self.emit_state().await;
     }
 
+    /// Host: let these people in when they knock, by the name they go by.
+    pub async fn expect(&self, names: Vec<String>) {
+        let now = std::time::Instant::now();
+        self.inner.lock().await.expected.extend(names.into_iter().map(|n| (n, now)));
+    }
+
     /// Host: let guests control playback, or stop. Sent at once when hosting, and on taking the
     /// role otherwise.
     pub async fn set_allow_guests(&self, on: bool) {
@@ -342,11 +365,21 @@ impl LtSession {
         self.emit_state().await;
     }
 
+    /// `face` for the next rooms, unless the user picked one for them.
+    pub async fn wear_unless_picked(&self, face: Face) {
+        let mut inner = self.inner.lock().await;
+        if inner.face == Face::default() || inner.lent.as_ref() == Some(&inner.face) {
+            inner.face = face.clone();
+            inner.lent = Some(face);
+        }
+    }
+
     /// The face for this and every later room; the room we are in sees it at once.
     pub async fn set_face(&self, face: Face) {
         {
             let mut inner = self.inner.lock().await;
             inner.face = face.clone();
+            inner.lent = None;
             inner.wear();
         }
         self.send(ClientMessage::SetFace { face }).await;
@@ -1215,6 +1248,27 @@ mod tests {
         assert_eq!(off.pending_joins.len(), 1);
     }
 
+    #[test]
+    fn someone_invited_by_name_comes_in_once() {
+        let mut h = host(false);
+        h.expected.push(("Maya".into(), std::time::Instant::now()));
+        h.expected
+            .extend(std::time::Instant::now().checked_sub(INVITED_FOR).map(|t| ("Leo".into(), t)));
+        assert_eq!(h.join_request("a", "Maya", Face::default()), Join::Approve);
+        assert_eq!(h.join_request("b", "Maya", Face::default()), Join::Ask, "the name is used up");
+        assert_eq!(h.join_request("c", "Leo", Face::default()), Join::Ask, "the invite ran out");
+        h.role = Role::Guest;
+        h.expected.push(("Noor".into(), std::time::Instant::now()));
+        assert_eq!(h.join_request("d", "Noor", Face::default()), Join::Ask);
+        h.reset_room();
+        h.role = Role::Host;
+        assert_eq!(
+            h.join_request("e", "Noor", Face::default()),
+            Join::Ask,
+            "that was another room"
+        );
+    }
+
     /// A guest's own setting is not theirs to apply until they hold the host role.
     #[test]
     fn a_guest_never_approves() {
@@ -1354,6 +1408,23 @@ mod tests {
         let heard = server.await.unwrap();
         assert!(heard[0].contains(r#""face":{"pic":"fox"}"#), "{heard:?}");
         assert_eq!(heard.last().unwrap(), r#"{"type":"leave_room"}"#);
+    }
+
+    #[tokio::test]
+    async fn a_friends_face_is_worn_until_one_is_picked() {
+        let front = crate::host::App::new(crate::boot::tests::NoWindow);
+        let (lt, _sync) = LtSession::new(front, String::new(), false, false, Face::default());
+        let tint = |n| Face { tint: Some(n), ..Face::default() };
+        for n in [3, 5] {
+            lt.wear_unless_picked(tint(n)).await;
+            assert_eq!(lt.inner.lock().await.face, tint(n));
+        }
+        // Picked: also when it is the very face that was worn.
+        for n in [1, 5] {
+            lt.set_face(tint(n)).await;
+            lt.wear_unless_picked(tint(3)).await;
+            assert_eq!(lt.inner.lock().await.face, tint(n));
+        }
     }
 
     #[tokio::test]

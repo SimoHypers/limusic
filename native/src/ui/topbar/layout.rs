@@ -28,6 +28,8 @@ pub(in crate::ui) enum Item {
     /// One of the sidebar's links.
     Go(Link),
     Bell,
+    /// Your own face, those of the friends who are here, and the list of everyone.
+    Friends,
     Palette,
     Effects,
     Equalizer,
@@ -44,12 +46,13 @@ pub(in crate::ui) enum Side {
     Right,
 }
 
-const LEFT: [Item; 4] = [Logo, Back, Forward, Refresh];
+/// Friends come and go, so they stand where they push nothing else along.
+const LEFT: [Item; 6] = [Logo, Back, Forward, Refresh, Divider(2), Friends];
 const RIGHT: [Item; 9] =
     [Discord, LastFm, ListenBrainz, Divider(0), Together, Theater, Mini, Divider(1), Account];
 
 impl Item {
-    pub const ALL: [Item; 27] = [
+    pub const ALL: [Item; 28] = [
         Logo,
         Back,
         Forward,
@@ -61,6 +64,7 @@ impl Item {
         Go(Link::Stats),
         Go(Link::Settings),
         Bell,
+        Friends,
         Palette,
         Effects,
         Equalizer,
@@ -95,6 +99,7 @@ impl Item {
             Account => "account",
             Go(link) => link.key(),
             Bell => "bell",
+            Friends => "friends",
             Palette => "palette",
             Effects => "effects",
             Equalizer => "equalizer",
@@ -124,6 +129,7 @@ impl Item {
             Account => "nav.account",
             Go(link) => link.label(),
             Bell => "notifications.title",
+            Friends => "friends.title",
             Palette => "dialogs.link.command_menu",
             Effects => "dialogs.tempo_pitch.title",
             Equalizer => "dialogs.equalizer.title",
@@ -150,6 +156,7 @@ impl Item {
             Account => "UserCircleIcon",
             Go(link) => link.icon(),
             Bell => "Notification01Icon",
+            Friends => "UserMultiple02Icon",
             Palette => "SearchList01Icon",
             Effects => "PreferenceVerticalIcon",
             Equalizer => "AudioLinesIcon",
@@ -167,7 +174,8 @@ impl Item {
         matches!(self, Divider(_))
     }
 
-    /// How wide the bar draws it. The account's width is its own: a name, or Sign in.
+    /// How wide the bar draws it. The account's width is its own (a name, or Sign in), and so is
+    /// the friends' (as many as are here).
     pub fn width(self) -> f32 {
         match self {
             Logo => 24.,
@@ -352,7 +360,7 @@ impl Bar {
 
     /// The left and the right as the bar draws them in `room` px: what shows now (`live`), a
     /// divider only between two icons. Too much for a narrow window, the icons nearest the middle
-    /// go first, from the wider side, and never the account.
+    /// go first, from the wider side, and never the account or Friends: neither has another way in.
     pub fn fit(
         &self,
         room: f32,
@@ -367,9 +375,10 @@ impl Bar {
             if l + r <= room {
                 return sides;
             }
+            let may = |i: &Item| !matches!(i, Account | Friends);
             let goes = |s: usize, items: &[Item]| match s {
-                0 => items.iter().rposition(|i| *i != Account),
-                _ => items.iter().position(|i| *i != Account),
+                0 => items.iter().rposition(may),
+                _ => items.iter().position(may),
             };
             let order = if l > r { [0, 1] } else { [1, 0] };
             let Some((s, at)) = order.into_iter().find_map(|s| Some((s, goes(s, &sides[s])?)))
@@ -424,11 +433,12 @@ mod tests {
         let old = json!({ "left": ["back", "back", "warp"], "right": ["lastfm", "mini"],
             "off": ["logo", "forward", "refresh", "discord", "together", "theater"] });
         let bar = Bar::read(&old);
-        assert_eq!(bar.left, [Back]);
+        assert_eq!(bar.left, [Back, Friends]);
         assert_eq!(bar.right, [LastFm, ListenBrainz, Mini, Account]);
         assert!(bar.search);
         assert_eq!(Bar::read(&json!({})), {
             let mut bar = Bar::default();
+            bar.left.retain(|i| !i.is_divider());
             bar.right.retain(|i| !i.is_divider());
             bar
         });
@@ -451,8 +461,8 @@ mod tests {
     #[test]
     fn a_step_crosses_the_middle() {
         let bar = Bar::default();
-        assert_eq!(bar.next_to(Refresh, true), Some((Side::Right, 0)));
-        assert_eq!(bar.next_to(Discord, false), Some((Side::Left, 4)));
+        assert_eq!(bar.next_to(Friends, true), Some((Side::Right, 0)));
+        assert_eq!(bar.next_to(Discord, false), Some((Side::Left, 6)));
         assert_eq!(bar.next_to(Logo, false), None);
         assert_eq!(bar.next_to(Account, true), None);
         assert_eq!(bar.next_to(Search, true), None);
@@ -471,14 +481,14 @@ mod tests {
     }
 
     #[test]
-    fn a_narrow_window_drops_what_is_nearest_the_middle_and_keeps_the_account() {
-        let [_, right] = Bar::default().fit(350., all, Item::width);
+    fn a_narrow_window_drops_what_is_nearest_the_middle_and_keeps_account_and_friends() {
+        let [_, right] = Bar::default().fit(391., all, Item::width);
         assert_eq!(
             right,
             [LastFm, ListenBrainz, Divider(0), Together, Theater, Mini, Divider(1), Account]
         );
         let [left, right] = Bar::default().fit(10., all, Item::width);
-        assert!(left.is_empty());
+        assert_eq!(left, [Friends]);
         assert_eq!(right, [Account]);
     }
 

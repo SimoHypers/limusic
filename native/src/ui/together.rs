@@ -271,6 +271,8 @@ struct Together {
     busy: bool,
     copied: Option<Copied>,
     copy_gen: u64,
+    /// Friends asked into this room from here.
+    asked: Vec<String>,
     /// The waiting loader's cycle.
     since: Instant,
     /// The room's server as last seen, to tell an edited server field from a stale one.
@@ -282,7 +284,10 @@ impl Together {
     fn new(given: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let st = nav::state(cx);
         let lt = model(cx);
-        let saved = st.db.get_setting(NAME_KEY).unwrap_or_default();
+        // The name friends know, before one is typed for a room.
+        let saved = st.db.get_setting(NAME_KEY).filter(|n| !n.is_empty());
+        let saved =
+            saved.unwrap_or_else(|| super::friends::model(cx).read(cx).view.me.name.clone());
         let name = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(t("dialogs.listen_together.your_name_placeholder"))
@@ -336,6 +341,7 @@ impl Together {
             busy: false,
             copied: None,
             copy_gen: 0,
+            asked: Vec::new(),
             since: Instant::now(),
             last_server: url,
             _subs: subs,
@@ -406,6 +412,9 @@ impl Together {
                     st.db.set_setting("lt_server_url", &server);
                     st.lt.set_server_url(server).await;
                 }
+                if let Some(face) = st.friends.room_face() {
+                    st.lt.wear_unless_picked(face).await;
+                }
                 match code {
                     Some(code) => st.lt.join_room(code, name).await,
                     None => st.lt.create_room(name).await,
@@ -469,9 +478,11 @@ fn destructive(b: Button, cx: &App) -> Button {
     b.custom(variant).bg(d.opacity(if dark { 0.2 } else { 0.1 }))
 }
 
+/// The face picked for rooms, or the one friends know.
 fn read_face(st: &limusic_core::state::AppState) -> Face {
     let saved = st.db.get_setting(FACE_KEY).unwrap_or_default();
-    serde_json::from_str(&saved).unwrap_or_default()
+    let picked = serde_json::from_str(&saved).ok().filter(|f| *f != Face::default());
+    picked.or_else(|| st.friends.room_face()).unwrap_or_default()
 }
 
 /// Who the room's list shows, in order: the host, then everyone as they came, then those whose
@@ -1020,9 +1031,40 @@ impl Together {
             .flex_col()
             .gap_4()
             .child(self.invite_card(snap, host, cx))
+            .when(host, |d| d.children(self.friends(cx)))
             .when_some(self.now_playing(snap, cx), |d, now| d.child(now))
             .child(list)
             .child(self.footer(snap, host, cx))
+    }
+
+    /// Friends the host can call in with one click. They come in without a second yes.
+    fn friends(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let me = cx.entity().downgrade();
+        let row = super::friends::send::invite_row(&self.asked, cx, move |id, cx| {
+            let _ = me.update(cx, |this, cx| {
+                this.asked.push(id.clone());
+                cx.notify();
+            });
+            let (me, back) = (me.clone(), id.clone());
+            let s = nav::state(cx).friends.clone();
+            let job = limusic_core::rt::spawn(async move { s.invite(vec![id]).await });
+            cx.spawn(async move |cx| {
+                let done = job.await.unwrap_or_else(|_| Err("internal".into()));
+                cx.update(|cx| {
+                    if let Err(e) = done {
+                        toast::error(cx, super::friends::words(&e));
+                        let _ = me.update(cx, |this, cx| {
+                            this.asked.retain(|a| *a != back);
+                            cx.notify();
+                        });
+                    }
+                });
+            })
+            .detach();
+        })?;
+        let muted = cx.theme().muted_foreground;
+        let title = div().text_sm().text_color(muted).child(t("friends.invite_friend"));
+        Some(div().child(title).child(row))
     }
 
     fn invite_card(&mut self, snap: &Value, host: bool, cx: &mut Context<Self>) -> Div {
