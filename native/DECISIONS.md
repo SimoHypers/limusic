@@ -3996,7 +3996,7 @@ know it by its name.
 **Decision:** a Friends profile of its own (a nickname, a face, a random id), on a server of its own (`crates/friends-server`), with nothing in it
 from the Google account. The engine (`crates/core/src/friends.rs`) decides what leaves the computer; the window draws its `View`.
 - **People come in through a link they were sent.** No search, no suggestions, no requests from strangers, no contacts.
-- **What plays is passed on, never written down.** Sent after 20 seconds heard, only while there is a friend to see it and sharing is on, and
+- **What plays is passed on, never written down.** Sent after 3 seconds heard (20 at first: friends looked stuck on the last song), only while there is a friend to see it and sharing is on, and
   never in a private session (D202). Friends see the song or the last one, and never when somebody was last here. (Whether they are here
   now is D205, which took the place of "never online" on the same day.)
 - **Only songs go between people.** No messages, no reactions and no counts: there is nothing to moderate but a name, a picture and the one

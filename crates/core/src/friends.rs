@@ -4,7 +4,7 @@
 //! YouTube for anything. No profile, no connection: without a `friends` settings row this module
 //! does nothing at all, and with one a server that is away changes nothing but this page.
 //!
-//! What friends hear about is decided here, not on the server ([`Presence`]): a song counts once 20
+//! What friends hear about is decided here, not on the server ([`Presence`]): a song counts once 3
 //! seconds of it were heard, and local files, uploads, a private session and anything while sharing
 //! is off never leave the computer.
 
@@ -45,8 +45,8 @@ const SEEN: &str = "friends_seen";
 /// Every row a profile has here. They come and go together.
 pub(crate) const KEYS: [&str; 3] = [SETTING, CACHE, SEEN];
 
-/// This much of a song has to be heard before friends see it.
-const COUNTS: Duration = Duration::from_secs(20);
+/// This much of a song has to be heard before friends see it: skipping past ten sends one, not ten.
+const COUNTS: Duration = Duration::from_secs(3);
 /// And this long after it stopped they still do: a pause for the door is not the end of it.
 const LINGERS: Duration = Duration::from_secs(60);
 /// Nobody touched the app and nothing played for this long: idle.

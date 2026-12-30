@@ -53,33 +53,35 @@ impl Desk {
 const NOTHING: [&str; 0] = [];
 
 #[test]
-fn a_song_counts_after_twenty_seconds_heard() {
+fn a_song_counts_after_three_seconds_heard() {
     let mut d = Desk::new();
     d.song("a");
-    assert_eq!(d.wait(19), NOTHING);
+    assert_eq!(d.wait(2), NOTHING);
     assert_eq!(d.wait(1), ["a"]);
     // The same one again (repeat, a reconnect of mpv) says nothing.
     d.song("a");
     assert_eq!(d.wait(300), NOTHING);
     // Skipping through songs: what friends see stays, but not for ever.
-    for id in ["b", "c", "d", "e"] {
-        d.song(id);
-        assert_eq!(d.wait(14), NOTHING);
+    for _ in 0..29 {
+        d.song("b");
+        assert_eq!(d.wait(1), NOTHING);
+        d.song("c");
+        assert_eq!(d.wait(1), NOTHING);
     }
-    d.song("f");
-    assert_eq!(d.wait(10), ["stop"]);
-    assert_eq!(d.wait(10), ["f"]);
+    d.song("d");
+    assert_eq!(d.wait(2), ["stop"]);
+    assert_eq!(d.wait(1), ["d"]);
 }
 
 #[test]
 fn paused_seconds_do_not_count_and_a_long_pause_ends_it() {
     let mut d = Desk::new();
     d.song("a");
-    d.wait(15);
+    d.wait(1);
     d.playing(false);
     assert_eq!(d.wait(590), NOTHING);
     d.playing(true);
-    assert_eq!(d.wait(4), NOTHING);
+    assert_eq!(d.wait(1), NOTHING);
     assert_eq!(d.wait(1), ["a"]);
     d.playing(false);
     assert_eq!(d.wait(59), NOTHING);

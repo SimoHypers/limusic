@@ -42,13 +42,15 @@ fn mark(s: Status, side: f32, base: Hsla, cx: &App) -> Div {
     let at = div().relative().size(px(side)).flex_none().flex().justify_center();
     let dot = at.items_center().rounded_full().bg(colour(s, cx));
     let hole = |w: f32, h: f32| div().w(px(w)).h(px(h)).rounded_full().bg(base);
-    let part = |of: f32| (side * of).round();
+    // Even, as `side` is: an odd one cannot stand in its middle.
+    let part = |of: f32| (side * of / 2.).round() * 2.;
     match s {
         Status::On => dot,
         Status::Idle => {
-            dot.child(hole(part(0.65), part(0.65)).absolute().top(px(-1.)).left(px(-1.)))
+            let moon = (side * 0.65).round();
+            dot.child(hole(moon, moon).absolute().top(px(-1.)).left(px(-1.)))
         }
-        Status::Dnd => dot.child(hole(part(0.6), 2.)),
+        Status::Dnd => dot.child(hole(part(0.65), 2.)),
         Status::Off => dot.child(hole(part(0.5), part(0.5))),
     }
 }
@@ -69,7 +71,7 @@ fn marked(f: &Face, name: &str, mark: Div, side: f32, base: Hsla, cx: &App) -> D
 }
 
 fn mark_side(face: f32) -> f32 {
-    (face * 0.28).round().clamp(8., 14.)
+    ((face * 0.15).round() * 2.).clamp(8., 14.)
 }
 
 /// A friend's face with how they are on it, standing on `base` (opaque): the mark of their status,
