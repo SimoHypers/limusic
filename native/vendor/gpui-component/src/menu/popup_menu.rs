@@ -946,6 +946,7 @@ impl PopupMenu {
                         handler, action, ..
                     }) => {
                         if let Some(handler) = handler {
+                            self.hand_back_focus(window, cx);
                             handler(event, window, cx);
                         } else if let Some(action) = action.as_ref() {
                             self.dispatch_confirm_action(action, window, cx);
@@ -957,6 +958,7 @@ impl PopupMenu {
                         handler, action, ..
                     }) => {
                         if let Some(handler) = handler {
+                            self.hand_back_focus(window, cx);
                             handler(event, window, cx);
                         } else if let Some(action) = action.as_ref() {
                             self.dispatch_confirm_action(action, window, cx);
@@ -972,6 +974,7 @@ impl PopupMenu {
                     Some(PopupMenuItem::Strip(buttons)) => {
                         if let Some(handler) = buttons.get(self.strip_ix).map(|b| b.handler.clone())
                         {
+                            self.hand_back_focus(window, cx);
                             handler(event, window, cx);
                         }
                         self.dismiss(&Cancel, window, cx)
@@ -980,6 +983,21 @@ impl PopupMenu {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// LIMUSIC: focus goes back where it was before an entry runs, not after. A dialog the entry
+    /// opens keeps what had the focus to return to, and that was this menu, gone by then (D210).
+    fn hand_back_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let own = |m: &Self| m.previous_focus_handle.clone().or(m.action_context.clone());
+        let (mut to, mut parent) = (own(self), self.parent_menu.clone());
+        while to.is_none() {
+            let Some(menu) = parent.and_then(|p| p.upgrade()) else { return };
+            let menu = menu.read(cx);
+            (to, parent) = (own(menu), menu.parent_menu.clone());
+        }
+        if let Some(to) = to {
+            window.focus(&to, cx);
         }
     }
 

@@ -3919,3 +3919,20 @@ Music's own, and the lift at most 3 dB with the limiter behind it.
 - **Now:** a song at -2 LUFS goes down 5 dB (was up 2), one at -7 is left alone (was up 3), one at -15 goes up 3 (as before).
 - **rustypipe** hands on only the raw value. It asks as IOS or TV, so it still counts from -14.
 **Binds:** nothing reads `loudnessDb` of a client without its reference. A change of target is a change of `loudness_gain` alone.
+### D210. A list is one tab stop with a cursor in it, and a playlist's page is the first (2026-12-30)
+The app could not be used without a mouse: rows and their menus took no focus. The Tauri app made every row a tab stop
+(`tabindex="0"`), so what came after a list was as many presses away as it had songs.
+**Decision:** a page's list has one focus handle, on an empty element beside it, and a cursor (`ui/rows.rs`) that names a row by its place and
+what it holds. The rule for all of it (order, ring, keys, menus, where focus returns) is rule 24 in SCREENS.md.
+- **No focus handle per row.** GPUI's `list` builds a focused row wherever it is scrolled to, and one that is not built loses the focus. A
+  cursor costs neither, and goes with its song through a sort.
+- **With nothing focused, Tab starts at the list,** ahead of the top bar's and the header's buttons: the songs are what the page is for, and
+  they were about 20 presses away. Everywhere else Tab keeps the order things are drawn in.
+- **Space, Left and Right stay the player's** inside a list. Up, Down, Page Up, Page Down, Home and End are the list's while it has the focus,
+  bound in its key context, which is what makes the app's shortcuts leave them alone (D46). Without focus nothing changes.
+- **An entry of a menu runs with the focus already handed back** (a patch in the kit's `popup_menu.rs`): a dialog remembers what to return to as
+  it opens, and that was the closing menu.
+- **Focus is never on nothing:** when what had it leaves the window, what held it takes it, else the shell. Before, the shell's own keys (Esc,
+  Alt+Left) were dead until a click.
+**Why one page:** the look of the ring and the feel are the maintainer's call, and the other lists follow it.
+**Binds:** a list that takes the keyboard uses `rows::Cursor`, never a focus handle on a row or a key listener of its own.
