@@ -955,6 +955,7 @@ impl LinkSession {
                 | ServerMessage::SuggestionApproved { .. }
                 | ServerMessage::SuggestionRejected { .. }
                 | ServerMessage::GuestControl { .. }
+                | ServerMessage::UserFace { .. }
                 | ServerMessage::Paired { .. } => return false,
             }
             if seen {
@@ -1104,6 +1105,7 @@ mod tests {
             username: id.into(),
             is_host: false,
             is_connected: on,
+            face: Default::default(),
         };
         let mut inner = Inner {
             config: Some(LinkConfig {

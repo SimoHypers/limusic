@@ -49,6 +49,44 @@ fn read_cover<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Erro
     Ok(Option::<String>::deserialize(d)?.filter(|u| google_image(u)))
 }
 
+/// How many colours a face can have; [`Face::tint`] counts below it.
+pub const TINTS: u8 = 8;
+
+/// What stands for a person in a room: a cover they picked, or one of the pictures every app ships,
+/// or their first letter, the last two on a colour. No picture is ever uploaded, so there is nothing
+/// for a server to keep and nothing to moderate past what a song's cover can already show.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Face {
+    /// None: the reader picks one by the name, the same on every screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tint: Option<u8>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_face_cover"
+    )]
+    pub cover: Option<String>,
+    /// The name of a bundled picture. One the reader doesn't have is drawn as the letter.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "read_pic")]
+    pub pic: Option<String>,
+}
+
+impl Face {
+    /// Nobody picked anything, or their app predates faces. Left out of the JSON.
+    fn unset(&self) -> bool {
+        *self == Face::default()
+    }
+}
+
+fn read_face_cover<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(read_cover(d)?.filter(|u| u.len() <= 512))
+}
+
+fn read_pic<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let name = |p: &String| p.len() <= 24 && p.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+    Ok(Option::<String>::deserialize(d)?.filter(name))
+}
+
 /// A room participant.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct User {
@@ -56,6 +94,8 @@ pub struct User {
     pub username: String,
     pub is_host: bool,
     pub is_connected: bool,
+    #[serde(default, skip_serializing_if = "Face::unset")]
+    pub face: Face,
 }
 
 /// The authoritative shared state the server owns and syncs to everyone.
@@ -305,11 +345,15 @@ pub enum ClientMessage {
     /// Create a room and become host.
     CreateRoom {
         username: String,
+        #[serde(default, skip_serializing_if = "Face::unset")]
+        face: Face,
     },
     /// Request to join an existing room (host must approve).
     JoinRoom {
         room_code: String,
         username: String,
+        #[serde(default, skip_serializing_if = "Face::unset")]
+        face: Face,
     },
     /// Re-attach after a dropped socket, using the token from create/join.
     Reconnect {
@@ -379,6 +423,10 @@ pub enum ClientMessage {
     SetGuestControl {
         on: bool,
     },
+    /// Listen Together: a new face while in the room.
+    SetFace {
+        face: Face,
+    },
 }
 
 /// Server → client. Internally tagged on `type`.
@@ -395,6 +443,8 @@ pub enum ServerMessage {
     JoinRequest {
         user_id: String,
         username: String,
+        #[serde(default, skip_serializing_if = "Face::unset")]
+        face: Face,
     },
     JoinApproved {
         user_id: String,
@@ -475,6 +525,11 @@ pub enum ServerMessage {
     /// turns it off without this message.
     GuestControl {
         on: bool,
+    },
+    /// Listen Together, to everyone else: somebody changed their face.
+    UserFace {
+        user_id: String,
+        face: Face,
     },
 }
 
@@ -623,6 +678,40 @@ mod tests {
         assert!(serde_json::from_str::<RoomState>(&json).unwrap().guest_control);
     }
 
+    /// Faces on the wire. One nobody picked stays out of it, so an old app reads the bytes it did.
+    #[test]
+    fn face_lines() {
+        client_line(
+            r#"{"type":"create_room","username":"a"}"#,
+            ClientMessage::CreateRoom { username: "a".into(), face: Face::default() },
+        );
+        let fox = Face { tint: Some(3), pic: Some("fox".into()), ..Default::default() };
+        client_line(
+            r#"{"type":"join_room","room_code":"X","username":"a","face":{"tint":3,"pic":"fox"}}"#,
+            ClientMessage::JoinRoom {
+                room_code: "X".into(),
+                username: "a".into(),
+                face: fox.clone(),
+            },
+        );
+        client_line(
+            r#"{"type":"set_face","face":{"tint":3,"pic":"fox"}}"#,
+            ClientMessage::SetFace { face: fox.clone() },
+        );
+        server_line(
+            r#"{"type":"user_face","user_id":"u","face":{"tint":3,"pic":"fox"}}"#,
+            ServerMessage::UserFace { user_id: "u".into(), face: fox },
+        );
+        // Both are read as none when they are not what an app sends: neither reaches a path or a host.
+        for bad in [
+            r#"{"pic":"../../etc/passwd"}"#,
+            r#"{"pic":"aaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
+            r#"{"cover":"https://evil.com/a.jpg"}"#,
+        ] {
+            assert_eq!(serde_json::from_str::<Face>(bad).unwrap(), Face::default(), "{bad}");
+        }
+    }
+
     /// The device-link wire lines, byte for byte. Android's `MessageCodecTest` holds the same
     /// strings, so a drift fails on both sides.
     const SECRET: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ";
@@ -662,6 +751,7 @@ mod tests {
                         username: "fedora".into(),
                         is_host: false,
                         is_connected: true,
+                        face: Face::default(),
                     }],
                     volume: 1.0,
                     ..Default::default()

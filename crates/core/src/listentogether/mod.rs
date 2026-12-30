@@ -20,11 +20,15 @@ use listen_protocol::{
     ClientMessage, Playback, PlaybackKind, RemoteAction, RoomState, ServerMessage, Suggestion,
     Track, User,
 };
+pub use listen_protocol::{Face, TINTS};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, Mutex};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+
+/// The [`Face`] this listener picked, as JSON.
+pub const FACE_KEY: &str = "native_lt_face";
 
 /// Playback intents the connection hands to the bridge task to apply to the local player.
 #[derive(Debug, Clone)]
@@ -132,7 +136,7 @@ struct Inner {
     users: Vec<User>,
     current_track: Option<Track>,
     queue: Vec<Track>,
-    pending_joins: Vec<(String, String)>, // (user_id, username)
+    pending_joins: Vec<(String, String, Face)>, // (user_id, username, face)
     suggestions: Vec<Suggestion>,
     outbound: Option<mpsc::UnboundedSender<ClientMessage>>,
     /// Host: answer every join request with an approval, no row to click. A preference, so
@@ -143,6 +147,8 @@ struct Inner {
     /// `auto_admit`: each host announces it on taking the role, since the server drops it on a
     /// host change.
     allow_guests: bool,
+    /// What this listener picked to stand for them. A preference like the two above.
+    face: Face,
     /// The room's flag: the host lets guests control it. What a guest's controls go by.
     guest_control: bool,
     /// Host: when the last guest track change ran, for [`GUEST_SKIP_GAP`].
@@ -197,14 +203,14 @@ impl Inner {
 
     /// What to do with a join request: approve it on the spot, list it for the host, or nothing
     /// (a re-sent request we already list).
-    fn join_request(&mut self, user_id: &str, username: &str) -> Join {
+    fn join_request(&mut self, user_id: &str, username: &str, face: Face) -> Join {
         if self.auto_admit && self.role == Role::Host {
             return Join::Approve;
         }
-        if self.pending_joins.iter().any(|(id, _)| id == user_id) {
+        if self.pending_joins.iter().any(|(id, ..)| id == user_id) {
             return Join::Known;
         }
-        self.pending_joins.push((user_id.to_string(), username.to_string()));
+        self.pending_joins.push((user_id.to_string(), username.to_string(), face));
         Join::Ask
     }
 
@@ -214,7 +220,7 @@ impl Inner {
     fn set_auto_admit(&mut self, on: bool) -> Vec<String> {
         self.auto_admit = on;
         if on && self.role == Role::Host {
-            self.pending_joins.iter().map(|(id, _)| id.clone()).collect()
+            self.pending_joins.iter().map(|(id, ..)| id.clone()).collect()
         } else {
             Vec::new()
         }
@@ -246,12 +252,24 @@ impl Inner {
         }
     }
 
-    fn absorb(&mut self, state: &RoomState) {
+    /// Take the server's room over. Whether it had an older face of ours.
+    fn absorb(&mut self, state: &RoomState) -> bool {
         self.guest_control = state.guest_control;
         self.room_code = Some(state.room_code.clone());
         self.users = state.users.clone();
         self.current_track = state.current_track.clone();
         self.queue = state.queue.clone();
+        self.wear()
+    }
+
+    /// Our own row wears what we picked, whatever the server knows of it: one that predates faces
+    /// sends none, and one we were cut off from has the last. Whether the row changed.
+    fn wear(&mut self) -> bool {
+        let me = self.my_id.as_deref();
+        let Some(own) = self.users.iter_mut().find(|u| Some(u.user_id.as_str()) == me) else {
+            return false;
+        };
+        std::mem::replace(&mut own.face, self.face.clone()) != self.face
     }
 
     fn send_guest_control(&self, action: RemoteAction) -> bool {
@@ -279,6 +297,7 @@ impl LtSession {
         server_url: String,
         auto_admit: bool,
         allow_guests: bool,
+        face: Face,
     ) -> (Arc<Self>, mpsc::UnboundedReceiver<SyncCommand>) {
         // rustls needs a process-wide crypto provider before the first `wss://` handshake.
         let _ = rustls::crypto::ring::default_provider().install_default();
@@ -287,6 +306,7 @@ impl LtSession {
             server_url: stored_url(server_url),
             auto_admit,
             allow_guests,
+            face,
             ..Inner::default()
         };
         let s = Arc::new(LtSession {
@@ -319,6 +339,17 @@ impl LtSession {
     pub async fn set_allow_guests(&self, on: bool) {
         self.inner.lock().await.allow_guests = on;
         self.announce_guest_control().await;
+        self.emit_state().await;
+    }
+
+    /// The face for this and every later room; the room we are in sees it at once.
+    pub async fn set_face(&self, face: Face) {
+        {
+            let mut inner = self.inner.lock().await;
+            inner.face = face.clone();
+            inner.wear();
+        }
+        self.send(ClientMessage::SetFace { face }).await;
         self.emit_state().await;
     }
 
@@ -391,11 +422,13 @@ impl LtSession {
     }
 
     pub async fn create_room(self: &Arc<Self>, username: String) {
-        self.start(ClientMessage::CreateRoom { username }).await;
+        let face = self.inner.lock().await.face.clone();
+        self.start(ClientMessage::CreateRoom { username, face }).await;
     }
 
     pub async fn join_room(self: &Arc<Self>, code: String, username: String) {
-        self.start(ClientMessage::JoinRoom { room_code: code, username }).await;
+        let face = self.inner.lock().await.face.clone();
+        self.start(ClientMessage::JoinRoom { room_code: code, username, face }).await;
     }
 
     pub async fn approve_join(&self, user_id: String) {
@@ -405,7 +438,7 @@ impl LtSession {
         // Drop it from our local pending list immediately (optimistic).
         {
             let mut inner = self.inner.lock().await;
-            inner.pending_joins.retain(|(id, _)| id != &user_id);
+            inner.pending_joins.retain(|(id, ..)| id != &user_id);
         }
         self.send(ClientMessage::RejectJoin { user_id }).await;
         self.emit_state().await;
@@ -453,6 +486,16 @@ impl LtSession {
         self.inner.lock().await.reset_room();
         let _ = self.sync_tx.send(SyncCommand::Release);
         self.emit_state().await;
+    }
+
+    /// [`leave`](Self::leave) as the app closes: done once the server has been told. Closing the
+    /// socket alone looks like a lost connection, which keeps our name in everyone's list for the
+    /// two minutes we could come back in.
+    pub async fn leave_for_good(&self) {
+        let Some(tx) = self.inner.lock().await.outbound.clone() else { return };
+        self.leave().await;
+        // The writer stops after `LeaveRoom`, which closes this end.
+        tx.closed().await;
     }
 
     /// A snapshot of the client-side LT state for the UI.
@@ -523,7 +566,8 @@ impl LtSession {
                     // Writer: drain outbound → socket.
                     let writer = tokio::spawn(async move {
                         while let Some(m) = orx.recv().await {
-                            if sink.send(Message::Text(m.to_json())).await.is_err() {
+                            let last = matches!(m, ClientMessage::LeaveRoom);
+                            if sink.send(Message::Text(m.to_json())).await.is_err() || last {
                                 break;
                             }
                         }
@@ -669,8 +713,8 @@ impl LtSession {
                 self.announce_guest_control().await;
             }
 
-            ServerMessage::JoinRequest { user_id, username } => {
-                let join = self.inner.lock().await.join_request(&user_id, &username);
+            ServerMessage::JoinRequest { user_id, username, face } => {
+                let join = self.inner.lock().await.join_request(&user_id, &username, face);
                 match join {
                     // The toast comes with `user_joined`, once they are actually in.
                     Join::Approve => self.send(ClientMessage::ApproveJoin { user_id }).await,
@@ -698,12 +742,16 @@ impl LtSession {
             }
 
             ServerMessage::Reconnected { user_id, is_host, state } => {
-                {
+                let changed = {
                     let mut inner = self.inner.lock().await;
                     inner.role = if is_host { Role::Host } else { Role::Guest };
                     inner.requesting = false;
                     inner.my_id = Some(user_id);
-                    inner.absorb(&state);
+                    inner.absorb(&state).then(|| inner.face.clone())
+                };
+                // Picked while the socket was down.
+                if let Some(face) = changed {
+                    self.send(ClientMessage::SetFace { face }).await;
                 }
                 if is_host {
                     self.announce_guest_control().await;
@@ -715,7 +763,7 @@ impl LtSession {
             ServerMessage::UserJoined { user } => {
                 let announce = {
                     let mut inner = self.inner.lock().await;
-                    inner.pending_joins.retain(|(id, _)| id != &user.user_id);
+                    inner.pending_joins.retain(|(id, ..)| id != &user.user_id);
                     let new = !inner.users.iter().any(|u| u.user_id == user.user_id);
                     let name = user.username.clone();
                     if new {
@@ -733,7 +781,13 @@ impl LtSession {
                 inner.users.retain(|u| u.user_id != user_id);
                 // Also covers a joiner who vanished while still pending: without this the host's
                 // request list keeps a row that approving can never clear.
-                inner.pending_joins.retain(|(id, _)| id != &user_id);
+                inner.pending_joins.retain(|(id, ..)| id != &user_id);
+            }
+            ServerMessage::UserFace { user_id, face } => {
+                let mut inner = self.inner.lock().await;
+                if let Some(u) = inner.users.iter_mut().find(|u| u.user_id == user_id) {
+                    u.face = face;
+                }
             }
             ServerMessage::UserDisconnected { user_id } => {
                 let mut inner = self.inner.lock().await;
@@ -914,7 +968,9 @@ impl LtSession {
             "currentTrack": inner.current_track,
             "queue": inner.queue,
             "pendingJoins": inner.pending_joins.iter()
-                .map(|(id, name)| serde_json::json!({ "userId": id, "username": name }))
+                .map(|(id, name, face)| {
+                    serde_json::json!({ "userId": id, "username": name, "face": face })
+                })
                 .collect::<Vec<_>>(),
             "suggestions": inner.suggestions,
         })
@@ -969,6 +1025,7 @@ fn sanitize(sm: &mut ServerMessage) {
         | ServerMessage::JoinRequest { .. }
         | ServerMessage::JoinRejected { .. }
         | ServerMessage::UserJoined { .. }
+        | ServerMessage::UserFace { .. }
         | ServerMessage::UserLeft { .. }
         | ServerMessage::UserDisconnected { .. }
         | ServerMessage::UserReconnected { .. }
@@ -1139,13 +1196,13 @@ mod tests {
     #[test]
     fn auto_admit_approves_instead_of_listing() {
         let mut on = host(true);
-        assert_eq!(on.join_request("a", "Ann"), Join::Approve);
+        assert_eq!(on.join_request("a", "Ann", Face::default()), Join::Approve);
         assert!(on.pending_joins.is_empty());
 
         // Off, the request waits for a click, and a re-sent one is not listed twice.
         let mut off = host(false);
-        assert_eq!(off.join_request("a", "Ann"), Join::Ask);
-        assert_eq!(off.join_request("a", "Ann"), Join::Known);
+        assert_eq!(off.join_request("a", "Ann", Face::default()), Join::Ask);
+        assert_eq!(off.join_request("a", "Ann", Face::default()), Join::Known);
         assert_eq!(off.pending_joins.len(), 1);
     }
 
@@ -1153,15 +1210,15 @@ mod tests {
     #[test]
     fn a_guest_never_approves() {
         let mut guest = Inner { role: Role::Guest, auto_admit: true, ..Inner::default() };
-        assert_ne!(guest.join_request("a", "Ann"), Join::Approve);
+        assert_ne!(guest.join_request("a", "Ann", Face::default()), Join::Approve);
         assert!(guest.set_auto_admit(true).is_empty());
     }
 
     #[test]
     fn turning_it_on_lets_in_who_is_waiting() {
         let mut h = host(false);
-        h.join_request("a", "Ann");
-        h.join_request("b", "Bob");
+        h.join_request("a", "Ann", Face::default());
+        h.join_request("b", "Bob", Face::default());
         assert_eq!(h.set_auto_admit(true), ["a", "b"]);
         // The rows stay until the server confirms each one.
         assert_eq!(h.pending_joins.len(), 2);
@@ -1244,6 +1301,50 @@ mod tests {
         // Socket down: never counts as sent.
         guest.outbound = None;
         assert!(!guest.send_guest_control(RemoteAction::Pause));
+    }
+
+    /// Closing the app in a room: by the time it may end, the server has the leave, so nobody is
+    /// left looking at a name that is gone. Our face goes out with the room and is on our own row
+    /// whatever the server says of it (this one predates faces).
+    #[tokio::test]
+    async fn closing_the_app_leaves_the_room() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+            let mut heard = Vec::new();
+            while let Some(Ok(Message::Text(line))) = ws.next().await {
+                if heard.is_empty() {
+                    let made = r#"{"type":"room_created","room_code":"ABC","user_id":"me","session_token":"t",
+                        "state":{"room_code":"ABC","host_id":"me","users":[{"user_id":"me","username":"Me",
+                        "is_host":true,"is_connected":true}],"current_track":null,"is_playing":false,
+                        "position_ms":0,"last_update_ms":0,"volume":1.0,"queue":[]}}"#;
+                    ws.send(Message::Text(made.into())).await.unwrap();
+                }
+                heard.push(line);
+                if heard.last().unwrap().contains("leave_room") {
+                    break;
+                }
+            }
+            heard
+        });
+
+        let fox = Face { pic: Some("fox".into()), ..Face::default() };
+        let front = crate::host::App::new(crate::boot::tests::NoWindow);
+        let (lt, mut sync) = LtSession::new(front, url, false, false, fox.clone());
+        // Outside a room there is nobody to tell, and nothing to wait for.
+        lt.leave_for_good().await;
+
+        lt.create_room("Me".into()).await;
+        assert!(matches!(sync.recv().await, Some(SyncCommand::HostSeed)));
+        assert_eq!(lt.inner.lock().await.users[0].face, fox);
+
+        tokio::time::timeout(Duration::from_secs(5), lt.leave_for_good()).await.unwrap();
+        assert!(!lt.in_room().await);
+        let heard = server.await.unwrap();
+        assert!(heard[0].contains(r#""face":{"pic":"fox"}"#), "{heard:?}");
+        assert_eq!(heard.last().unwrap(), r#"{"type":"leave_room"}"#);
     }
 
     #[tokio::test]
