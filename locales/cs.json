@@ -473,7 +473,9 @@
 		"saved_in_more": "a dalších {count}",
 		"suggestions_hide": "Skrýt",
 		"suggestions_show": "Zobrazit",
-		"suggestions_hidden": "Návrhy byly skryty. Můžete je znovu zobrazit na konci kteréhokoli z vašich playlistů."
+		"suggestions_hidden": "Návrhy byly skryty. Můžete je znovu zobrazit na konci kteréhokoli z vašich playlistů.",
+		"import_file_tooltip": "Vytvořte playlist na tomto zařízení ze souboru .m3u nebo .m3u8",
+		"import_file_pick": "Vyberte soubor playlistu"
 	},
 	"local": {
 		"scanning": "Skenování složky...",
@@ -1014,7 +1016,9 @@
 			"title": "Otevřít odkaz",
 			"desc": "Vložte odkaz ze služeb YouTube Music nebo Spotify na skladbu, playlist, album nebo umělce.",
 			"open": "Otevřít",
-			"invalid_link": "Nejedná se o platný odkaz na YouTube Music ani Spotify"
+			"invalid_link": "Nejedná se o platný odkaz na YouTube Music ani Spotify",
+			"search_or_paste": "Vyhledat nebo vložit odkaz",
+			"clear": "Vymazat vyhledávání"
 		},
 		"listen_together": {
 			"title": "Společný poslech",
@@ -1077,7 +1081,13 @@
 		},
 		"equalizer": {
 			"title": "Ekvalizér",
-			"desc": "Upravujte zvuk všeho, co hrajete. Změny uslyšíte okamžitě a zůstanou zachovány, dokud je sami nezměníte."
+			"desc": "Upravujte zvuk všeho, co hrajete. Změny uslyšíte okamžitě a zůstanou zachovány, dokud je sami nezměníte.",
+			"sliders": "Posuvníky",
+			"points": "Body",
+			"sliders_hint": "Přetáhněte posuvník nebo přes ně nakreslete čáru. Dvojitým kliknutím na něj jej nastavíte zpět na 0.",
+			"points_hint": "Dvojitým kliknutím přidáte bod. Můžete ho kamkoliv přesunout a rolovacím kolečkem ho zúžíte nebo rozšíříte.",
+			"add_point": "Přidat bod",
+			"remove_point": "Odebrat tento bod"
 		}
 	},
 	"integrations": {
