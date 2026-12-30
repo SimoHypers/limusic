@@ -680,6 +680,18 @@ fn page_of(title: Option<String>, artist: Option<String>, tracks: &[LocalTrack])
     }
 }
 
+/// Duration of a local song (`LOCAL:<path>`) from `local_tracks`, falling back to reading the
+/// audio file's properties directly with `lofty`. Works offline.
+pub(crate) fn song_duration(db: &Db, video_id: &str) -> Option<String> {
+    let path = song_path(video_id)?;
+    let secs = db.local_track_duration(path).or_else(|| {
+        let tagged = lofty::read_from_path(path).ok()?;
+        let d = tagged.properties().duration().as_secs() as i64;
+        (d > 0).then_some(d)
+    })?;
+    Some(fmt_duration(secs))
+}
+
 /// Seconds → "3:47" / "1:08:20".
 fn fmt_duration(secs: i64) -> String {
     let (h, m, s) = (secs / 3600, (secs % 3600) / 60, secs % 60);

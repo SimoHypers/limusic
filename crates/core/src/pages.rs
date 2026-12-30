@@ -433,15 +433,18 @@ pub fn local_playlist_page(state: &Arc<AppState>, id: &str) -> Result<PlaylistPa
         owner_thumbnail: None,
     })
 }
-/// Borrow a track's duration from `listen_songs` when its saved playlist JSON has none (for
-/// example, added from a card or surface that omits lengths).
+/// Fill a missing track duration from local metadata (`local_tracks` / file tags) or from
+/// `listen_songs` when opening a saved local playlist.
 fn with_heard_duration(db: &Db, mut song: SongItem) -> SongItem {
     if song.duration.as_deref().is_none_or(str::is_empty) {
-        song.duration = db
-            .heard_song(&song.video_id)
-            .and_then(|j| serde_json::from_str::<SongItem>(&j).ok())
-            .and_then(|h| h.duration)
-            .filter(|d| !d.is_empty());
+        song.duration = if crate::local::is_local_song(&song.video_id) {
+            crate::local::song_duration(db, &song.video_id)
+        } else {
+            db.heard_song(&song.video_id)
+                .and_then(|j| serde_json::from_str::<SongItem>(&j).ok())
+                .and_then(|h| h.duration)
+                .filter(|d| !d.is_empty())
+        };
     }
     song
 }

@@ -278,20 +278,22 @@ pub fn playlist_row(s: SongItem) -> SongItem {
     SongItem { rating: None, library: None, ..shed_queue_context(s) }
 }
 
-/// Fill missing `duration` on non-local tracks from `listen_songs` first (offline, no network),
-/// returning nothing. Local files and tracks with a non-empty duration are left untouched.
+/// Fill missing `duration` offline: local songs (`LOCAL:<path>`) read from `local_tracks` or
+/// file tags via `lofty`; YouTube songs borrow from `listen_songs`. Tracks with a non-empty
+/// duration are left untouched.
 fn fill_durations_from_db(db: &crate::db::Db, items: &mut [SongItem]) {
     for song in items.iter_mut() {
-        if song.duration.as_deref().is_some_and(|d| !d.is_empty())
-            || crate::local::is_local_song(&song.video_id)
-        {
+        if song.duration.as_deref().is_some_and(|d| !d.is_empty()) {
             continue;
         }
-        let found = db
-            .heard_song(&song.video_id)
-            .and_then(|j| serde_json::from_str::<SongItem>(&j).ok())
-            .and_then(|h| h.duration)
-            .filter(|d| !d.is_empty());
+        let found = if crate::local::is_local_song(&song.video_id) {
+            crate::local::song_duration(db, &song.video_id)
+        } else {
+            db.heard_song(&song.video_id)
+                .and_then(|j| serde_json::from_str::<SongItem>(&j).ok())
+                .and_then(|h| h.duration)
+                .filter(|d| !d.is_empty())
+        };
         if let Some(d) = found {
             song.duration = Some(d);
         }
@@ -743,13 +745,21 @@ mod tests {
         .unwrap();
         db.record_listen("yt1", &heard_json, 100, 210);
         let local_id = format!("{}song.mp3", crate::local::SONG_PREFIX);
-        let local_heard = serde_json::to_string(&SongItem {
-            video_id: local_id.clone(),
-            duration: Some("9:99".into()),
-            ..Default::default()
-        })
-        .unwrap();
-        db.record_listen(&local_id, &local_heard, 100, 599);
+        let local_track = crate::db::LocalTrack {
+            path: "song.mp3".into(),
+            title: "Song".into(),
+            artist: "Artist".into(),
+            album: "Album".into(),
+            album_key: "album".into(),
+            album_artist: None,
+            track_no: 1,
+            duration_secs: 125,
+            cover: None,
+            mtime: 1,
+            disc_no: 1,
+        };
+        db.put_local_tracks(&[local_track]);
+        let missing_local = format!("{}missing.mp3", crate::local::SONG_PREFIX);
 
         let mut items = vec![
             SongItem { video_id: "yt1".into(), duration: None, ..Default::default() },
@@ -760,6 +770,7 @@ mod tests {
                 ..Default::default()
             },
             SongItem { video_id: local_id, duration: None, ..Default::default() },
+            SongItem { video_id: missing_local, duration: None, ..Default::default() },
             SongItem { video_id: "unknown".into(), duration: None, ..Default::default() },
         ];
         fill_durations_from_db(&db, &mut items);
@@ -767,7 +778,8 @@ mod tests {
         assert_eq!(items[0].duration.as_deref(), Some("3:30"));
         assert_eq!(items[1].duration.as_deref(), Some("3:30"));
         assert_eq!(items[2].duration.as_deref(), Some("4:00"));
-        assert_eq!(items[3].duration, None, "local songs are skipped");
-        assert_eq!(items[4].duration, None);
+        assert_eq!(items[3].duration.as_deref(), Some("2:05"), "local song reads local_tracks");
+        assert_eq!(items[4].duration, None, "unscanned missing local file stays None");
+        assert_eq!(items[5].duration, None);
     }
 }
