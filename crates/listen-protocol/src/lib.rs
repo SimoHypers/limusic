@@ -57,7 +57,7 @@ pub const TINTS: u8 = 8;
 /// for a server to keep and nothing to moderate past what a song's cover can already show.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Face {
-    /// None: the reader picks one by the name, the same on every screen.
+    /// None: [`Face::tint_for`] the name, the same on every screen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tint: Option<u8>,
     #[serde(
@@ -76,10 +76,20 @@ impl Face {
     fn unset(&self) -> bool {
         *self == Face::default()
     }
+
+    /// Whether a cover can be a face: what [`read_face_cover`] lets through.
+    pub fn can_wear(url: &str) -> bool {
+        url.len() <= 512 && google_image(url)
+    }
+
+    /// The colour of somebody who picked none, by the UTF-8 bytes of their name.
+    pub fn tint_for(name: &str) -> u8 {
+        (name.bytes().map(u32::from).sum::<u32>() % u32::from(TINTS)) as u8
+    }
 }
 
 fn read_face_cover<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
-    Ok(read_cover(d)?.filter(|u| u.len() <= 512))
+    Ok(Option::<String>::deserialize(d)?.filter(|u| Face::can_wear(u)))
 }
 
 fn read_pic<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {

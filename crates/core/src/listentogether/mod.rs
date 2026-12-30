@@ -405,12 +405,21 @@ impl LtSession {
     /// Host: broadcast a playback action to the room. No-op unless we're the host and connected.
     pub async fn broadcast_playback(&self, mut p: Playback) {
         keep_shareable(&mut p);
-        let inner = self.inner.lock().await;
+        let mut inner = self.inner.lock().await;
         if inner.role != Role::Host {
             return;
         }
+        // The server tells everyone but us, so what the dialog shows as playing is ours to keep.
+        let moved = p.kind == PlaybackKind::ChangeTrack && inner.current_track != p.track;
+        if moved {
+            inner.current_track = p.track.clone();
+        }
         if let Some(tx) = &inner.outbound {
             let _ = tx.send(ClientMessage::Playback(p));
+        }
+        drop(inner);
+        if moved {
+            self.emit_state().await;
         }
     }
 
