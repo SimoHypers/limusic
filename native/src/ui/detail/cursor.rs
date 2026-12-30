@@ -114,6 +114,10 @@ impl DetailPage {
     }
 
     fn row_key(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) {
+        if key == Key::Leave {
+            self.leaving = true;
+            return;
+        }
         let (Some((first, last)), Some(at)) = (self.tracks(), self.cursor_at()) else { return };
         let len = last + 1 - first;
         let (top, bottom) = self.in_view(cx);
@@ -141,6 +145,7 @@ impl DetailPage {
                 self.show_row(ix, cx);
                 self.open_row_menu(first, n, window, cx);
             }
+            Key::Leave => {}
         }
         // Only a wheel or the scrollbar tells the list's own handler that its end is near.
         if n + 20 >= len {

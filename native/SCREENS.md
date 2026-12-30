@@ -1075,3 +1075,5 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   a `deferred(anchored())` and it hands the focus back itself (`rows::Cursor`, D210, 2026-12-30).
 - **Reading an entity in a page's `render` ties the page to it.** The playlist's page asks `Panels` whether the player view covers it only
   while the list has the focus: read every time, each panel opening would draw the page again (D210, 2026-12-30).
+- **A key that closes a dialog goes on to the shell's key-down**, and by then the focus is back where it was. Something the shell does with
+  Esc asks where the key was pressed (`DetailPage::leaving`), not where the focus is now, or one press does two things (D210, 2026-12-30).

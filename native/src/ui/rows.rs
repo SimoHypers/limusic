@@ -38,6 +38,8 @@ pub(super) enum Key {
     Press,
     /// The menu key or Shift+F10: what a right-click does.
     Menu,
+    /// Esc, on its way to the shell, which closes what is open before the list lets go.
+    Leave,
 }
 
 /// The row `key` goes to from row `at` of `len`, with `page` rows in view. It stops at the ends.
@@ -47,7 +49,7 @@ pub(super) fn step(at: usize, key: Key, len: usize, page: usize) -> usize {
         Key::Page(by) => by * page.max(1) as isize,
         Key::First => return 0,
         Key::Last => return len.saturating_sub(1),
-        Key::Press | Key::Menu => 0,
+        Key::Press | Key::Menu | Key::Leave => 0,
     };
     at.saturating_add_signed(by).min(len.saturating_sub(1))
 }
@@ -196,6 +198,8 @@ impl<K: PartialEq> Cursor<K> {
                     if !ev.is_held {
                         press(this, Key::Press, window, cx);
                     }
+                } else if k.key == "escape" {
+                    press(this, Key::Leave, window, cx);
                 }
             }))
         } else {
