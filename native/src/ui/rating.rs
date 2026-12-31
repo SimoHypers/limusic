@@ -222,14 +222,17 @@ pub fn set_in_library(song: &SongItem, save: bool, cx: &mut App) {
         })
     };
     let before = cx.global_mut::<Ratings>().library.insert(id.clone(), shown);
+    let account = st.it.data_sync_id();
     let job = {
-        let id = id.clone();
+        let (st, id) = (st.clone(), id.clone());
         limusic_core::rt::spawn(async move { writes::save_song(&st, &id, known, save).await })
     };
     let song = song.clone();
     cx.spawn(async move |cx| {
         let answer = job.await.unwrap_or_else(|e| Err(e.to_string()));
         let _ = cx.update(|cx| match answer {
+            // Another account's by now: its library is not this one's to show.
+            _ if st.it.data_sync_id() != account => {}
             Ok((toggle, changed)) => {
                 let toggle = LibraryToggle { in_library: save, ..toggle };
                 cx.global_mut::<Ratings>().library.insert(id, toggle.clone());
