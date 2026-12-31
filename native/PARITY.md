@@ -289,6 +289,11 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
 - [x] Remove from library: the card menu's library row, Save, Remove or In library, on every
       album, artist and playlist card (d77aadd6)
 - [x] Remove from library on Songs rows: the row's library token, or an unlike (c95feab5)
+- [x] Save to library and Remove from library in every song's menu, the player's and the queue's
+      (f5295ee1e, #1098); past the Tauri app: a search row's token is asked for on the click, not
+      each time its menu opens, a stale one is replaced, and Library's Songs shows the change at once
+- [ ] A like or unlike from another list shows in Library's Songs without a refresh: a liked song
+      is in that list too
 - [x] Filter on every list of cards (c95feab5)
 - [x] Local folders: add, remove, rescan (1ae2be02)
 - [x] New in the native app (c95feab5): All is an overview (Liked Music, On Repeat, the most
@@ -328,6 +333,8 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
       artist cards with their photograph clear at rest and the name on a shadow (45309b72, 5f21d47d)
 - [x] Plays column (96c13f38)
 - [x] Play, shuffle, radio
+- [x] The header's Play is Pause while the queue plays the page, On Repeat's too, and resumes it
+      (ccd35ea93, #1096)
 - [x] Header menus: Save to library (playlist), Save to playlist (album and list), Share,
       Subscribe (artist)
 - [x] Song filter (cc98e0f8)
