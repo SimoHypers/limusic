@@ -1043,8 +1043,6 @@
 			"join_requests": "Žádosti o připojení",
 			"in_room": "V místnosti ({count})",
 			"you": "(vy)",
-			"connected": "Připojeno",
-			"disconnected": "Odpojeno",
 			"make_host": "Předat hostitelství",
 			"remove": "Odebrat",
 			"suggestions": "Návrhy",

@@ -989,8 +989,6 @@
 			"join_requests": "Запросы на вход",
 			"in_room": "В комнате ({count})",
 			"you": "(вы)",
-			"connected": "Подключено",
-			"disconnected": "Отключено",
 			"make_host": "Сделать организатором",
 			"remove": "Исключить",
 			"suggestions": "Предложенные треки",

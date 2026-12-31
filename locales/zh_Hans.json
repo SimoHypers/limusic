@@ -1369,8 +1369,6 @@
 			"join_requests": "加入请求",
 			"in_room": "房间内（{count}）",
 			"you": "（你）",
-			"connected": "已连接",
-			"disconnected": "已断开",
 			"make_host": "设为主持人",
 			"remove": "移除",
 			"suggestions": "建议",

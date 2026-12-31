@@ -766,8 +766,6 @@
 			"join_requests": "参加リクエスト",
 			"in_room": "ルーム内のユーザー ({count})",
 			"you": "（あなた）",
-			"connected": "接続済み",
-			"disconnected": "切断",
 			"make_host": "ホストにする",
 			"remove": "退出させる",
 			"suggestions": "提案",

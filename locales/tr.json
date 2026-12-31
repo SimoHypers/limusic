@@ -1037,8 +1037,6 @@
 			"join_requests": "Katılma istekleri",
 			"in_room": "Odadakiler ({count})",
 			"you": "(siz)",
-			"connected": "Bağlı",
-			"disconnected": "Bağlantı kesildi",
 			"make_host": "Ev sahibi yap",
 			"remove": "Çıkar",
 			"suggestions": "Öneriler",
