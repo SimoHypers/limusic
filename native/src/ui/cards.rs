@@ -151,9 +151,6 @@ pub fn play_item(item: &BrowseItem, shuffle: bool, card: Option<ElementId>, cx: 
                 // Only a play that started goes to Jump back in.
                 super::home::note_recent(&st, &source);
                 cx.update(|cx| {
-                    if kind == "album" {
-                        remember_album(&source.id, from.as_deref());
-                    }
                     super::queue::remember_art(&title, art, cx);
                     nav::open_player(cx)
                 });
@@ -1082,8 +1079,6 @@ thread_local! {
     /// What plays, as the shell last saw it (`set_now`): every card on every page reads it for
     /// its mark.
     static NOW: RefCell<Now> = RefCell::new(Now::default());
-    /// Album audio playlist ids (`OLAK5uy_...`) mapped to their album browse ids (`MPRE...`).
-    static ALBUM_SOURCES: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
     /// Set by Home around its rows: a row that falls short of the page's right edge grows its cards
     /// until it reaches it (D68). Read where the row is built: a lit copy keeps the size it was
     /// given.
@@ -1094,30 +1089,14 @@ fn bare_id(id: &str) -> &str {
     id.strip_prefix("VL").unwrap_or(id)
 }
 
-/// Record which album browse id owns the audio playlist id that the queue stores as `source_id`.
-pub(super) fn remember_album(browse_id: &str, playlist_id: Option<&str>) {
-    let Some(playlist_id) = playlist_id.filter(|id| !id.is_empty()) else { return };
-    ALBUM_SOURCES.with_borrow_mut(|map| {
-        map.insert(bare_id(playlist_id).to_owned(), browse_id.to_owned());
-    });
-}
-
-/// Resolve the active album browse id only when the queue itself plays from an album source.
-pub(super) fn album_for_source(source_id: &str, track_album_id: Option<&str>) -> Option<String> {
-    let bare = bare_id(source_id);
-    if let Some(mapped) = ALBUM_SOURCES.with_borrow(|map| map.get(bare).cloned()) {
-        return Some(mapped);
-    }
-    bare.starts_with("OLAK5uy_").then(|| track_album_id.map(str::to_owned)).flatten()
-}
-
-/// What plays: the song, the album it is from, and the playlist the queue plays from until
-/// autoplay has moved past its end (`sidebar::playing_from`).
+/// What plays: the song, the album it is from, and the playlist or album the queue plays from until
+/// autoplay has moved past its end (`detail::source_of`).
 #[derive(Clone, Default, PartialEq)]
 pub struct Now {
     pub song: Option<String>,
     pub album: Option<String>,
     pub from: Option<String>,
+    pub from_album: Option<String>,
     pub playing: bool,
 }
 
@@ -1141,18 +1120,25 @@ pub(super) fn playing(item: &BrowseItem) -> bool {
     })
 }
 
+/// Whether the queue plays from this playlist or album. An album is marked (`playing`) when a
+/// playlist plays one of its songs too, but its button is not that playlist's.
+fn plays_from(item: &BrowseItem) -> bool {
+    match item.kind {
+        "album" => NOW.with_borrow(|now| now.from_album.as_deref() == Some(item.id.as_str())),
+        kind => kind == "playlist" && playing(item),
+    }
+}
+
 /// Whether a playlist or album is actively playing (not paused).
 pub(super) fn is_playing(item: &BrowseItem) -> bool {
-    matches!(item.kind, "playlist" | "album") && playing(item) && NOW.with_borrow(|now| now.playing)
+    plays_from(item) && NOW.with_borrow(|now| now.playing)
 }
 
 /// Toggle playback when a card's active playlist or album is clicked; otherwise play it.
 pub(super) fn toggle_or_play(item: &BrowseItem, card: Option<ElementId>, cx: &mut App) {
-    if matches!(item.kind, "playlist" | "album") && playing(item) {
-        nav::run(cx, |st| Box::pin(async move { st.resume_or_toggle().await }));
-        return;
+    if !plays_from(item) || !super::detail::toggle_list(cx) {
+        play_item(item, false, card, cx);
     }
-    play_item(item, false, card, cx);
 }
 
 /// The play or pause glyph for a playlist or album button.
@@ -2712,53 +2698,29 @@ mod tests {
         assert_eq!((s.artist_id.as_deref(), s.album_id.as_deref()), (Some("UCa"), Some("MPRE")));
     }
 
+    /// The mark goes to the song's album whatever plays it, the button only to the list played.
     #[test]
-    fn play_icon_switches_to_pause_only_for_playing_playlist_or_album() {
-        let playlist = BrowseItem { id: "VLPL123".into(), ..item("playlist") };
-        let other_playlist = BrowseItem { id: "PL999".into(), ..item("playlist") };
-        let album = BrowseItem { id: "MPRE1".into(), ..item("album") };
-        let song = BrowseItem { id: "vid1".into(), ..item("song") };
-
-        NOW.set(Now {
-            song: Some("vid1".into()),
-            album: Some("MPRE1".into()),
-            from: Some("PL123".into()),
-            playing: true,
-        });
-        assert_eq!(play_icon(&playlist), "PauseIcon");
-        assert_eq!(play_icon(&album), "PauseIcon");
-        assert_eq!(play_icon(&other_playlist), "PlayIcon");
-        assert_eq!(play_icon(&song), "PlayIcon");
-
-        NOW.set(Now {
-            song: Some("vid1".into()),
-            album: Some("MPRE1".into()),
-            from: Some("PL123".into()),
-            playing: false,
-        });
-        assert_eq!(play_icon(&playlist), "PlayIcon");
-        assert_eq!(play_icon(&album), "PlayIcon");
-        assert!(playing(&playlist) && playing(&album));
-
-        NOW.set(Now::default());
-        assert_eq!(play_icon(&playlist), "PlayIcon");
-    }
-
-    #[test]
-    fn album_for_source_maps_album_playlist_and_ignores_other_playlists() {
-        ALBUM_SOURCES.with_borrow_mut(HashMap::clear);
-        remember_album("MPREb_123", Some("VLOLAK5uy_abc"));
-
-        assert_eq!(
-            album_for_source("OLAK5uy_abc", Some("MPREb_other")).as_deref(),
-            Some("MPREb_123")
-        );
-        assert_eq!(
-            album_for_source("OLAK5uy_restored", Some("MPREb_restored")).as_deref(),
-            Some("MPREb_restored")
-        );
-        assert_eq!(album_for_source("PL999", Some("MPREb_123")), None);
-        assert_eq!(album_for_source("RDCLAK5uy_mix", Some("MPREb_123")), None);
-        ALBUM_SOURCES.with_borrow_mut(HashMap::clear);
+    fn a_card_is_pause_only_while_its_list_plays() {
+        let of = |kind, id: &str| BrowseItem { id: id.into(), ..item(kind) };
+        let (playlist, other) = (of("playlist", "VLPL123"), of("playlist", "PL999"));
+        let (album, song) = (of("album", "MPRE1"), of("song", "vid1"));
+        let (yes, no) = ("PauseIcon", "PlayIcon");
+        for (from, from_album, playing_now, icons) in [
+            (Some("PL123"), None, true, [yes, no, no, no]),
+            (Some("PL123"), None, false, [no; 4]),
+            (Some("OLAK5uy_1"), Some("MPRE1"), true, [no, no, yes, no]),
+            (Some("OLAK5uy_1"), Some("MPRE1"), false, [no; 4]),
+            (None, None, true, [no; 4]),
+        ] {
+            NOW.set(Now {
+                song: Some("vid1".into()),
+                album: Some("MPRE1".into()),
+                from: from.map(Into::into),
+                from_album: from_album.map(Into::into),
+                playing: playing_now,
+            });
+            assert_eq!([&playlist, &other, &album, &song].map(play_icon), icons, "{from:?}");
+            assert!(playing(&song) && playing(&album) && !playing(&other));
+        }
     }
 }
