@@ -1775,7 +1775,7 @@ pub fn get_gamma_correction_ratios(gamma: f32) -> [f32; 4] {
 #[expect(missing_docs)]
 pub enum AtlasKey {
     Glyph(RenderGlyphParams),
-    /// LIMUSIC: a glyph with a clear pixel all round, for `Window::paint_glyph_moved`.
+    /// LIMUSIC: a glyph with two clear pixels all round, for `Window::paint_glyph_moved`.
     MovedGlyph(RenderGlyphParams),
     Svg(RenderSvgParams),
     Image(RenderImageParams),

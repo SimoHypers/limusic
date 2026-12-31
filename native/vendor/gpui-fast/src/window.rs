@@ -5286,8 +5286,9 @@ impl Window {
 
     /// LIMUSIC: [`Self::paint_glyph`] with the glyph's box scaled by `scale` and then moved by
     /// `shift`, in device pixels from the window's corner, so it travels by fractions of a pixel
-    /// where a glyph steps a whole one. Its tile has a clear pixel all round: between two pixels
-    /// the sampler reads past the glyph's edge, into whatever the atlas packed beside it.
+    /// where a glyph steps a whole one. Its tile has two clear pixels all round and is drawn without
+    /// the outer one: between two pixels the sampler reads half a pixel past what is drawn, which
+    /// at the tile's own edge is whatever the atlas packed beside it.
     pub fn paint_glyph_moved(
         &mut self,
         origin: Point<Pixels>,
@@ -5318,7 +5319,7 @@ impl Window {
         if raster_bounds.is_zero() {
             return Ok(());
         }
-        let tile = self
+        let mut tile = self
             .sprite_atlas
             .get_or_insert_with(crate::AtlasKey::MovedGlyph(params.clone()), &mut || {
                 let (size, bytes) = self.text_system().rasterize_glyph(&params)?;
@@ -5326,6 +5327,7 @@ impl Window {
                 Ok(Some((size, Cow::Owned(bytes))))
             })?
             .expect("Callback above only errors or returns Some");
+        tile.bounds = drawn_part(tile.bounds);
         let rest = integer_origin
             + raster_bounds
                 .origin
@@ -10988,18 +10990,26 @@ mod inspector_tests {
     }
 }
 
-/// LIMUSIC: a glyph's raster, one byte or four a pixel, with a clear pixel added on every side.
+/// LIMUSIC: a glyph's raster, one byte or four a pixel, with two clear pixels added on every side.
 fn clear_edge(size: Size<DevicePixels>, bytes: &[u8]) -> (Size<DevicePixels>, Vec<u8>) {
     let (w, h) = (size.width.0 as usize, size.height.0 as usize);
     let px = bytes.len() / (w * h).max(1);
-    let stride = (w + 2) * px;
-    let mut out = vec![0; stride * (h + 2)];
+    let stride = (w + 4) * px;
+    let mut out = vec![0; stride * (h + 4)];
     for (y, row) in bytes.chunks_exact((w * px).max(1)).take(h).enumerate() {
-        let at = (y + 1) * stride + px;
+        let at = (y + 2) * stride + 2 * px;
         out[at..at + w * px].copy_from_slice(row);
     }
-    let grown = size.map(|v| v + DevicePixels(2));
+    let grown = size.map(|v| v + DevicePixels(4));
     (grown, out)
+}
+
+/// LIMUSIC: what is drawn of a [`clear_edge`] tile: all but its outermost pixels.
+fn drawn_part(tile: Bounds<DevicePixels>) -> Bounds<DevicePixels> {
+    Bounds {
+        origin: tile.origin.map(|v| v + DevicePixels(1)),
+        size: tile.size.map(|v| v - DevicePixels(2)),
+    }
 }
 
 /// LIMUSIC: an event from the platform, in screen pixels, in the window's zoomed pixels (see
