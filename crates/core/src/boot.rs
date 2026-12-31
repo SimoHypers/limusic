@@ -199,7 +199,7 @@ pub fn build(
     // live here so that nothing ever has to hand it to the UI.
     let lt_url = db.get_setting("lt_server_url").unwrap_or_default();
     let lt_auto_admit = db.get_setting("lt_auto_admit").as_deref() == Some("1");
-    let lt_allow_guests = db.get_setting("lt_guest_control").as_deref() == Some("1");
+    let lt_allow_guests = db.get_setting(listentogether::CONTROL_KEY).as_deref() == Some("1");
     let lt_face = db.get_setting(listentogether::FACE_KEY).unwrap_or_default();
     let (lt, lt_sync_rx) = listentogether::LtSession::new(
         front.clone(),

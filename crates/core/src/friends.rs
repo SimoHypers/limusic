@@ -31,7 +31,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::db::{now_secs, Db};
 use crate::host::App;
-use crate::listentogether::{connect_ws, invite, shareable_id};
+use crate::listentogether::{connect_ws, invite, shareable_id, FRIENDS_CONTROL_KEY};
 
 const DEFAULT_SERVER: &str = "https://friends.limusic.app";
 /// Who this device is signed in as. A credential: in a backup only with the others, never in
@@ -1318,7 +1318,8 @@ impl FriendsSession {
         let st = self.app.try_state().ok_or("internal")?;
         if !st.lt.in_room().await {
             let me = self.enter(&st.lt).await;
-            st.lt.create_room(me).await;
+            let control = self.db.get_setting(FRIENDS_CONTROL_KEY).as_deref() != Some("0");
+            st.lt.create_room_for_friends(me, control).await;
         }
         let deadline = Instant::now() + Duration::from_secs(20);
         let invite = loop {

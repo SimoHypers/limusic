@@ -30,6 +30,12 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 /// The [`Face`] this listener picked, as JSON.
 pub const FACE_KEY: &str = "native_lt_face";
 
+/// "1" while the host lets guests control playback.
+pub const CONTROL_KEY: &str = "lt_guest_control";
+/// The same for a room opened for a friend, where it is on until the host says "0": they picked who
+/// comes in.
+pub const FRIENDS_CONTROL_KEY: &str = "lt_friends_control";
+
 /// Playback intents the connection hands to the bridge task to apply to the local player.
 #[derive(Debug, Clone)]
 pub enum SyncCommand {
@@ -147,6 +153,9 @@ struct Inner {
     /// `auto_admit`: each host announces it on taking the role, since the server drops it on a
     /// host change.
     allow_guests: bool,
+    /// The room was opened for a friend: this choice goes in place of `allow_guests`, and both are
+    /// kept apart ([`FRIENDS_CONTROL_KEY`]). `None` in every other room.
+    for_friends: Option<bool>,
     /// Host: people invited by name, who come in without being asked about. Each name lets one
     /// person into this room, for as long as an invite is good.
     // shortcut: a name is no proof. Whoever has the room's code and takes the name first gets in; a
@@ -206,6 +215,7 @@ impl Inner {
         self.expected.clear();
         self.suggestions.clear();
         self.guest_control = false;
+        self.for_friends = None;
         self.outbound = None;
         self.status_connected = false;
         self.connecting = false;
@@ -243,11 +253,16 @@ impl Inner {
         }
     }
 
+    /// Host: whether guests may control this room.
+    fn lets_guests(&self) -> bool {
+        self.for_friends.unwrap_or(self.allow_guests)
+    }
+
     /// Host: whether to run a guest's control. Only what a guest's player bar and queue panel
     /// send; adding goes through suggestions as before, and replacing the queue and the Autoplay
     /// setting stay the host's.
     fn admit_guest(&mut self, action: &RemoteAction, now: std::time::Instant) -> bool {
-        if self.role != Role::Host || !self.allow_guests {
+        if self.role != Role::Host || !self.lets_guests() {
             return false;
         }
         match action {
@@ -358,11 +373,25 @@ impl LtSession {
     }
 
     /// Host: let guests control playback, or stop. Sent at once when hosting, and on taking the
-    /// role otherwise.
-    pub async fn set_allow_guests(&self, on: bool) {
-        self.inner.lock().await.allow_guests = on;
+    /// role otherwise. Answers with the setting that keeps the choice: a room opened for a friend
+    /// has its own.
+    pub async fn set_allow_guests(&self, on: bool) -> &'static str {
+        let key = {
+            let mut inner = self.inner.lock().await;
+            match &mut inner.for_friends {
+                Some(f) => {
+                    *f = on;
+                    FRIENDS_CONTROL_KEY
+                }
+                None => {
+                    inner.allow_guests = on;
+                    CONTROL_KEY
+                }
+            }
+        };
         self.announce_guest_control().await;
         self.emit_state().await;
+        key
     }
 
     /// `face` for the next rooms, unless the user picked one for them.
@@ -392,11 +421,11 @@ impl LtSession {
     async fn announce_guest_control(&self) {
         let on = {
             let mut inner = self.inner.lock().await;
-            if inner.role != Role::Host || inner.guest_control == inner.allow_guests {
+            if inner.role != Role::Host || inner.guest_control == inner.lets_guests() {
                 return;
             }
-            inner.guest_control = inner.allow_guests;
-            inner.allow_guests
+            inner.guest_control = inner.lets_guests();
+            inner.guest_control
         };
         self.send(ClientMessage::SetGuestControl { on }).await;
     }
@@ -465,12 +494,18 @@ impl LtSession {
 
     pub async fn create_room(self: &Arc<Self>, username: String) {
         let face = self.inner.lock().await.face.clone();
-        self.start(ClientMessage::CreateRoom { username, face }).await;
+        self.start(ClientMessage::CreateRoom { username, face }, None).await;
+    }
+
+    /// A room opened for a friend. `control`: whether they may control it.
+    pub async fn create_room_for_friends(self: &Arc<Self>, username: String, control: bool) {
+        let face = self.inner.lock().await.face.clone();
+        self.start(ClientMessage::CreateRoom { username, face }, Some(control)).await;
     }
 
     pub async fn join_room(self: &Arc<Self>, code: String, username: String) {
         let face = self.inner.lock().await.face.clone();
-        self.start(ClientMessage::JoinRoom { room_code: code, username, face }).await;
+        self.start(ClientMessage::JoinRoom { room_code: code, username, face }, None).await;
     }
 
     pub async fn approve_join(&self, user_id: String) {
@@ -548,12 +583,13 @@ impl LtSession {
 
     // --- connection loop --------------------------------------------------------------------
 
-    async fn start(self: &Arc<Self>, initial: ClientMessage) {
+    async fn start(self: &Arc<Self>, initial: ClientMessage, for_friends: Option<bool>) {
         // Cancel any existing connection, reset, then spawn a fresh loop.
         self.gen.fetch_add(1, Ordering::SeqCst);
         {
             let mut inner = self.inner.lock().await;
             inner.reset_room();
+            inner.for_friends = for_friends;
             inner.connecting = true;
             inner.requesting = true; // waiting for the room to materialize
         }
@@ -999,7 +1035,7 @@ impl LtSession {
             "myId": inner.my_id,
             "serverUrl": inner.server_url,
             "autoAdmit": inner.auto_admit,
-            "allowGuests": inner.allow_guests,
+            "allowGuests": inner.lets_guests(),
             // A guest's controls go to the host (#603).
             "guestControl": inner.guest_control,
             // Sent so the settings panel can show what "the default" actually is once the user
@@ -1320,6 +1356,16 @@ mod tests {
         h.reset_room();
         assert!(h.allow_guests && !h.guest_control);
 
+        // In a room opened for a friend, that room's choice goes, and only there.
+        let mut h = host(false);
+        h.for_friends = Some(true);
+        assert!(h.admit_guest(&RemoteAction::Pause, t0));
+        h.for_friends = Some(false);
+        h.allow_guests = true;
+        assert!(!h.admit_guest(&RemoteAction::Pause, t0));
+        h.reset_room();
+        assert!(h.lets_guests());
+
         // A guest's own preference is not theirs to apply.
         let mut g = Inner { role: Role::Guest, allow_guests: true, ..Inner::default() };
         assert!(!g.admit_guest(&RemoteAction::Pause, t0));
@@ -1371,6 +1417,42 @@ mod tests {
     /// whatever the server says of it (this one predates faces).
     #[tokio::test]
     async fn closing_the_app_leaves_the_room() {
+        let (url, server) = one_room().await;
+        let fox = Face { pic: Some("fox".into()), ..Face::default() };
+        let front = crate::host::App::new(crate::boot::tests::NoWindow);
+        let (lt, mut sync) = LtSession::new(front, url, false, false, fox.clone());
+        // Outside a room there is nobody to tell, and nothing to wait for.
+        lt.leave_for_good().await;
+
+        lt.create_room("Me".into()).await;
+        assert!(matches!(sync.recv().await, Some(SyncCommand::HostSeed)));
+        assert_eq!(lt.inner.lock().await.users[0].face, fox);
+
+        tokio::time::timeout(Duration::from_secs(5), lt.leave_for_good()).await.unwrap();
+        assert!(!lt.in_room().await);
+        let heard = server.await.unwrap();
+        assert!(heard[0].contains(r#""face":{"pic":"fox"}"#), "{heard:?}");
+        assert_eq!(heard.last().unwrap(), r#"{"type":"leave_room"}"#);
+    }
+
+    #[tokio::test]
+    async fn a_friend_may_control_the_room_opened_for_them() {
+        let (url, server) = one_room().await;
+        let front = crate::host::App::new(crate::boot::tests::NoWindow);
+        let (lt, mut sync) = LtSession::new(front, url, false, false, Face::default());
+        lt.create_room_for_friends("Me".into(), true).await;
+        assert!(matches!(sync.recv().await, Some(SyncCommand::HostSeed)));
+        assert_eq!(lt.set_allow_guests(false).await, FRIENDS_CONTROL_KEY);
+        lt.leave_for_good().await;
+        let heard = server.await.unwrap();
+        let said = |on| format!(r#"{{"type":"set_guest_control","on":{on}}}"#);
+        assert_eq!(heard[1..3], [said(true), said(false)]);
+        // Every other room goes by the other choice.
+        assert_eq!(lt.set_allow_guests(true).await, CONTROL_KEY);
+    }
+
+    /// A server that opens a room for whoever connects, and what it was told until they left.
+    async fn one_room() -> (String, tokio::task::JoinHandle<Vec<String>>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("ws://{}/ws", listener.local_addr().unwrap());
         let server = tokio::spawn(async move {
@@ -1392,22 +1474,7 @@ mod tests {
             }
             heard
         });
-
-        let fox = Face { pic: Some("fox".into()), ..Face::default() };
-        let front = crate::host::App::new(crate::boot::tests::NoWindow);
-        let (lt, mut sync) = LtSession::new(front, url, false, false, fox.clone());
-        // Outside a room there is nobody to tell, and nothing to wait for.
-        lt.leave_for_good().await;
-
-        lt.create_room("Me".into()).await;
-        assert!(matches!(sync.recv().await, Some(SyncCommand::HostSeed)));
-        assert_eq!(lt.inner.lock().await.users[0].face, fox);
-
-        tokio::time::timeout(Duration::from_secs(5), lt.leave_for_good()).await.unwrap();
-        assert!(!lt.in_room().await);
-        let heard = server.await.unwrap();
-        assert!(heard[0].contains(r#""face":{"pic":"fox"}"#), "{heard:?}");
-        assert_eq!(heard.last().unwrap(), r#"{"type":"leave_room"}"#);
+        (url, server)
     }
 
     #[tokio::test]

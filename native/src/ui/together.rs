@@ -1508,8 +1508,8 @@ impl SetFlag {
                 st.lt.set_auto_admit(on).await;
             }
             SetFlag::AllowGuests(on) => {
-                st.db.set_setting("lt_guest_control", flag(on));
-                st.lt.set_allow_guests(on).await;
+                let key = st.lt.set_allow_guests(on).await;
+                st.db.set_setting(key, flag(on));
             }
         }
     }
