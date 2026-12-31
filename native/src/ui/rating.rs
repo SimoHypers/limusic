@@ -20,6 +20,8 @@ pub struct Ratings {
     saved: HashMap<String, Vec<String>>,
     /// Songs saved to the library or taken out here, over what their rows came with.
     library: HashMap<String, LibraryToggle>,
+    /// Songs whose save or removal YouTube has not answered yet.
+    saving: HashSet<String>,
     /// Times the playing song turned liked here: the bar's heart pops on each.
     pub pops: u32,
 }
@@ -212,6 +214,10 @@ pub fn in_library(song: &SongItem, cx: &App) -> bool {
 /// Save `song` to the library or take it out, shown at once and put back if YouTube refuses.
 pub fn set_in_library(song: &SongItem, save: bool, cx: &mut App) {
     let (st, id) = (nav::state(cx), song.video_id.clone());
+    // One at a time for a song: undoing the second would put back what the first only hoped for.
+    if !cx.global_mut::<Ratings>().saving.insert(id.clone()) {
+        return;
+    }
     let known = toggle_of(song, cx);
     let shown = LibraryToggle {
         in_library: save,
@@ -230,28 +236,31 @@ pub fn set_in_library(song: &SongItem, save: bool, cx: &mut App) {
     let song = song.clone();
     cx.spawn(async move |cx| {
         let answer = job.await.unwrap_or_else(|e| Err(e.to_string()));
-        let _ = cx.update(|cx| match answer {
-            // Another account's by now: its library is not this one's to show.
-            _ if st.it.data_sync_id() != account => {}
-            Ok((toggle, changed)) => {
-                let toggle = LibraryToggle { in_library: save, ..toggle };
-                cx.global_mut::<Ratings>().library.insert(id, toggle.clone());
-                let word = match (save, changed) {
-                    (true, true) => "library.saved_to_library",
-                    (true, false) => "toasts.already_in_library",
-                    (false, _) => "toasts.removed_from_library",
-                };
-                toast::success(cx, t(word));
-                let song = SongItem { library: Some(toggle), ..writes::playlist_row(song) };
-                nav::song_saved(song, cx);
-            }
-            Err(e) => {
-                let library = &mut cx.global_mut::<Ratings>().library;
-                match before {
-                    Some(toggle) => library.insert(id, toggle),
-                    None => library.remove(&id),
-                };
-                toast::error(cx, e);
+        let _ = cx.update(|cx| {
+            cx.global_mut::<Ratings>().saving.remove(&id);
+            match answer {
+                // Another account's by now: its library is not this one's to show.
+                _ if st.it.data_sync_id() != account => {}
+                Ok((toggle, changed)) => {
+                    let toggle = LibraryToggle { in_library: save, ..toggle };
+                    cx.global_mut::<Ratings>().library.insert(id, toggle.clone());
+                    let word = match (save, changed) {
+                        (true, true) => "library.saved_to_library",
+                        (true, false) => "toasts.already_in_library",
+                        (false, _) => "toasts.removed_from_library",
+                    };
+                    toast::success(cx, t(word));
+                    let song = SongItem { library: Some(toggle), ..writes::playlist_row(song) };
+                    nav::song_saved(song, cx);
+                }
+                Err(e) => {
+                    let library = &mut cx.global_mut::<Ratings>().library;
+                    match before {
+                        Some(toggle) => library.insert(id, toggle),
+                        None => library.remove(&id),
+                    };
+                    toast::error(cx, e);
+                }
             }
         });
     })

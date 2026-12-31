@@ -291,6 +291,8 @@ struct Songs {
     /// The filter was opened. It can only match rows that have arrived, so from then on every
     /// page comes in behind it (#316).
     walk: bool,
+    /// Saved or taken out while the first page was on its way, which may not know of it.
+    late: Vec<SongItem>,
 }
 
 impl Songs {
@@ -308,6 +310,7 @@ impl Songs {
             loading_more: false,
             more_failed: false,
             walk: false,
+            late: Vec::new(),
         }
     }
 
@@ -753,7 +756,10 @@ impl LibraryPage {
     /// A song was saved to the library or taken out, here or from any other list's menu.
     pub(super) fn song_saved(&mut self, song: SongItem, cx: &mut Context<Self>) {
         if !self.songs.loaded {
-            return; // it is read whole when the tab opens
+            if self.songs.loading {
+                self.songs.late.push(song);
+            }
+            return; // else it is read whole when the tab opens
         }
         let saved = song.library.as_ref().is_some_and(|l| l.in_library);
         let at = self.songs.items.iter().position(|s| s.video_id == song.video_id);
@@ -808,6 +814,7 @@ impl LibraryPage {
             move |this, got, cx| {
                 let s = this.list_of(uploads);
                 s.loading = false;
+                let late = std::mem::take(&mut s.late);
                 match got {
                     Ok(page) => {
                         s.items = page.items;
@@ -818,6 +825,9 @@ impl LibraryPage {
                     Err(e) => s.error = Some(e),
                 }
                 let walk = s.walk;
+                for song in late {
+                    this.song_saved(song, cx);
+                }
                 this.layout(false, cx);
                 if walk {
                     this.more_songs(uploads, cx);
