@@ -240,24 +240,29 @@ function Podium({ entries, songs }: { entries: Entry[]; songs: Song[] | null }) 
               href={`?u=${encodeURIComponent(e.handle)}`}
               className={`field ${lead ? 'crimson' : 'plum'} group flex h-full flex-col overflow-clip rounded-3xl`}
             >
+              {/* One picture under the pointer: the covers grow together, not each in its own place. */}
               <span
                 aria-hidden
-                className={`grid shrink-0 grid-rows-2 overflow-clip lg:h-64 ${
-                  lead ? 'h-44 grid-cols-4 sm:h-80 md:h-56 md:max-lg:grid-cols-8 md:max-lg:grid-rows-1' : 'h-28 grid-cols-3 sm:h-52'
-                }`}
+                className={`shrink-0 overflow-clip lg:h-64 ${lead ? 'h-44 sm:h-80 md:h-56' : 'h-28 sm:h-52'}`}
               >
-                {Array.from({ length: n }, (_, c) => (
-                  <span key={c} className="overflow-hidden bg-text/8">
-                    {covers.length > 0 && (
-                      <img
-                        src={covers[c % covers.length]}
-                        alt=""
-                        referrerPolicy="no-referrer"
-                        className="size-full object-cover transition-[scale] duration-[1200ms] ease-out group-hover:scale-110"
-                      />
-                    )}
-                  </span>
-                ))}
+                <span
+                  className={`grid size-full grid-rows-2 transition-[scale] duration-[1200ms] ease-out group-hover:scale-[1.06] ${
+                    lead ? 'grid-cols-4 md:max-lg:grid-cols-8 md:max-lg:grid-rows-1' : 'grid-cols-3'
+                  }`}
+                >
+                  {Array.from({ length: n }, (_, c) => (
+                    <span key={c} className="bg-text/8">
+                      {covers.length > 0 && (
+                        <img
+                          src={covers[c % covers.length]}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          className="size-full object-cover"
+                        />
+                      )}
+                    </span>
+                  ))}
+                </span>
               </span>
               <span className={`relative flex flex-1 flex-col ${lead ? 'px-5 pb-6 sm:px-8 sm:pb-8' : 'px-4 pb-5 sm:px-6 sm:pb-7'}`}>
                 <span className="flex items-end justify-between">
