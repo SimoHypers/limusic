@@ -77,16 +77,21 @@ struct Account {
     unread: bool,
 }
 
-/// The [`SETTING`] row of a backup as it is restored here, over the row that is here now.
-pub(crate) fn restored(row: &str, here: Option<&str>) -> String {
+/// The [`SETTING`] row of a backup as it is restored here, over the row that is here now. `None`
+/// when that one stays.
+pub(crate) fn restored(row: &str, here: Option<&str>) -> Option<String> {
     let read = |s: &str| serde_json::from_str::<Account>(s).ok();
-    match read(row) {
-        // Without the code there is no other key to be had, and our own needs none.
-        Some(a) if a.recovery.is_some() && here.and_then(read).is_none_or(|h| h.key != a.key) => {
-            serde_json::to_string(&Account { copied: true, ..a }).unwrap_or_default()
-        }
-        _ => row.into(),
+    let theirs = read(row)?;
+    // One that signs in to nothing never takes the place of ours. The same one is ours as it was
+    // then, and its recovery code may have been replaced since.
+    if here.and_then(read).is_some_and(|h| theirs.key.is_empty() || h.key == theirs.key) {
+        return None;
     }
+    // Without the code there is no other key to be had.
+    if theirs.key.is_empty() || theirs.recovery.is_none() {
+        return Some(row.into());
+    }
+    serde_json::to_string(&Account { copied: true, ..theirs }).ok()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

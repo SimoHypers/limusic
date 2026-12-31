@@ -1,6 +1,6 @@
 //! Backup and restore of the user's own data.
 //!
-//! One JSON file, split into the five sections the dialog offers (`KINDS`), so a copy can be made
+//! One JSON file, split into the six sections the dialog offers (`KINDS`), so a copy can be made
 //! without the credentials in it, and restored a section at a time. Caches are never in it: stream
 //! URLs, lyrics, YouTube playlist contents, Spotify import matches and the index of the user's own
 //! files all rebuild themselves, and the karaoke models are gigabytes.
@@ -218,9 +218,10 @@ pub const NATIVE_INTERNAL_KEYS: [&str; 19] = [
     "native_window",
 ];
 
-/// The five things the dialog offers, in its order. These strings cross the Tauri boundary, so the
+/// The six things the dialog offers, in its order. These strings cross the Tauri boundary, so the
 /// UI ticks exactly these.
-pub const KINDS: [&str; 5] = ["settings", "playlists", "history", "connections", "credentials"];
+pub const KINDS: [&str; 6] =
+    ["settings", "playlists", "history", "connections", "friends", "credentials"];
 
 /// Settings rows that are a preference but that only Rust writes, so `UI_SETTINGS` does not name
 /// them: the Shortcuts, the blocked artists, the local folders, where the mini player sits, the
@@ -282,8 +283,9 @@ const CONNECTION_KEYS: [&str; 7] = [
 /// restored account's channel. `device_link` is in no section: its device id names this computer
 /// to the others, and a second computer restored from the file joined as this one, so neither
 /// listed the other (#1010).
-/// `friends` is this device's key to the friends server, and the way back in if the machine is lost.
-const CREDENTIAL_KEYS: [&str; 11] = [
+/// `friends` is a key too, with a section of its own: it opens that profile and nothing else, and a
+/// copy without it loses everybody in it with the machine.
+const CREDENTIAL_KEYS: [&str; 10] = [
     "session_cookie",
     "selected_identity_json",
     "data_sync_id",
@@ -294,7 +296,6 @@ const CREDENTIAL_KEYS: [&str; 11] = [
     "listenbrainz_token",
     "limusic_token",
     "account_selection_pending",
-    crate::friends::SETTING,
 ];
 
 /// A preference that stays on this machine: `proxy` is the address this install reaches the network
@@ -336,6 +337,9 @@ pub struct Backup {
     pub history: Option<HistoryPart>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connections: Option<BTreeMap<String, String>>,
+    /// The [`crate::friends::SETTING`] row. Absent without a profile, whatever was ticked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub friends: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub credentials: Option<CredentialsPart>,
 }
@@ -468,6 +472,7 @@ impl Backup {
             "playlists" => self.playlists.is_some(),
             "history" => self.history.is_some(),
             "connections" => self.connections.is_some(),
+            "friends" => self.friends.is_some(),
             "credentials" => self.credentials.is_some(),
             _ => false,
         };
@@ -531,6 +536,10 @@ pub fn export(
         }
         if want("connections") {
             b.connections = Some(settings_of(&all, |k| CONNECTION_KEYS.contains(&k)));
+        }
+        if want("friends") {
+            let row = all.iter().find(|(k, _)| k == crate::friends::SETTING);
+            b.friends = row.map(|(_, v)| v.clone());
         }
         if want("credentials") {
             b.credentials = Some(CredentialsPart {
@@ -641,10 +650,7 @@ pub fn restore(db: &Db, b: &Backup, kinds: &[String]) -> Result<Restored, String
             }
             write_settings(conn, &only(c, |k| CONNECTION_KEYS.contains(&k)))?;
         }
-        if let Some(cr) = b.credentials.as_ref().filter(|_| want("credentials")) {
-            // A file without a friends profile leaves the one here: its key is the only way in, where
-            // every other account can be signed in to again. One with a profile takes the old list too.
-            let friends = cr.values.contains_key(crate::friends::SETTING);
+        if let Some(row) = b.friends.as_ref().filter(|_| want("friends")) {
             let here: Option<String> = conn
                 .query_row(
                     "SELECT value FROM settings WHERE key = ?1",
@@ -652,15 +658,19 @@ pub fn restore(db: &Db, b: &Backup, kinds: &[String]) -> Result<Restored, String
                     |r| r.get(0),
                 )
                 .optional()?;
-            let old = CREDENTIAL_KEYS.into_iter().filter(|k| *k != crate::friends::SETTING);
-            for key in old.chain(crate::friends::KEYS.into_iter().filter(|_| friends)) {
+            if let Some(row) = crate::friends::restored(row, here.as_deref()) {
+                // Another profile's list goes with it.
+                for key in crate::friends::KEYS {
+                    conn.execute("DELETE FROM settings WHERE key = ?1", [key])?;
+                }
+                write_settings(conn, &[(crate::friends::SETTING.to_owned(), row)].into())?;
+            }
+        }
+        if let Some(cr) = b.credentials.as_ref().filter(|_| want("credentials")) {
+            for key in CREDENTIAL_KEYS {
                 conn.execute("DELETE FROM settings WHERE key = ?1", [key])?;
             }
-            let mut values = only(&cr.values, |k| CREDENTIAL_KEYS.contains(&k));
-            if let Some(row) = values.get_mut(crate::friends::SETTING) {
-                *row = crate::friends::restored(row, here.as_deref());
-            }
-            write_settings(conn, &values)?;
+            write_settings(conn, &only(&cr.values, |k| CREDENTIAL_KEYS.contains(&k)))?;
             conn.execute("DELETE FROM accounts", [])?;
             for a in &cr.accounts {
                 conn.execute(
@@ -832,31 +842,40 @@ mod tests {
     /// A friends key in a "settings only" copy would hand the profile to whoever gets the file, and
     /// who someone's friends are belongs in none.
     #[test]
-    fn friends_travel_with_the_credentials_or_not_at_all() {
-        assert!(CREDENTIAL_KEYS.contains(&crate::friends::SETTING));
-        for key in [crate::friends::SETTING, crate::friends::CACHE] {
-            assert!(!is_preference(key) && !CONNECTION_KEYS.contains(&key), "{key}");
-        }
+    fn friends_travel_in_their_own_section_or_not_at_all() {
+        let there = db();
+        there.set_setting(crate::friends::SETTING, r#"{"key":"theirs"}"#);
+        there.set_setting(crate::friends::CACHE, "Leo");
+        let text = |kinds: &[String]| {
+            serde_json::to_string(&export(&there, kinds, Some(BTreeMap::new())).unwrap()).unwrap()
+        };
+        assert!(text(&["friends".to_owned()]).contains("theirs"));
+        let rest: Vec<_> = kinds().into_iter().filter(|k| k != "friends").collect();
+        assert!(!text(&rest).contains("theirs"));
+        assert!(!text(&kinds()).contains("Leo"));
     }
 
     #[test]
     fn a_restore_never_mixes_two_friends_profiles_or_loses_the_only_key() {
         let there = db();
-        let creds = ["credentials".to_owned()];
-        let without = export(&there, &creds, None).unwrap();
-        there.set_setting(crate::friends::SETTING, "theirs");
-        let with = export(&there, &creds, None).unwrap();
+        let without = export(&there, &kinds(), None).unwrap();
+        assert!(!without.present().contains(&"friends"), "no profile, no section");
+        there.set_setting(crate::friends::SETTING, r#"{"key":"theirs"}"#);
+        let with = export(&there, &kinds(), None).unwrap();
         let here = db();
+        let ours = r#"{"key":"ours"}"#;
         for key in crate::friends::KEYS {
-            here.set_setting(key, "ours");
+            here.set_setting(key, ours);
         }
-        restore(&here, &without, &creds).unwrap();
-        assert!(crate::friends::KEYS
-            .iter()
-            .all(|k| here.get_setting(k).as_deref() == Some("ours")));
-        restore(&here, &with, &creds).unwrap();
+        restore(&here, &without, &["credentials".to_owned()]).unwrap();
+        restore(&here, &with, &["credentials".to_owned()]).unwrap();
+        let mut broken = export(&there, &["friends".to_owned()], None).unwrap();
+        broken.friends = Some("theirs".into());
+        restore(&here, &broken, &["friends".to_owned()]).unwrap();
+        assert!(crate::friends::KEYS.iter().all(|k| here.get_setting(k).as_deref() == Some(ours)));
+        restore(&here, &with, &["friends".to_owned()]).unwrap();
         let now = crate::friends::KEYS.map(|k| here.get_setting(k));
-        assert_eq!(now, [Some("theirs".into()), None, None]);
+        assert_eq!(now, [Some(r#"{"key":"theirs"}"#.into()), None, None]);
     }
 
     #[test]
@@ -896,6 +915,7 @@ mod tests {
         db.set_setting("lastfm_username", "someone");
         db.set_setting("session_cookie", "SID=secret");
         db.set_setting("lastfm_session_key", "lastfm-secret");
+        db.set_setting(crate::friends::SETTING, r#"{"key":"friends-secret"}"#);
         db.set_setting("proxy", "http://me:hunter2@proxy.local:8080");
         db.set_setting("potoken_session", "{\"token\":\"attested\"}");
         db.in_transaction(|c| {
@@ -955,6 +975,7 @@ mod tests {
         let b = serde_json::from_str::<serde_json::Value>(&again).unwrap();
         assert_eq!(a["history"], b["history"], "the same play comes back");
         assert_eq!(a["playlists"], b["playlists"], "the same playlist comes back");
+        assert!(a["friends"].is_string() && a["friends"] == b["friends"], "and the same profile");
         assert_eq!(a["settings"], b["settings"], "the same settings come back");
     }
 
@@ -967,6 +988,7 @@ mod tests {
             .unwrap();
         assert!(!text.contains("SID=secret"), "the session cookie stays behind");
         assert!(!text.contains("lastfm_session_key"));
+        assert!(!text.contains("friends-secret"));
         assert!(!text.contains("potoken_session"), "an expiring attestation is not a setting");
         assert!(
             !text.contains("hunter2"),
@@ -978,6 +1000,7 @@ mod tests {
     #[test]
     fn the_device_link_stays_on_its_computer() {
         let source = db();
+        seed(&source);
         source.set_setting("device_link", r#"{"device_id":"theirs"}"#);
         let text =
             serde_json::to_string(&export(&source, &kinds(), Some(BTreeMap::new())).unwrap())

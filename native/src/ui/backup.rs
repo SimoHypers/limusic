@@ -135,6 +135,7 @@ fn kind_icon(kind: &str) -> &'static str {
         "history" => "HistoryIcon",
         // Link01Icon in the web; the chain everywhere else here.
         "connections" => "Link04Icon",
+        "friends" => "UserMultiple02Icon",
         _ => "Key01Icon",
     }
 }
@@ -197,10 +198,14 @@ impl BackupDialog {
         this
     }
 
-    /// Everything the file or this install has, less credentials, which are only ever opted into.
+    /// Everything the file or this install has, less credentials, which are only ever opted into,
+    /// and a file's Friends profile where there is one here already: that key may be the only one.
     fn show(&mut self, m: Manifest, path: Option<PathBuf>, cx: &mut Context<Self>) {
-        self.picked =
-            KINDS.into_iter().filter(|k| m.present.contains(k) && *k != "credentials").collect();
+        let keep = self.mode == Mode::Restore && nav::state(cx).friends.signed_in();
+        self.picked = KINDS
+            .into_iter()
+            .filter(|k| m.present.contains(k) && *k != "credentials" && !(keep && *k == "friends"))
+            .collect();
         self.manifest = Some(m);
         self.path = path;
         cx.notify();
@@ -366,6 +371,7 @@ impl BackupDialog {
             "playlists" => c.playlists,
             "history" => c.plays,
             "connections" => c.connections,
+            "friends" => 1,
             _ => c.credentials + c.accounts,
         }
     }
@@ -747,13 +753,22 @@ impl Render for BackupDialog {
             if let (true, Some(m)) = (restoring, &self.manifest) {
                 col = col.child(self.file_card(m, cx));
             }
-            let cards: Vec<AnyElement> =
-                KINDS[..4].iter().enumerate().map(|(i, &k)| self.card(i, k, window, cx)).collect();
+            // An export has nothing to say about Friends to someone without a profile.
+            let friends = match &self.manifest {
+                Some(m) => m.present.contains(&"friends"),
+                None => nav::state(cx).friends.signed_in(),
+            };
+            let cards: Vec<AnyElement> = KINDS[..5]
+                .iter()
+                .enumerate()
+                .filter(|(_, &k)| restoring || k != "friends" || friends)
+                .map(|(i, &k)| self.card(i, k, window, cx))
+                .collect();
             col = col
                 .child(label(t("backup.group_data"), muted))
                 .child(div().flex().flex_col().gap_2().children(cards))
                 .child(label(t("backup.group_sign_in"), muted).mt_5())
-                .child(self.card(4, "credentials", window, cx));
+                .child(self.card(5, "credentials", window, cx));
             if warned > 0. {
                 let text = t(if restoring {
                     "backup.warn_credentials_restore"
