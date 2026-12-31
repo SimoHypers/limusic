@@ -40,10 +40,9 @@ pub struct Live {
 #[derive(Default)]
 struct Person {
     socks: Vec<Sock>,
-    now: Option<Now>,
+    /// What each of their devices plays, the newest song last: that one is what friends see.
+    now: Vec<Now>,
     last: Option<Song>,
-    /// When the socket behind `now` went away.
-    lost_at: Option<i64>,
     /// The status they picked and their line of text.
     mood: (Status, String),
     /// When their last socket went away.
@@ -62,12 +61,14 @@ impl Person {
     }
 }
 
-/// The song somebody plays, and who said so.
+/// The song a device plays.
 struct Now {
     song: Song,
     sock: u64,
     /// The device, which can come back on another socket.
     session: String,
+    /// When its socket went away.
+    lost_at: Option<i64>,
 }
 
 struct Sock {
@@ -97,9 +98,7 @@ impl Live {
     /// The caller announces that.
     pub fn sign_out(&mut self, person: &str, session: Option<&str>) {
         let Some(p) = self.people.get_mut(person) else { return };
-        if p.now.as_ref().is_some_and(|n| session.is_none_or(|id| id == n.session)) {
-            (p.now, p.lost_at) = (None, None);
-        }
+        p.now.retain(|n| session.is_some_and(|id| id != n.session));
         p.last = None;
         let bye = text(&ServerMessage::Bye { reason: "signed_out".into(), retry_after_s: 0 });
         p.socks.retain(|s| {
@@ -126,7 +125,7 @@ impl Live {
     fn songs(&self, person: &str) -> (Option<Song>, Option<Song>) {
         self.people
             .get(person)
-            .map(|p| (p.now.as_ref().map(|n| n.song.clone()), p.last.clone()))
+            .map(|p| (p.now.last().map(|n| n.song.clone()), p.last.clone()))
             .unwrap_or_default()
     }
 
@@ -145,7 +144,7 @@ impl Live {
     /// they played ends, and stays their last song.
     pub fn set_mood(&mut self, person: &str, mood: (Status, String), now: i64) {
         if mood.0 == Status::Off {
-            self.stop(person, now);
+            self.stop(person, now, |_| true);
         }
         let Some(p) = self.people.get_mut(person) else { return };
         p.mood = mood;
@@ -191,13 +190,17 @@ impl Live {
         self.signals.iter().filter(move |(t, _)| *t == me).map(|(_, i)| i)
     }
 
-    /// What plays ended: it becomes the last song. False when nothing played.
-    fn stop(&mut self, person: &str, now: i64) -> bool {
+    /// The songs that `ends` picks are over. The one friends saw becomes the last one; false when they
+    /// saw none of them.
+    fn stop(&mut self, person: &str, now: i64, ends: impl Fn(&Now) -> bool) -> bool {
         let Some(p) = self.people.get_mut(person) else { return false };
-        let Some(n) = p.now.take() else { return false };
-        p.last = Some(Song { at: now, ..n.song });
-        p.lost_at = None;
-        true
+        let seen = p.now.last().is_some_and(&ends);
+        let (mut over, on) = std::mem::take(&mut p.now).into_iter().partition::<Vec<_>, _>(ends);
+        p.now = on;
+        if let Some(n) = over.pop().filter(|_| seen) {
+            p.last = Some(Song { at: now, ..n.song });
+        }
+        seen
     }
 }
 
@@ -241,14 +244,15 @@ pub fn tick(app: &App, now: i64) {
     let (mut ended, mut left) = (Vec::new(), Vec::new());
     {
         let mut live = app.live();
-        let lost: Vec<String> = live
+        let lost = |n: &Now| n.lost_at.is_some_and(|t| t + KEEP_SECS <= now);
+        let whose: Vec<String> = live
             .people
             .iter()
-            .filter(|(_, p)| p.lost_at.is_some_and(|t| t + KEEP_SECS <= now))
+            .filter(|(_, p)| p.now.iter().any(lost))
             .map(|(id, _)| id.clone())
             .collect();
-        for id in lost {
-            if live.stop(&id, now) {
+        for id in whose {
+            if live.stop(&id, now, lost) {
                 ended.push(id);
             }
         }
@@ -259,13 +263,13 @@ pub fn tick(app: &App, now: i64) {
             }
             if p.last.as_ref().is_some_and(|l| l.at + KEEP_LAST_SECS <= now) {
                 p.last = None;
-                if p.now.is_none() {
+                if p.now.is_empty() {
                     ended.push(id.clone());
                 }
             }
         }
         live.people.retain(|_, p| {
-            let seen = p.told != Status::Off || p.now.is_some() || p.last.is_some();
+            let seen = p.told != Status::Off || !p.now.is_empty() || p.last.is_some();
             seen || !p.socks.is_empty()
         });
         let over: Vec<String> = live
@@ -368,8 +372,8 @@ fn gone(app: &App, person: &str, sock: u64) {
     if p.socks.is_empty() {
         p.left_at = Some(now_secs());
     }
-    if p.now.as_ref().is_some_and(|n| n.sock == sock) {
-        p.lost_at = Some(now_secs());
+    for n in p.now.iter_mut().filter(|n| n.sock == sock) {
+        n.lost_at = Some(now_secs());
     }
 }
 
@@ -446,26 +450,25 @@ fn heard_message(app: &App, person: &str, session: &str, sock: u64, m: ClientMes
                 if p.mood.0 == Status::Off {
                     return;
                 }
-                p.lost_at = None;
-                let session = session.to_owned();
+                let mine = |n: &Now| n.session == session;
                 // The same song again is a socket that came back.
-                if let Some(n) = p.now.as_mut().filter(|n| n.song.track.id == track.id) {
-                    (n.sock, n.session) = (sock, session);
+                let same = p.now.iter_mut().find(|n| mine(n) && n.song.track.id == track.id);
+                if let Some(n) = same {
+                    (n.sock, n.lost_at) = (sock, None);
                     return;
                 }
-                let at = now_secs();
-                p.last = p.now.take().map(|n| Song { at, ..n.song });
-                p.now = Some(Now { song: Song { track, at }, sock, session });
+                let (at, session) = (now_secs(), session.to_owned());
+                live.stop(person, at, mine);
+                let Some(p) = live.people.get_mut(person) else { return };
+                p.now.push(Now { song: Song { track, at }, sock, session, lost_at: None });
             }
             announce(app, person);
         }
         ClientMessage::Stopped { forget } => {
             let changed = {
                 let mut live = app.live();
-                // Another device of theirs took over since: this one has nothing to stop.
-                let now = live.people.get(person).and_then(|p| p.now.as_ref());
-                let ours = now.is_some_and(|n| n.session == session);
-                let stopped = ours && live.stop(person, now_secs());
+                // Only what this device plays. Another one of theirs may go on.
+                let stopped = live.stop(person, now_secs(), |n| n.session == session);
                 let had =
                     forget && live.people.get_mut(person).is_some_and(|p| p.last.take().is_some());
                 stopped || had
