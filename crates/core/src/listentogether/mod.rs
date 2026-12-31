@@ -1516,6 +1516,10 @@ mod tests {
             let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
             let mut heard = Vec::new();
             while let Some(Ok(Message::Text(line))) = ws.next().await {
+                // They come when the clock says, between any two of the others.
+                if line.contains(r#""ping""#) {
+                    continue;
+                }
                 if heard.is_empty() {
                     let made = r#"{"type":"room_created","room_code":"ABC","user_id":"me","session_token":"t",
                         "state":{"room_code":"ABC","host_id":"me","users":[{"user_id":"me","username":"Me",
