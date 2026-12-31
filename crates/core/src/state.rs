@@ -649,6 +649,21 @@ impl QueueState {
         primed
     }
 
+    /// Listen Together guest: the queue is the host's from here on, which says neither where it came
+    /// from nor how it was shuffled. A guest never autoplays, and Previous doesn't reach back into
+    /// the queue from before joining. True if a next song was primed (the caller clears the player).
+    fn leave_own_context(&mut self) -> bool {
+        self.epoch += 1;
+        self.prev_context = None;
+        self.shuffle_orig = None;
+        self.dynamic = false;
+        self.radio = false;
+        self.radio_seed = None;
+        self.source_name = None;
+        self.source_id = None;
+        self.forget_lookahead()
+    }
+
     /// A `load` just replaced mpv's playlist with the current track: nothing is primed behind it,
     /// and the karaoke slots name only it.
     fn loaded(&mut self, cur: crate::karaoke::PrepareRequest) {
@@ -6224,21 +6239,36 @@ impl AppState {
     /// Guest: be on the room's song where the room is. One already open stays open, as when
     /// somebody comes in and the host says again what it plays.
     async fn lt_open(&self, track: Track, upcoming: Vec<Track>) {
+        let mut again = false;
         let open = {
             let mut q = self.queue.lock().await;
             let open = q.items.get(q.current).is_some_and(|i| i.video_id == track.id)
+                // A song of the room's that would not load is in the queue, but not in the player.
+                && (!q.room_rows || self.lt_loaded.lock().unwrap().as_deref() == Some(&track.id))
                 && !self.current_loading()
                 && !self.player.is_idle();
-            if open && !std::mem::replace(&mut q.room_rows, true) {
-                let own = q.current;
-                q.items.drain(..own);
-                q.current = 0;
-                q.prev_context = None;
-                q.epoch += 1;
+            if open {
+                if !std::mem::replace(&mut q.room_rows, true) {
+                    let own = q.current;
+                    q.items.drain(..own);
+                    q.current = 0;
+                    // The next song of the user's own queue is not what follows here, whether the
+                    // player has it already or it is still on its way.
+                    self.generation.fetch_add(1, Ordering::SeqCst);
+                    if q.leave_own_context() {
+                        let _ = self.player.clear_playlist();
+                    }
+                } else {
+                    let room = self.lt.room_at();
+                    again = room.is_some_and(|(room, _)| starts_over(room, self.heard_ms()));
+                }
             }
             open
         };
         if open {
+            if again {
+                self.on_looped().await;
+            }
             *self.lt_loaded.lock().unwrap() = Some(track.id);
             self.lt_align();
             self.lt_mirror_queue(upcoming).await;
@@ -6393,15 +6423,7 @@ impl AppState {
             items.push(track_to_song(&track));
             items.extend(upcoming.iter().map(track_to_song));
             q.items = items;
-            q.epoch += 1;
-            // Previous doesn't reach back past the session into a queue from before joining.
-            q.prev_context = None;
-            q.lookahead_loaded = None;
-            q.shuffle_orig = None; // host rebuilt the queue — local shuffle snapshot is stale
-            q.dynamic = false;
-            q.radio_seed = None; // guests never autoplay — the host drives
-            q.source_name = None; // the host's context isn't known — header falls back
-            q.source_id = None;
+            q.leave_own_context();
             // Once per play, like `seek_to`: a new track gets its own retry, the reload that is
             // the retry (same track) doesn't get another.
             if q.retried.as_deref() != Some(track.id.as_str()) {
@@ -7829,6 +7851,12 @@ fn guest_row(items: &[SongItem], current: usize, index: usize, id: Option<&str>)
 
 /// How many of the coming rows a room or a linked device is sent.
 const SENT_AHEAD: usize = 50;
+
+/// Guest: whether the host plays the open song once more (repeat, or picked again), which counts as
+/// a new play. The room is told of the same song too when somebody comes in, further on in it.
+fn starts_over(room_ms: f64, here_ms: f64) -> bool {
+    room_ms < 5_000.0 && here_ms > room_ms + 10_000.0
+}
 
 /// Guest: cut `items`, the room's rows with the one at `current` playing, down to what goes above
 /// the host's new track (#971): all that played, the one it replaces included. Not when it is the
@@ -9882,6 +9910,35 @@ mod tests {
         // Back further than the host sends ahead.
         let ids: Vec<_> = (0..70).map(|i| i.to_string()).collect();
         assert_eq!(after(&ids.join(" "), 65, "2", &ids[3..53].join(" ")), "0 1");
+    }
+
+    #[test]
+    fn joining_on_the_same_song_leaves_nothing_of_the_own_queue_behind() {
+        let mut q = super::QueueState {
+            items: vec![song("a", None), song("b", None)],
+            shuffle_orig: Some(vec![song("b", None), song("a", None)]),
+            dynamic: true,
+            radio: true,
+            radio_seed: Some("RDAMPLx".into()),
+            source_name: Some("Mine".into()),
+            source_id: Some("PLx".into()),
+            lookahead_loaded: Some(1),
+            ..Default::default()
+        };
+        assert!(q.leave_own_context(), "the player still holds the next one");
+        assert!(q.shuffle_orig.is_none() && !q.dynamic && !q.radio && q.radio_seed.is_none());
+        assert!(q.source_name.is_none() && q.source_id.is_none() && q.epoch == 1);
+        assert!(!q.leave_own_context());
+    }
+
+    #[test]
+    fn the_same_song_again_is_a_new_play_only_from_its_start() {
+        use super::starts_over;
+        assert!(starts_over(0.0, 180_000.0), "repeat");
+        assert!(starts_over(4_000.0, 60_000.0), "heard of a little late");
+        assert!(!starts_over(61_000.0, 60_000.0), "somebody came in");
+        assert!(!starts_over(1_000.0, 0.0), "just joined, or told twice");
+        assert!(!starts_over(3_000.0, 8_000.0), "a guest a little ahead");
     }
 
     /// The repair every entry path goes through. Covers the two shapes that reached Last.fm as an
