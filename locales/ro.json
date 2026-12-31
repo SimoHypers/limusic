@@ -1014,8 +1014,6 @@
 			"join_requests": "Cereri de alăturare",
 			"in_room": "În sesiune ({count})",
 			"you": "(tu)",
-			"connected": "Conectat",
-			"disconnected": "Deconectat",
 			"make_host": "Desemnează gazdă",
 			"remove": "Elimină",
 			"suggestions": "Sugestii",

@@ -1022,8 +1022,6 @@
 			"join_requests": "Richieste di partecipazione",
 			"in_room": "Nella stanza ({count})",
 			"you": "(tu)",
-			"connected": "Connesso",
-			"disconnected": "Disconnesso",
 			"make_host": "Rendi host",
 			"remove": "Rimuovi",
 			"suggestions": "Suggerimenti",

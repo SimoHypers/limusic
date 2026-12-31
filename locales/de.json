@@ -809,8 +809,6 @@
 			"join_requests": "Beitrittsanfragen",
 			"in_room": "Im Raum ({count})",
 			"you": "(du)",
-			"connected": "Verbunden",
-			"disconnected": "Getrennt",
 			"make_host": "Zum Host machen",
 			"remove": "Entfernen",
 			"suggestions": "Vorschläge",

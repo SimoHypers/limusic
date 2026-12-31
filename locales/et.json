@@ -835,8 +835,6 @@
 			"join_requests": "Liitumistaotlused",
 			"in_room": "Ruumis ({count})",
 			"you": "(sina)",
-			"connected": "Ühendatud",
-			"disconnected": "Ühendus katkenud",
 			"make_host": "Tee korraldajaks",
 			"remove": "Eemalda",
 			"suggestions": "Soovitused",

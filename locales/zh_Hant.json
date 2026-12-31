@@ -1055,8 +1055,6 @@
 			"join_requests": "加入申請",
 			"in_room": "房間內成員 ({count})",
 			"you": "(您)",
-			"connected": "已連線",
-			"disconnected": "已中斷連線",
 			"make_host": "移交主持人權限",
 			"remove": "請出房間",
 			"suggestions": "點歌建議",

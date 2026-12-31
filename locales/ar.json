@@ -761,8 +761,6 @@
 			"join_requests": "طلبات الانضمام",
 			"in_room": "في الغرفة ({count})",
 			"you": "(أنت)",
-			"connected": "متصل",
-			"disconnected": "غير متصل",
 			"make_host": "تعيين كمضيف",
 			"remove": "إزالة",
 			"suggestions": "الاقتراحات",
