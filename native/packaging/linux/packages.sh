@@ -13,8 +13,9 @@
 #
 #   native/packaging/linux/packages.sh <folder holding limusic-native and limusic-login> <out folder>
 #
-# Writes <out>/limusic-native-x86_64.deb and .rpm. Needs dpkg-dev and rpm, and the libraries the
-# binaries load installed as packages: dpkg-shlibdeps asks dpkg which package holds each one.
+# Writes <out>/limusic-native-<uname -m>.deb and .rpm, for the machine it runs on. Needs dpkg-dev
+# and rpm, and the libraries the binaries load installed as packages: dpkg-shlibdeps asks dpkg which
+# package holds each one.
 set -euo pipefail
 [ $# = 2 ] || { echo "usage: $0 <bin folder> <out folder>" >&2; exit 2; }
 BIN="$(cd "$1" && pwd)"
@@ -26,6 +27,9 @@ VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$HERE/../../Cargo.toml" | head 
 # semver's prerelease hyphen is a tilde in both formats, which sorts it before the release:
 # 2.0.0~beta.9 < 2.0.0~beta.10 < 2.0.0. A hyphen would be a Debian revision and is refused by rpm.
 PV="${VERSION/-/\~}"
+ARCH="$(uname -m)"
+DEB_ARCH="$(dpkg --print-architecture)"
+NAME="limusic-native-$ARCH"
 SUMMARY="Desktop YouTube Music client"
 ABOUT="Plays YouTube Music without a browser or ads, with your library, synced lyrics, karaoke and
 listening together with friends."
@@ -52,7 +56,7 @@ done
 
 # .deb. dpkg-shlibdeps wants a debian/control to read, whatever it says.
 mkdir -p "$work/debian" "$root/DEBIAN"
-printf 'Source: limusic\n\nPackage: limusic\nArchitecture: amd64\n' > "$work/debian/control"
+printf 'Source: limusic\n\nPackage: limusic\nArchitecture: %s\n' "$DEB_ARCH" > "$work/debian/control"
 depends="$(cd "$work" && dpkg-shlibdeps -O \
   -eroot/usr/lib/limusic-native/limusic-native -eroot/usr/lib/limusic-native/limusic-login \
   | sed -n 's/^shlibs:Depends=//p')"
@@ -60,7 +64,7 @@ depends="$(cd "$work" && dpkg-shlibdeps -O \
 cat > "$root/DEBIAN/control" <<EOF
 Package: limusic
 Version: $PV
-Architecture: amd64
+Architecture: $DEB_ARCH
 Maintainer: Limusic <https://github.com/SimoHypers/limusic/issues>
 Installed-Size: $(du -sk --exclude=DEBIAN "$root" | cut -f1)
 Depends: $depends
@@ -74,7 +78,7 @@ Homepage: https://limusic.app
 Description: $SUMMARY
 $(printf '%s\n' "$ABOUT" | sed 's/^/ /')
 EOF
-dpkg-deb --root-owner-group -Zxz --build "$root" "$OUT/limusic-native-x86_64.deb" >/dev/null
+dpkg-deb --root-owner-group -Zxz --build "$root" "$OUT/$NAME.deb" >/dev/null
 rm -r "$root/DEBIAN"
 
 # .rpm. Requires come from the ELF files (libmpv.so.2()(64bit), libc.so.6(GLIBC_2.39)(64bit), ...).
@@ -108,8 +112,8 @@ cp -a "$root/." "%{buildroot}/"
 /usr/share/applications/limusic-native.desktop
 /usr/share/icons/hicolor/*/apps/limusic-native.png
 EOF
-rpmbuild --quiet -bb --target x86_64 --define "_topdir $work/rpm" "$work/limusic.spec"
-mv "$work"/rpm/RPMS/x86_64/limusic-*.rpm "$OUT/limusic-native-x86_64.rpm"
+rpmbuild --quiet -bb --target "$ARCH" --define "_topdir $work/rpm" "$work/limusic.spec"
+mv "$work"/rpm/RPMS/"$ARCH"/limusic-*.rpm "$OUT/$NAME.rpm"
 
 # One entry in the app menu, not two.
 grep -x NoDisplay=true "$root/usr/share/applications/limusic-native.desktop" >/dev/null \
@@ -119,12 +123,12 @@ grep -x NoDisplay=true "$root/usr/share/applications/limusic-native.desktop" >/d
   "$root/usr/share/applications/limusic.desktop" ] \
   || { echo "limusic.desktop alone should open limusic://" >&2; exit 1; }
 # What a user installs: each holds the app where the launcher points, and asks for libmpv.
-dpkg-deb -c "$OUT/limusic-native-x86_64.deb" | grep -E ' \./usr/lib/limusic-native/limusic-native$' >/dev/null \
+dpkg-deb -c "$OUT/$NAME.deb" | grep -E ' \./usr/lib/limusic-native/limusic-native$' >/dev/null \
   || { echo "the .deb holds no usr/lib/limusic-native/limusic-native" >&2; exit 1; }
-dpkg-deb -f "$OUT/limusic-native-x86_64.deb" Depends | grep libmpv2 >/dev/null \
+dpkg-deb -f "$OUT/$NAME.deb" Depends | grep libmpv2 >/dev/null \
   || { echo "the .deb does not depend on libmpv2" >&2; exit 1; }
-rpm -qlp "$OUT/limusic-native-x86_64.rpm" | grep -x /usr/lib/limusic-native/limusic-native >/dev/null \
+rpm -qlp "$OUT/$NAME.rpm" | grep -x /usr/lib/limusic-native/limusic-native >/dev/null \
   || { echo "the .rpm holds no /usr/lib/limusic-native/limusic-native" >&2; exit 1; }
-rpm -qRp "$OUT/limusic-native-x86_64.rpm" | grep -x "libmpv.so.2()(64bit)" >/dev/null \
+rpm -qRp "$OUT/$NAME.rpm" | grep -x "libmpv.so.2()(64bit)" >/dev/null \
   || { echo "the .rpm does not require libmpv.so.2" >&2; exit 1; }
-ls -l "$OUT"/limusic-native-x86_64.{deb,rpm}
+ls -l "$OUT/$NAME".{deb,rpm}

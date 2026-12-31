@@ -4137,3 +4137,20 @@ and its recovery code, never who the friends are: that list is the server's. The
 have lost their friends with the machine. The key opens that profile and nothing else, unlike a Google cookie. The window and Settings say to keep
 the file to yourself.
 **Binds:** the file's version did not change: builds from before this skip the part they do not know.
+
+### D218. ARM Linux gets the same three files, and Windows a portable .zip (2026-12-31, maintainer's ask)
+Refines D87 and D129.
+**Decision:** each release gains `limusic_<version>_aarch64.AppImage`, `limusic_<version>_arm64.deb`,
+`limusic-<version>-1.aarch64.rpm` and `limusic_<version>_x64-portable.zip`.
+- **ARM** is a second leg of `native.yml`'s Linux job, on GitHub's ARM runner: the same tests, scripts and self-checks. Its AppImage updates itself
+  through a key of its own, `linux-aarch64-appimage`. Karaoke has Microsoft's ARM library, on the processor only.
+- **A portable copy is one with `portable.txt` beside the exe**, which the .zip carries. Its whole profile is `data` in that folder, the sign-in
+  window's browser data included (`LIMUSIC_LOGIN_PROFILE`). It writes nothing to the registry, so it cannot start at login or open `limusic://`, and
+  it has no uninstaller, which is what `update::installed` looks for: it never updates itself nor removes the classic app.
+- **winget** gets each stable release through `scripts/winget.sh`, by hand after publishing. It points at the setup, so nothing new is built.
+**Not made:** macOS on Intel (Homebrew ended its Intel libraries in 2026, so libmpv and FFmpeg would be ours to build, for Macs Apple has stopped
+updating), Windows on ARM (V8 has no ready-made library for it), a Linux tar.gz (the AppImage bundles nothing either), an Arch package (the AUR has one).
+**Why:** the AppImage bundles no library since D87, so an ARM build costs a runner and no upkeep, and the .zip is the setup's own files.
+**Binds:**
+- Whatever picks a file of a release picks it by machine (`_amd64.AppImage`), never by extension: the ARM one comes first in the list.
+- A new folder the app writes to goes under `data_dir()`, or a portable copy leaves things behind on the PC.

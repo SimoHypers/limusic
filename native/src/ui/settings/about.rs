@@ -268,6 +268,8 @@ fn header(db: &Db) -> String {
         "installed, updates itself"
     } else if crate::update::installed().is_some() {
         "installed, cannot update itself"
+    } else if crate::portable_dir().is_some() {
+        "portable"
     } else {
         "test build"
     };

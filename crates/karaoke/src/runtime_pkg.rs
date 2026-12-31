@@ -123,6 +123,44 @@ pub static LINUX_X86_64: RuntimePackage = RuntimePackage {
     ],
 };
 
+/// The processor only: the WebGPU plugin has no ARM build.
+pub static LINUX_AARCH64: RuntimePackage = RuntimePackage {
+    platform: "linux-aarch64",
+    parts: &[Part {
+        name: "onnxruntime",
+        url: "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.24.4/microsoft.ml.onnxruntime.1.24.4.nupkg",
+        archive_size: 125194303,
+        archive_sha256: "",
+        fetch_size: 7090000,
+        kind: ArchiveKind::ZipRange,
+        hosts: NUGET_HOSTS,
+        files: &[
+            PartFile {
+                entry: "runtimes/linux-arm64/native/libonnxruntime.so",
+                dest: "libonnxruntime.so.1.24.4",
+                size: 18625376,
+                sha256: "52b2a0e75e79468404284fec38ad5ee1a7a996232274f5e1b84f3e793fb07554",
+                optional: false,
+            },
+            PartFile { entry: "LICENSE", dest: "LICENSE", size: 0, sha256: "", optional: true },
+            PartFile {
+                entry: "ThirdPartyNotices.txt",
+                dest: "ThirdPartyNotices.txt",
+                size: 0,
+                sha256: "",
+                optional: true,
+            },
+            PartFile {
+                entry: "Privacy.md",
+                dest: "Privacy.md",
+                size: 0,
+                sha256: "",
+                optional: true,
+            },
+        ],
+    }],
+};
+
 pub static MACOS_AARCH64: RuntimePackage = RuntimePackage {
     platform: "macos-aarch64",
     parts: &[Part {
@@ -253,6 +291,10 @@ pub fn current() -> Option<&'static RuntimePackage> {
     {
         Some(&LINUX_X86_64)
     }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        Some(&LINUX_AARCH64)
+    }
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
         Some(&MACOS_AARCH64)
@@ -263,6 +305,7 @@ pub fn current() -> Option<&'static RuntimePackage> {
     }
     #[cfg(not(any(
         all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "aarch64"),
         all(target_os = "macos", target_arch = "aarch64"),
         all(target_os = "windows", target_arch = "x86_64")
     )))]
@@ -1669,7 +1712,7 @@ mod tests {
 
     #[test]
     fn test_pinned_packages_sanity() {
-        for pkg in &[&LINUX_X86_64, &MACOS_AARCH64, &WINDOWS_X86_64] {
+        for pkg in &[&LINUX_X86_64, &LINUX_AARCH64, &MACOS_AARCH64, &WINDOWS_X86_64] {
             assert!(total_archive_size(pkg) > 0);
             let main = main_lib(pkg);
             if pkg.platform.starts_with("windows") {
