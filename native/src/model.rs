@@ -341,7 +341,7 @@ impl NowLyrics {
         use limusic_core::lyrics::translate;
         let Some(ly) = self.lyrics.clone() else { return };
         self.job = None;
-        self.translating = if !translate::wanted(&state.db, &ly) {
+        self.translating = if !translate::wanted(&state.db, &self.id, &ly) {
             // Kept from before: on lyrics that came past the cache (a file) it is not on yet.
             self.fill_translation(state);
             Translating::Done
@@ -356,7 +356,7 @@ impl NowLyrics {
         if self.translating != Translating::Working {
             return;
         }
-        let st = state.clone();
+        let (st, id) = (state.clone(), self.id.clone());
         self.job = Some(cx.spawn(async move |this, cx| {
             if !again {
                 cx.background_executor().timer(std::time::Duration::from_millis(800)).await;
@@ -364,7 +364,7 @@ impl NowLyrics {
             let engine = st.clone();
             let job =
                 limusic_core::rt::spawn(
-                    async move { translate::run(&engine.db, &ly, again).await },
+                    async move { translate::run(&engine, &id, &ly, again).await },
                 );
             let got = job.await.unwrap_or(Err(translate::Error::Refused));
             let _ = this.update(cx, |this, cx| {

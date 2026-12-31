@@ -1307,7 +1307,7 @@
 			"lyrics_prefer_words": "Prefer word-by-word lyrics",
 			"lyrics_prefer_words_hint": "Word-by-word lyrics from any source beat line-by-line ones from a source above it. The first time a song plays, its lyrics can take a few seconds longer to appear.",
 			"translate": "Translate lyrics",
-			"translate_hint": "Shown under each line, for songs whose source has no translation in your language. The lines of songs whose lyrics you open are sent to Google Translate, or to your own AI.",
+			"translate_hint": "Shown under each line, for songs whose source has no translation in your language. A video's own subtitles come first, when it has them in your language. Otherwise the lines of songs whose lyrics you open are sent to Google Translate, or to your own AI.",
 			"translate_to": "Translate into",
 			"translate_to_app": "The app's language",
 			"translate_with": "Translated by",
@@ -2154,7 +2154,7 @@
 			"lyricsplus": "Apple Music lyrics, word by word, with Apple's own romanization.",
 			"lrcred": "Per-track synced lyrics, word by word where it has them.",
 			"lrclib": "Open library of synced lyrics. The widest coverage.",
-			"youtube": "YouTube Music's own lyrics, where they're licensed.",
+			"youtube": "YouTube Music's own lyrics, where they're licensed, or a video's own subtitles.",
 			"netease": "Large Chinese catalogue. Adds Chinese translations under many songs.",
 			"qq": "Chinese catalogue, strong on Mandopop and Cantopop.",
 			"kugou": "Chinese catalogue, for the rarer tracks."

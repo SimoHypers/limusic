@@ -487,6 +487,8 @@ Theater mode opens from the titlebar, as in the Tauri app.
 - [x] Translated into the listener's language, past the Tauri app (D185, #849, #1031): by Google or the
       listener's own AI, off until switched on, lit along with the words sung, in the side panel, the now
       playing view, theater and the mini player
+- [x] A video's own subtitles as its translation, before any translator, and as its lyrics when no source
+      has them, past the Tauri app (D219)
 - [x] Word animations, glow, intensity, colours and a Crisp highlight, with a sample line, in the
       footer's popover and in Settings › Playback; the Tauri app's own picks come over (D151)
 - [x] Changing the Highlight or guessed word timing turns the line being sung from one look into the
