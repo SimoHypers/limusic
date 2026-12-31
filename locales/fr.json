@@ -739,7 +739,9 @@
 			"translate_words": "Illuminer la traduction au rythme du chant",
 			"translate_words_hint": "Dans les morceaux minutés mot à mot. L'ordre des mots diffère selon les langues, cela suit donc le chanteur de près, et non mot à mot.",
 			"skip_offtopic": "Ignorer les passages hors musique",
-			"skip_offtopic_hint": "Passe les dialogues et les scènes hors clip dans les clips musicaux. Ces passages proviennent de SponsorBlock (sponsor.ajay.app), qui reçoit un code court partagé par de nombreuses vidéos, et non la vidéo elle-même."
+			"skip_offtopic_hint": "Passe les dialogues et les scènes hors clip dans les clips musicaux. Ces passages proviennent de SponsorBlock (sponsor.ajay.app), qui reçoit un code court partagé par de nombreuses vidéos, et non la vidéo elle-même.",
+			"crossfade_skip_album": "Conserver la continuité des albums",
+			"crossfade_skip_album_hint": "Aucun fondu enchaîné entre les morceaux d'un même album, afin que les albums conçus sans coupure s'enchaînent normalement. Le dernier morceau s'enchaîne tout de même en fondu avec la suite."
 		},
 		"data": {
 			"clear_cache_button": "Vider le cache",
