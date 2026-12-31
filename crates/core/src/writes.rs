@@ -288,6 +288,7 @@ fn fill_durations_from_db(db: &crate::db::Db, items: &mut [SongItem]) {
         }
         let found = if crate::local::is_local_song(&song.video_id) {
             crate::local::song_duration(db, &song.video_id)
+                .or_else(|| crate::local::file_duration(&song.video_id))
         } else {
             db.heard_song(&song.video_id)
                 .and_then(|j| serde_json::from_str::<SongItem>(&j).ok())
@@ -317,23 +318,31 @@ async fn fetch_track_duration(
         .filter(|d| !d.is_empty()))
 }
 
+/// The most lengths one add asks YouTube for. A longer list keeps its gaps, and shows no total,
+/// until the rest have been played.
+const BACKFILL_MAX: usize = 50;
+
 /// Fill missing YouTube durations in the background after the rows are already saved so adding a
-/// song never waits on YouTube. Deduplicates `video_id`s and stops on the first request error.
-fn spawn_duration_backfill(state: Arc<AppState>, video_ids: Vec<String>) {
+/// song never waits on YouTube. One request a song, so they go through the import's gate: spaced
+/// out, at most [`BACKFILL_MAX`], and none while YouTube is pushing back. Stops on the first error.
+fn spawn_duration_backfill(state: Arc<AppState>, mut video_ids: Vec<String>) {
+    video_ids.truncate(BACKFILL_MAX);
     if video_ids.is_empty() || state.clients.get(innertube::METADATA_CLIENT).is_none() {
         return;
     }
     crate::rt::spawn(async move {
         for video_id in video_ids {
-            match fetch_track_duration(&state, &video_id).await {
+            let got = match crate::import::paced_write(&state).await {
+                Ok(()) => fetch_track_duration(&state, &video_id)
+                    .await
+                    .map_err(|e| crate::import::refused(&state, e)),
+                Err(e) => Err(e),
+            };
+            match got {
                 Ok(Some(d)) => state.db.set_local_track_duration(&video_id, &d),
                 Ok(None) => {}
-                Err(err) => {
-                    tracing::warn!(
-                        video_id = %video_id,
-                        error = %err,
-                        "stopping background playlist duration backfill after request failure"
-                    );
+                Err(error) => {
+                    tracing::warn!(%video_id, %error, "playlist lengths: stopped asking YouTube");
                     break;
                 }
             }

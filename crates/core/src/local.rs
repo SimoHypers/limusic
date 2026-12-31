@@ -680,16 +680,16 @@ fn page_of(title: Option<String>, artist: Option<String>, tracks: &[LocalTrack])
     }
 }
 
-/// Duration of a local song (`LOCAL:<path>`) from `local_tracks`, falling back to reading the
-/// audio file's properties directly with `lofty`. Works offline.
+/// Duration of a local song (`LOCAL:<path>`) as the last scan stored it. Never opens the file.
 pub(crate) fn song_duration(db: &Db, video_id: &str) -> Option<String> {
-    let path = song_path(video_id)?;
-    let secs = db.local_track_duration(path).or_else(|| {
-        let tagged = lofty::read_from_path(path).ok()?;
-        let d = tagged.properties().duration().as_secs() as i64;
-        (d > 0).then_some(d)
-    })?;
-    Some(fmt_duration(secs))
+    db.local_track_duration(song_path(video_id)?).map(fmt_duration)
+}
+
+/// Duration of a local song read from the audio file itself, for one no scan has seen.
+pub(crate) fn file_duration(video_id: &str) -> Option<String> {
+    let tagged = lofty::read_from_path(song_path(video_id)?).ok()?;
+    let secs = tagged.properties().duration().as_secs() as i64;
+    (secs > 0).then(|| fmt_duration(secs))
 }
 
 /// Seconds → "3:47" / "1:08:20".

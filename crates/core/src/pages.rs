@@ -433,8 +433,9 @@ pub fn local_playlist_page(state: &Arc<AppState>, id: &str) -> Result<PlaylistPa
         owner_thumbnail: None,
     })
 }
-/// Fill a missing track duration from local metadata (`local_tracks` / file tags) or from
-/// `listen_songs` when opening a saved local playlist.
+
+/// Fill a missing track duration from `local_tracks` or `listen_songs` when opening a saved local
+/// playlist. Only the database: a page must not open every audio file it lists.
 fn with_heard_duration(db: &Db, mut song: SongItem) -> SongItem {
     if song.duration.as_deref().is_none_or(str::is_empty) {
         song.duration = if crate::local::is_local_song(&song.video_id) {
