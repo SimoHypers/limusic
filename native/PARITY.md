@@ -335,6 +335,8 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
 - [x] Play, shuffle, radio
 - [x] The header's Play is Pause while the queue plays the page, On Repeat's too, and resumes it
       (ccd35ea93, #1096)
+- [x] So is the Play button of every card: shelves, Library, shortcuts, the top result, the sidebar
+      (#1100)
 - [x] Header menus: Save to library (playlist), Save to playlist (album and list), Share,
       Subscribe (artist)
 - [x] Song filter (cc98e0f8)
