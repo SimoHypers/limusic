@@ -840,6 +840,55 @@ fn a_song_coming_round_again_is_joined_not_faded() {
     p.stop().unwrap();
 }
 
+/// "Keep albums continuous": with crossfade on, a song that carries on where the last one stopped is
+/// appended behind it, also when it was handed over during a fade, so the deck runs straight into
+/// it. The song after the album fades in again.
+#[test]
+fn a_joined_song_follows_on_the_same_deck_with_crossfade_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+    let names = ["before.wav", "one.wav", "two.wav", "after.wav"].map(path);
+    for (i, name) in names.iter().enumerate() {
+        wav(Path::new(name), 3.0, |t| tone(440.0 + 110.0 * i as f64, t));
+    }
+    let mut p = Player::new(dir.path().to_str().unwrap()).unwrap();
+    let mut events = p.take_events().unwrap();
+    two_null_decks(&p);
+    p.set_crossfade(Some(1.0));
+    p.load(&names[0], &HashMap::new(), None, None, false).unwrap();
+    p.enqueue(&names[1]).unwrap();
+    wait_for("incoming preload", 5.0, || p.decks.preloaded.load(Ordering::Acquire));
+    p.play().unwrap();
+    wait_for("the fade into the album", 6.0, || p.decks.fading.load(Ordering::Acquire));
+    p.enqueue_joined(&names[2]).unwrap();
+    assert!(p.decks.pending.lock().unwrap().is_some(), "waits for the fade");
+    wait_for("the end of the fade, and the song appended", 3.0, || {
+        p.mpv().get_property::<i64>("playlist-count").is_ok_and(|n| n == 2)
+    });
+
+    let mut count = 0;
+    wait_for("the second song of the album", 6.0, || {
+        assert!(!p.decks.fading.load(Ordering::Acquire), "faded inside the album");
+        assert!(!p.is_idle(), "stopped between the two");
+        ended(&mut events, &mut count);
+        let on_it = p.mpv().get_property::<String>("path").is_ok_and(|path| path == names[2]);
+        on_it && count == 2
+    });
+    assert_eq!(p.decks.active.load(Ordering::Acquire), 1, "switched decks inside the album");
+
+    p.enqueue(&names[3]).unwrap();
+    wait_for("the fade out of the album", 6.0, || p.decks.fading.load(Ordering::Acquire));
+    assert_eq!(p.decks.active.load(Ordering::Acquire), 0);
+
+    // An edit of the queue drops an appended song like a preloaded one.
+    wait_for("the end of the last fade", 3.0, || !p.decks.fading.load(Ordering::Acquire));
+    p.enqueue_joined(&names[0]).unwrap();
+    assert_eq!(p.mpv().get_property::<i64>("playlist-count").unwrap(), 2);
+    p.clear_playlist().unwrap();
+    assert_eq!(p.mpv().get_property::<i64>("playlist-count").unwrap(), 1);
+    p.stop().unwrap();
+}
+
 /// The lyric editor stamps a tap with `clock()`, so a read has to be the position at that instant
 /// at any tempo: read at uneven intervals, it must stay on one straight line against the wall
 /// clock. 20 ms is the editor's whole budget; a fresh read strays well under one.

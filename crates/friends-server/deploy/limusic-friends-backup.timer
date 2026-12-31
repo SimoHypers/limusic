@@ -1,0 +1,11 @@
+# /etc/systemd/system/limusic-friends-backup.timer   (systemctl enable --now limusic-friends-backup.timer)
+[Unit]
+Description=Hourly backup of the Limusic Friends database
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

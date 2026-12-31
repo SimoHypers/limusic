@@ -7,24 +7,36 @@
 //! No back-reference to `AppState` (avoids an Arc cycle): everything the connection needs is the
 //! `AppHandle` (to emit UI events) and the sync channel.
 
+pub mod follow;
 pub mod invite;
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::host::App;
+use follow::RoomClock;
 use futures_util::{SinkExt, StreamExt};
 use listen_protocol::{
     ClientMessage, Playback, PlaybackKind, RemoteAction, RoomState, ServerMessage, Suggestion,
     Track, User,
 };
+pub use listen_protocol::{Face, TINTS};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, Mutex};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+
+/// The [`Face`] this listener picked, as JSON.
+pub const FACE_KEY: &str = "native_lt_face";
+
+/// "1" while the host lets guests control playback.
+pub const CONTROL_KEY: &str = "lt_guest_control";
+/// The same for a room opened for a friend, where it is on until the host says "0": they picked who
+/// comes in.
+pub const FRIENDS_CONTROL_KEY: &str = "lt_friends_control";
 
 /// Playback intents the connection hands to the bridge task to apply to the local player.
 #[derive(Debug, Clone)]
@@ -33,35 +45,16 @@ pub enum SyncCommand {
     /// position, set play/pause, mirror the queue.
     ApplyState(RoomState),
     /// `track` is `None` when the host is on something a guest can't play (a local file).
-    ChangeTrack {
-        track: Option<Track>,
-        position_ms: i64,
-        playing: bool,
-        queue: Vec<Track>,
-    },
-    Play {
-        position_ms: i64,
-    },
-    Pause {
-        position_ms: i64,
-    },
-    Seek {
-        position_ms: i64,
-    },
+    ChangeTrack { track: Option<Track>, queue: Vec<Track> },
+    /// The room played, paused or moved: be where it is now ([`LtSession::room_at`]).
+    Align,
     /// Guest: mirror the host's upcoming queue (a guest added/the host removed a track).
-    SyncQueue {
-        queue: Vec<Track>,
-    },
+    SyncQueue { queue: Vec<Track> },
     /// Guest: the host's shuffle and repeat, for the buttons (#603).
-    Modes {
-        shuffle: bool,
-        repeat: String,
-    },
+    Modes { shuffle: bool, repeat: String },
     /// Host: a guest's track to insert at the guest boundary (auto-approved suggestion,
     /// `queued_by` already stamped with the guest's name).
-    GuestAdd {
-        track: Track,
-    },
+    GuestAdd { track: Track },
     /// Host: a guest's control, already let through by [`Inner::admit_guest`]. A queue row is
     /// named by its place in the queue the guests were sent: 0 the playing track, then the
     /// shareable rows after it (`AppState::current_change_track`).
@@ -132,7 +125,7 @@ struct Inner {
     users: Vec<User>,
     current_track: Option<Track>,
     queue: Vec<Track>,
-    pending_joins: Vec<(String, String)>, // (user_id, username)
+    pending_joins: Vec<(String, String, Face)>, // (user_id, username, face)
     suggestions: Vec<Suggestion>,
     outbound: Option<mpsc::UnboundedSender<ClientMessage>>,
     /// Host: answer every join request with an approval, no row to click. A preference, so
@@ -143,15 +136,30 @@ struct Inner {
     /// `auto_admit`: each host announces it on taking the role, since the server drops it on a
     /// host change.
     allow_guests: bool,
+    /// The room was opened for a friend: this choice goes in place of `allow_guests`, and both are
+    /// kept apart ([`FRIENDS_CONTROL_KEY`]). `None` in every other room.
+    for_friends: Option<bool>,
+    /// Host: people invited by name, who come in without being asked about. Each name lets one
+    /// person into this room, for as long as an invite is good.
+    // shortcut: a name is no proof. Whoever has the room's code and takes the name first gets in; a
+    // ticket in the join message when the sync server's protocol is next extended.
+    expected: Vec<(String, Instant)>,
+    /// What this listener picked to stand for them. A preference like the two above.
+    face: Face,
+    /// The Friends face `face` was last set to: a newer one takes its place, a picked one does not.
+    lent: Option<Face>,
     /// The room's flag: the host lets guests control it. What a guest's controls go by.
     guest_control: bool,
     /// Host: when the last guest track change ran, for [`GUEST_SKIP_GAP`].
-    last_guest_skip: Option<std::time::Instant>,
+    last_guest_skip: Option<Instant>,
 }
 
 /// Host: the least time between two guest track changes. Each is a stream resolve on the host's
 /// IP, so a guest holding Next must not turn into a burst of them.
 const GUEST_SKIP_GAP: Duration = Duration::from_millis(500);
+
+/// How long an invite by name holds: what the friends server keeps one for.
+const INVITED_FOR: Duration = Duration::from_secs(friends_protocol::ROOM_SECS as u64);
 
 impl Default for Role {
     fn default() -> Self {
@@ -187,8 +195,10 @@ impl Inner {
         self.current_track = None;
         self.queue.clear();
         self.pending_joins.clear();
+        self.expected.clear();
         self.suggestions.clear();
         self.guest_control = false;
+        self.for_friends = None;
         self.outbound = None;
         self.status_connected = false;
         self.connecting = false;
@@ -197,15 +207,21 @@ impl Inner {
 
     /// What to do with a join request: approve it on the spot, list it for the host, or nothing
     /// (a re-sent request we already list).
-    fn join_request(&mut self, user_id: &str, username: &str) -> Join {
-        if self.auto_admit && self.role == Role::Host {
+    fn join_request(&mut self, user_id: &str, username: &str, face: Face) -> Join {
+        if self.role == Role::Host && (self.auto_admit || self.was_invited(username)) {
             return Join::Approve;
         }
-        if self.pending_joins.iter().any(|(id, _)| id == user_id) {
+        if self.pending_joins.iter().any(|(id, ..)| id == user_id) {
             return Join::Known;
         }
-        self.pending_joins.push((user_id.to_string(), username.to_string()));
+        self.pending_joins.push((user_id.to_string(), username.to_string(), face));
         Join::Ask
+    }
+
+    fn was_invited(&mut self, username: &str) -> bool {
+        self.expected.retain(|(_, at)| at.elapsed() < INVITED_FOR);
+        let at = self.expected.iter().position(|(n, _)| n == username);
+        at.map(|i| self.expected.remove(i)).is_some()
     }
 
     /// Set the preference; on, the host approves whoever is already waiting. Their rows go when
@@ -214,17 +230,22 @@ impl Inner {
     fn set_auto_admit(&mut self, on: bool) -> Vec<String> {
         self.auto_admit = on;
         if on && self.role == Role::Host {
-            self.pending_joins.iter().map(|(id, _)| id.clone()).collect()
+            self.pending_joins.iter().map(|(id, ..)| id.clone()).collect()
         } else {
             Vec::new()
         }
     }
 
+    /// Host: whether guests may control this room.
+    fn lets_guests(&self) -> bool {
+        self.for_friends.unwrap_or(self.allow_guests)
+    }
+
     /// Host: whether to run a guest's control. Only what a guest's player bar and queue panel
     /// send; adding goes through suggestions as before, and replacing the queue and the Autoplay
     /// setting stay the host's.
-    fn admit_guest(&mut self, action: &RemoteAction, now: std::time::Instant) -> bool {
-        if self.role != Role::Host || !self.allow_guests {
+    fn admit_guest(&mut self, action: &RemoteAction, now: Instant) -> bool {
+        if self.role != Role::Host || !self.lets_guests() {
             return false;
         }
         match action {
@@ -246,12 +267,24 @@ impl Inner {
         }
     }
 
-    fn absorb(&mut self, state: &RoomState) {
+    /// Take the server's room over. Whether it had an older face of ours.
+    fn absorb(&mut self, state: &RoomState) -> bool {
         self.guest_control = state.guest_control;
         self.room_code = Some(state.room_code.clone());
         self.users = state.users.clone();
         self.current_track = state.current_track.clone();
         self.queue = state.queue.clone();
+        self.wear()
+    }
+
+    /// Our own row wears what we picked, whatever the server knows of it: one that predates faces
+    /// sends none, and one we were cut off from has the last. Whether the row changed.
+    fn wear(&mut self) -> bool {
+        let me = self.my_id.as_deref();
+        let Some(own) = self.users.iter_mut().find(|u| Some(u.user_id.as_str()) == me) else {
+            return false;
+        };
+        std::mem::replace(&mut own.face, self.face.clone()) != self.face
     }
 
     fn send_guest_control(&self, action: RemoteAction) -> bool {
@@ -268,6 +301,8 @@ pub struct LtSession {
     app: App,
     inner: Arc<Mutex<Inner>>,
     sync_tx: mpsc::UnboundedSender<SyncCommand>,
+    /// Where the room is, kept as its messages come in: a command waits its turn, the clock doesn't.
+    clock: std::sync::Mutex<RoomClock>,
     /// Bumped to cancel the running connection loop (leave / new connection).
     gen: AtomicU64,
 }
@@ -279,6 +314,7 @@ impl LtSession {
         server_url: String,
         auto_admit: bool,
         allow_guests: bool,
+        face: Face,
     ) -> (Arc<Self>, mpsc::UnboundedReceiver<SyncCommand>) {
         // rustls needs a process-wide crypto provider before the first `wss://` handshake.
         let _ = rustls::crypto::ring::default_provider().install_default();
@@ -287,12 +323,14 @@ impl LtSession {
             server_url: stored_url(server_url),
             auto_admit,
             allow_guests,
+            face,
             ..Inner::default()
         };
         let s = Arc::new(LtSession {
             app,
             inner: Arc::new(Mutex::new(inner)),
             sync_tx,
+            clock: Default::default(),
             gen: AtomicU64::new(0),
         });
         (s, sync_rx)
@@ -314,11 +352,52 @@ impl LtSession {
         self.emit_state().await;
     }
 
+    /// Host: let these people in when they knock, by the name they go by.
+    pub async fn expect(&self, names: Vec<String>) {
+        let now = Instant::now();
+        self.inner.lock().await.expected.extend(names.into_iter().map(|n| (n, now)));
+    }
+
     /// Host: let guests control playback, or stop. Sent at once when hosting, and on taking the
-    /// role otherwise.
-    pub async fn set_allow_guests(&self, on: bool) {
-        self.inner.lock().await.allow_guests = on;
+    /// role otherwise. Answers with the setting that keeps the choice: a room opened for a friend
+    /// has its own.
+    pub async fn set_allow_guests(&self, on: bool) -> &'static str {
+        let key = {
+            let mut inner = self.inner.lock().await;
+            match &mut inner.for_friends {
+                Some(f) => {
+                    *f = on;
+                    FRIENDS_CONTROL_KEY
+                }
+                None => {
+                    inner.allow_guests = on;
+                    CONTROL_KEY
+                }
+            }
+        };
         self.announce_guest_control().await;
+        self.emit_state().await;
+        key
+    }
+
+    /// `face` for the next rooms, unless the user picked one for them.
+    pub async fn wear_unless_picked(&self, face: Face) {
+        let mut inner = self.inner.lock().await;
+        if inner.face == Face::default() || inner.lent.as_ref() == Some(&inner.face) {
+            inner.face = face.clone();
+            inner.lent = Some(face);
+        }
+    }
+
+    /// The face for this and every later room; the room we are in sees it at once.
+    pub async fn set_face(&self, face: Face) {
+        {
+            let mut inner = self.inner.lock().await;
+            inner.face = face.clone();
+            inner.lent = None;
+            inner.wear();
+        }
+        self.send(ClientMessage::SetFace { face }).await;
         self.emit_state().await;
     }
 
@@ -328,11 +407,11 @@ impl LtSession {
     async fn announce_guest_control(&self) {
         let on = {
             let mut inner = self.inner.lock().await;
-            if inner.role != Role::Host || inner.guest_control == inner.allow_guests {
+            if inner.role != Role::Host || inner.guest_control == inner.lets_guests() {
                 return;
             }
-            inner.guest_control = inner.allow_guests;
-            inner.allow_guests
+            inner.guest_control = inner.lets_guests();
+            inner.guest_control
         };
         self.send(ClientMessage::SetGuestControl { on }).await;
     }
@@ -371,15 +450,61 @@ impl LtSession {
         inner.users.iter().find(|u| u.user_id == me).map(|u| u.username.clone())
     }
 
+    /// Where the room is right now in ms, and whether it plays. For a host, by what it said last.
+    pub fn room_at(&self) -> Option<(f64, bool)> {
+        self.clock.lock().unwrap().room_at(Instant::now())
+    }
+
+    /// Guest: the room will be at `position_ms`, asked for from here and not confirmed yet.
+    pub fn expect_at(&self, position_ms: i64) {
+        let mut clock = self.clock.lock().unwrap();
+        let playing = clock.plays();
+        clock.said(position_ms, playing, Instant::now());
+    }
+
+    /// The song the room is on.
+    pub async fn room_track(&self) -> Option<String> {
+        self.inner.lock().await.current_track.as_ref().map(|t| t.id.clone())
+    }
+
     /// Host: broadcast a playback action to the room. No-op unless we're the host and connected.
     pub async fn broadcast_playback(&self, mut p: Playback) {
         keep_shareable(&mut p);
-        let inner = self.inner.lock().await;
+        let mut inner = self.inner.lock().await;
         if inner.role != Role::Host {
             return;
         }
+        {
+            let mut clock = self.clock.lock().unwrap();
+            let playing = match p.kind {
+                PlaybackKind::Play => Some(true),
+                PlaybackKind::Pause => Some(false),
+                PlaybackKind::Seek => Some(clock.plays()),
+                // A file only this computer has: the room waits for the next song.
+                PlaybackKind::ChangeTrack => Some(p.playing && p.track.is_some()),
+                PlaybackKind::SyncQueue | PlaybackKind::SetVolume => None,
+            };
+            if let Some(playing) = playing {
+                let now = Instant::now();
+                clock.said(p.position_ms, playing, now);
+                // As it is by the time the server has it, and when that is.
+                p.server_time_ms = clock.arrival(now);
+                if playing {
+                    p.position_ms += clock.one_way() as i64;
+                }
+            }
+        }
+        // The server tells everyone but us, so what the dialog shows as playing is ours to keep.
+        let moved = p.kind == PlaybackKind::ChangeTrack && inner.current_track != p.track;
+        if moved {
+            inner.current_track = p.track.clone();
+        }
         if let Some(tx) = &inner.outbound {
             let _ = tx.send(ClientMessage::Playback(p));
+        }
+        drop(inner);
+        if moved {
+            self.emit_state().await;
         }
     }
 
@@ -391,11 +516,19 @@ impl LtSession {
     }
 
     pub async fn create_room(self: &Arc<Self>, username: String) {
-        self.start(ClientMessage::CreateRoom { username }).await;
+        let face = self.inner.lock().await.face.clone();
+        self.start(ClientMessage::CreateRoom { username, face }, None).await;
+    }
+
+    /// A room opened for a friend. `control`: whether they may control it.
+    pub async fn create_room_for_friends(self: &Arc<Self>, username: String, control: bool) {
+        let face = self.inner.lock().await.face.clone();
+        self.start(ClientMessage::CreateRoom { username, face }, Some(control)).await;
     }
 
     pub async fn join_room(self: &Arc<Self>, code: String, username: String) {
-        self.start(ClientMessage::JoinRoom { room_code: code, username }).await;
+        let face = self.inner.lock().await.face.clone();
+        self.start(ClientMessage::JoinRoom { room_code: code, username, face }, None).await;
     }
 
     pub async fn approve_join(&self, user_id: String) {
@@ -405,7 +538,7 @@ impl LtSession {
         // Drop it from our local pending list immediately (optimistic).
         {
             let mut inner = self.inner.lock().await;
-            inner.pending_joins.retain(|(id, _)| id != &user_id);
+            inner.pending_joins.retain(|(id, ..)| id != &user_id);
         }
         self.send(ClientMessage::RejectJoin { user_id }).await;
         self.emit_state().await;
@@ -455,6 +588,16 @@ impl LtSession {
         self.emit_state().await;
     }
 
+    /// [`leave`](Self::leave) as the app closes: done once the server has been told. Closing the
+    /// socket alone looks like a lost connection, which keeps our name in everyone's list for the
+    /// two minutes we could come back in.
+    pub async fn leave_for_good(&self) {
+        let Some(tx) = self.inner.lock().await.outbound.clone() else { return };
+        self.leave().await;
+        // The writer stops after `LeaveRoom`, which closes this end.
+        tx.closed().await;
+    }
+
     /// A snapshot of the client-side LT state for the UI.
     pub async fn snapshot(&self) -> serde_json::Value {
         let inner = self.inner.lock().await;
@@ -463,12 +606,14 @@ impl LtSession {
 
     // --- connection loop --------------------------------------------------------------------
 
-    async fn start(self: &Arc<Self>, initial: ClientMessage) {
+    async fn start(self: &Arc<Self>, initial: ClientMessage, for_friends: Option<bool>) {
         // Cancel any existing connection, reset, then spawn a fresh loop.
         self.gen.fetch_add(1, Ordering::SeqCst);
+        *self.clock.lock().unwrap() = RoomClock::default();
         {
             let mut inner = self.inner.lock().await;
             inner.reset_room();
+            inner.for_friends = for_friends;
             inner.connecting = true;
             inner.requesting = true; // waiting for the room to materialize
         }
@@ -523,17 +668,21 @@ impl LtSession {
                     // Writer: drain outbound → socket.
                     let writer = tokio::spawn(async move {
                         while let Some(m) = orx.recv().await {
-                            if sink.send(Message::Text(m.to_json())).await.is_err() {
+                            let last = matches!(m, ClientMessage::LeaveRoom);
+                            if sink.send(Message::Text(m.to_json())).await.is_err() || last {
                                 break;
                             }
                         }
                     });
                     // App-level keepalive.
                     let ping = {
-                        let tx = otx.clone();
+                        let (tx, me) = (otx.clone(), self.clone());
+                        me.clock.lock().unwrap().reconnected();
                         tokio::spawn(async move {
-                            loop {
-                                tokio::time::sleep(Duration::from_secs(25)).await;
+                            // The first few one after the other: they time the way there.
+                            for wait in [0, 1, 1, 2].into_iter().chain(std::iter::repeat(25)) {
+                                tokio::time::sleep(Duration::from_secs(wait)).await;
+                                me.clock.lock().unwrap().asked(Instant::now());
                                 if tx.send(ClientMessage::Ping).is_err() {
                                     break;
                                 }
@@ -541,7 +690,7 @@ impl LtSession {
                         })
                     };
 
-                    let mut last_heard = std::time::Instant::now();
+                    let mut last_heard = Instant::now();
                     loop {
                         // Poll the cancel generation even when idle: `leave()` bumps it but the
                         // server doesn't close the socket on LeaveRoom, so we'd otherwise park here.
@@ -566,7 +715,7 @@ impl LtSession {
                             break;
                         }
                         let Some(next) = next else { break }; // stream ended
-                        last_heard = std::time::Instant::now();
+                        last_heard = Instant::now();
                         match next {
                             Ok(Message::Text(t)) => {
                                 match serde_json::from_str::<ServerMessage>(&t) {
@@ -632,8 +781,22 @@ impl LtSession {
     /// Handle one server message. Returns `true` if the connection should close (fatal).
     async fn handle(&self, mut sm: ServerMessage) -> bool {
         sanitize(&mut sm);
+        if let ServerMessage::JoinApproved { state, .. }
+        | ServerMessage::Reconnected { state, .. }
+        | ServerMessage::SyncState { state } = &sm
+        {
+            // The server works the position out as it answers. A host hears its own word back, late
+            // if it took long to get there, and `lt_lead` puts that right.
+            let (at, stamp, now) = (state.position_ms, state.last_update_ms, Instant::now());
+            let mut clock = self.clock.lock().unwrap();
+            clock.sent_at(stamp, now);
+            clock.heard(at, stamp, state.is_playing, now);
+        }
         match sm {
-            ServerMessage::Pong => return false,
+            ServerMessage::Pong { server_time_ms } => {
+                self.clock.lock().unwrap().answered(server_time_ms, Instant::now());
+                return false;
+            }
             // Device link messages: the server never sends them to a Listen Together socket.
             ServerMessage::LinkJoined { .. }
             | ServerMessage::PairCode { .. }
@@ -645,7 +808,7 @@ impl LtSession {
                 let Ok(action) = serde_json::from_value::<RemoteAction>(action) else {
                     return false;
                 };
-                let run = self.inner.lock().await.admit_guest(&action, std::time::Instant::now());
+                let run = self.inner.lock().await.admit_guest(&action, Instant::now());
                 if run {
                     let _ = self.sync_tx.send(SyncCommand::GuestControl(action));
                 }
@@ -669,8 +832,8 @@ impl LtSession {
                 self.announce_guest_control().await;
             }
 
-            ServerMessage::JoinRequest { user_id, username } => {
-                let join = self.inner.lock().await.join_request(&user_id, &username);
+            ServerMessage::JoinRequest { user_id, username, face } => {
+                let join = self.inner.lock().await.join_request(&user_id, &username, face);
                 match join {
                     // The toast comes with `user_joined`, once they are actually in.
                     Join::Approve => self.send(ClientMessage::ApproveJoin { user_id }).await,
@@ -698,12 +861,16 @@ impl LtSession {
             }
 
             ServerMessage::Reconnected { user_id, is_host, state } => {
-                {
+                let changed = {
                     let mut inner = self.inner.lock().await;
                     inner.role = if is_host { Role::Host } else { Role::Guest };
                     inner.requesting = false;
                     inner.my_id = Some(user_id);
-                    inner.absorb(&state);
+                    inner.absorb(&state).then(|| inner.face.clone())
+                };
+                // Picked while the socket was down.
+                if let Some(face) = changed {
+                    self.send(ClientMessage::SetFace { face }).await;
                 }
                 if is_host {
                     self.announce_guest_control().await;
@@ -715,7 +882,7 @@ impl LtSession {
             ServerMessage::UserJoined { user } => {
                 let announce = {
                     let mut inner = self.inner.lock().await;
-                    inner.pending_joins.retain(|(id, _)| id != &user.user_id);
+                    inner.pending_joins.retain(|(id, ..)| id != &user.user_id);
                     let new = !inner.users.iter().any(|u| u.user_id == user.user_id);
                     let name = user.username.clone();
                     if new {
@@ -733,7 +900,13 @@ impl LtSession {
                 inner.users.retain(|u| u.user_id != user_id);
                 // Also covers a joiner who vanished while still pending: without this the host's
                 // request list keeps a row that approving can never clear.
-                inner.pending_joins.retain(|(id, _)| id != &user_id);
+                inner.pending_joins.retain(|(id, ..)| id != &user_id);
+            }
+            ServerMessage::UserFace { user_id, face } => {
+                let mut inner = self.inner.lock().await;
+                if let Some(u) = inner.users.iter_mut().find(|u| u.user_id == user_id) {
+                    u.face = face;
+                }
             }
             ServerMessage::UserDisconnected { user_id } => {
                 let mut inner = self.inner.lock().await;
@@ -836,6 +1009,24 @@ impl LtSession {
 
     /// Translate a broadcast playback action into a bridge command (guest side).
     async fn apply_playback(&self, p: Playback) {
+        let undated = {
+            let mut clock = self.clock.lock().unwrap();
+            let playing = match p.kind {
+                PlaybackKind::Play => Some(true),
+                PlaybackKind::Pause => Some(false),
+                PlaybackKind::Seek => Some(clock.plays()),
+                PlaybackKind::ChangeTrack => Some(p.playing),
+                PlaybackKind::SyncQueue | PlaybackKind::SetVolume => None,
+            };
+            if let Some(playing) = playing {
+                clock.heard(p.position_ms, p.server_time_ms, playing, Instant::now());
+            }
+            // Nothing says how long this one took to get here. The answer to this does.
+            playing == Some(true) && p.server_time_ms == 0
+        };
+        if undated {
+            self.request_sync().await;
+        }
         // Keep our mirror of current track/queue current so the UI reflects it.
         {
             let mut inner = self.inner.lock().await;
@@ -859,13 +1050,11 @@ impl LtSession {
             repeat: p.repeat.clone().unwrap_or_default(),
         });
         let cmd = match p.kind {
-            PlaybackKind::Play => Some(SyncCommand::Play { position_ms: p.position_ms }),
-            PlaybackKind::Pause => Some(SyncCommand::Pause { position_ms: p.position_ms }),
-            PlaybackKind::Seek => Some(SyncCommand::Seek { position_ms: p.position_ms }),
+            PlaybackKind::Play | PlaybackKind::Pause | PlaybackKind::Seek => {
+                Some(SyncCommand::Align)
+            }
             PlaybackKind::ChangeTrack => Some(SyncCommand::ChangeTrack {
                 track: p.track,
-                position_ms: p.position_ms,
-                playing: p.playing,
                 queue: p.queue.unwrap_or_default(),
             }),
             PlaybackKind::SyncQueue => p.queue.map(|queue| SyncCommand::SyncQueue { queue }),
@@ -903,7 +1092,7 @@ impl LtSession {
             "myId": inner.my_id,
             "serverUrl": inner.server_url,
             "autoAdmit": inner.auto_admit,
-            "allowGuests": inner.allow_guests,
+            "allowGuests": inner.lets_guests(),
             // A guest's controls go to the host (#603).
             "guestControl": inner.guest_control,
             // Sent so the settings panel can show what "the default" actually is once the user
@@ -914,7 +1103,9 @@ impl LtSession {
             "currentTrack": inner.current_track,
             "queue": inner.queue,
             "pendingJoins": inner.pending_joins.iter()
-                .map(|(id, name)| serde_json::json!({ "userId": id, "username": name }))
+                .map(|(id, name, face)| {
+                    serde_json::json!({ "userId": id, "username": name, "face": face })
+                })
                 .collect::<Vec<_>>(),
             "suggestions": inner.suggestions,
         })
@@ -965,10 +1156,11 @@ fn sanitize(sm: &mut ServerMessage) {
         }
         ServerMessage::SyncPlayback(p) => keep_shareable(p),
         ServerMessage::SuggestionReceived { .. }
-        | ServerMessage::Pong
+        | ServerMessage::Pong { .. }
         | ServerMessage::JoinRequest { .. }
         | ServerMessage::JoinRejected { .. }
         | ServerMessage::UserJoined { .. }
+        | ServerMessage::UserFace { .. }
         | ServerMessage::UserLeft { .. }
         | ServerMessage::UserDisconnected { .. }
         | ServerMessage::UserReconnected { .. }
@@ -1104,7 +1296,7 @@ mod tests {
         // errors out, which is exactly the fall-through we want to exercise.
         let dead: SocketAddr = "198.51.100.1:443".parse().unwrap();
 
-        let t = std::time::Instant::now();
+        let t = Instant::now();
         let s = connect_first(&[dead, live_addr]).await.expect("should reach the live address");
         assert_eq!(s.peer_addr().unwrap(), live_addr);
         assert!(
@@ -1139,29 +1331,49 @@ mod tests {
     #[test]
     fn auto_admit_approves_instead_of_listing() {
         let mut on = host(true);
-        assert_eq!(on.join_request("a", "Ann"), Join::Approve);
+        assert_eq!(on.join_request("a", "Ann", Face::default()), Join::Approve);
         assert!(on.pending_joins.is_empty());
 
         // Off, the request waits for a click, and a re-sent one is not listed twice.
         let mut off = host(false);
-        assert_eq!(off.join_request("a", "Ann"), Join::Ask);
-        assert_eq!(off.join_request("a", "Ann"), Join::Known);
+        assert_eq!(off.join_request("a", "Ann", Face::default()), Join::Ask);
+        assert_eq!(off.join_request("a", "Ann", Face::default()), Join::Known);
         assert_eq!(off.pending_joins.len(), 1);
+    }
+
+    #[test]
+    fn someone_invited_by_name_comes_in_once() {
+        let mut h = host(false);
+        h.expected.push(("Maya".into(), Instant::now()));
+        h.expected.extend(Instant::now().checked_sub(INVITED_FOR).map(|t| ("Leo".into(), t)));
+        assert_eq!(h.join_request("a", "Maya", Face::default()), Join::Approve);
+        assert_eq!(h.join_request("b", "Maya", Face::default()), Join::Ask, "the name is used up");
+        assert_eq!(h.join_request("c", "Leo", Face::default()), Join::Ask, "the invite ran out");
+        h.role = Role::Guest;
+        h.expected.push(("Noor".into(), Instant::now()));
+        assert_eq!(h.join_request("d", "Noor", Face::default()), Join::Ask);
+        h.reset_room();
+        h.role = Role::Host;
+        assert_eq!(
+            h.join_request("e", "Noor", Face::default()),
+            Join::Ask,
+            "that was another room"
+        );
     }
 
     /// A guest's own setting is not theirs to apply until they hold the host role.
     #[test]
     fn a_guest_never_approves() {
         let mut guest = Inner { role: Role::Guest, auto_admit: true, ..Inner::default() };
-        assert_ne!(guest.join_request("a", "Ann"), Join::Approve);
+        assert_ne!(guest.join_request("a", "Ann", Face::default()), Join::Approve);
         assert!(guest.set_auto_admit(true).is_empty());
     }
 
     #[test]
     fn turning_it_on_lets_in_who_is_waiting() {
         let mut h = host(false);
-        h.join_request("a", "Ann");
-        h.join_request("b", "Bob");
+        h.join_request("a", "Ann", Face::default());
+        h.join_request("b", "Bob", Face::default());
         assert_eq!(h.set_auto_admit(true), ["a", "b"]);
         // The rows stay until the server confirms each one.
         assert_eq!(h.pending_joins.len(), 2);
@@ -1175,7 +1387,7 @@ mod tests {
 
     #[test]
     fn a_host_runs_guest_controls_only_when_allowed() {
-        let t0 = std::time::Instant::now();
+        let t0 = Instant::now();
         let mut h = host(false);
         assert!(!h.admit_guest(&RemoteAction::Pause, t0));
         h.allow_guests = true;
@@ -1199,6 +1411,16 @@ mod tests {
         h.guest_control = true;
         h.reset_room();
         assert!(h.allow_guests && !h.guest_control);
+
+        // In a room opened for a friend, that room's choice goes, and only there.
+        let mut h = host(false);
+        h.for_friends = Some(true);
+        assert!(h.admit_guest(&RemoteAction::Pause, t0));
+        h.for_friends = Some(false);
+        h.allow_guests = true;
+        assert!(!h.admit_guest(&RemoteAction::Pause, t0));
+        h.reset_room();
+        assert!(h.lets_guests());
 
         // A guest's own preference is not theirs to apply.
         let mut g = Inner { role: Role::Guest, allow_guests: true, ..Inner::default() };
@@ -1244,6 +1466,92 @@ mod tests {
         // Socket down: never counts as sent.
         guest.outbound = None;
         assert!(!guest.send_guest_control(RemoteAction::Pause));
+    }
+
+    /// Closing the app in a room: by the time it may end, the server has the leave, so nobody is
+    /// left looking at a name that is gone. Our face goes out with the room and is on our own row
+    /// whatever the server says of it (this one predates faces).
+    #[tokio::test]
+    async fn closing_the_app_leaves_the_room() {
+        let (url, server) = one_room().await;
+        let fox = Face { pic: Some("fox".into()), ..Face::default() };
+        let front = crate::host::App::new(crate::boot::tests::NoWindow);
+        let (lt, mut sync) = LtSession::new(front, url, false, false, fox.clone());
+        // Outside a room there is nobody to tell, and nothing to wait for.
+        lt.leave_for_good().await;
+
+        lt.create_room("Me".into()).await;
+        assert!(matches!(sync.recv().await, Some(SyncCommand::HostSeed)));
+        assert_eq!(lt.inner.lock().await.users[0].face, fox);
+
+        tokio::time::timeout(Duration::from_secs(5), lt.leave_for_good()).await.unwrap();
+        assert!(!lt.in_room().await);
+        let heard = server.await.unwrap();
+        assert!(heard[0].contains(r#""face":{"pic":"fox"}"#), "{heard:?}");
+        assert_eq!(heard.last().unwrap(), r#"{"type":"leave_room"}"#);
+    }
+
+    #[tokio::test]
+    async fn a_friend_may_control_the_room_opened_for_them() {
+        let (url, server) = one_room().await;
+        let front = crate::host::App::new(crate::boot::tests::NoWindow);
+        let (lt, mut sync) = LtSession::new(front, url, false, false, Face::default());
+        lt.create_room_for_friends("Me".into(), true).await;
+        assert!(matches!(sync.recv().await, Some(SyncCommand::HostSeed)));
+        assert_eq!(lt.set_allow_guests(false).await, FRIENDS_CONTROL_KEY);
+        lt.leave_for_good().await;
+        let heard = server.await.unwrap();
+        let said = |on| format!(r#"{{"type":"set_guest_control","on":{on}}}"#);
+        assert_eq!(heard[1..3], [said(true), said(false)]);
+        // Every other room goes by the other choice.
+        assert_eq!(lt.set_allow_guests(true).await, CONTROL_KEY);
+    }
+
+    /// A server that opens a room for whoever connects, and what it was told until they left.
+    async fn one_room() -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+            let mut heard = Vec::new();
+            while let Some(Ok(Message::Text(line))) = ws.next().await {
+                // They come when the clock says, between any two of the others.
+                if line.contains(r#""ping""#) {
+                    continue;
+                }
+                if heard.is_empty() {
+                    let made = r#"{"type":"room_created","room_code":"ABC","user_id":"me","session_token":"t",
+                        "state":{"room_code":"ABC","host_id":"me","users":[{"user_id":"me","username":"Me",
+                        "is_host":true,"is_connected":true}],"current_track":null,"is_playing":false,
+                        "position_ms":0,"last_update_ms":0,"volume":1.0,"queue":[]}}"#;
+                    ws.send(Message::Text(made.into())).await.unwrap();
+                }
+                heard.push(line);
+                if heard.last().unwrap().contains("leave_room") {
+                    break;
+                }
+            }
+            heard
+        });
+        (url, server)
+    }
+
+    #[tokio::test]
+    async fn a_friends_face_is_worn_until_one_is_picked() {
+        let front = crate::host::App::new(crate::boot::tests::NoWindow);
+        let (lt, _sync) = LtSession::new(front, String::new(), false, false, Face::default());
+        let tint = |n| Face { tint: Some(n), ..Face::default() };
+        for n in [3, 5] {
+            lt.wear_unless_picked(tint(n)).await;
+            assert_eq!(lt.inner.lock().await.face, tint(n));
+        }
+        // Picked: also when it is the very face that was worn.
+        for n in [1, 5] {
+            lt.set_face(tint(n)).await;
+            lt.wear_unless_picked(tint(3)).await;
+            assert_eq!(lt.inner.lock().await.face, tint(n));
+        }
     }
 
     #[tokio::test]

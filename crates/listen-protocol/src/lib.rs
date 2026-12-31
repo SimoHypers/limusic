@@ -28,25 +28,75 @@ pub struct Track {
     pub queued_by: Option<String>,
 }
 
-/// Whether `url` is a picture on one of Google's image hosts, the only ones YouTube's covers are on.
+/// Whether `url` is a picture on one of the hosts YouTube's covers are on: `lh3.`, `yt3.` or `i.` before
+/// one of three domains. Not every name under them.
 /// A cover from someone else is loaded without a click, so any other address would let them make
 /// the app fetch what they like, and on Windows a path (`\\host\share`) sends the user's NTLM
 /// credentials to that host.
 ///
-/// The host has to be plain letters, digits, dots and dashes up to the first slash: no user, port,
-/// backslash, query or fragment for a real URL parser to read differently.
+/// The host ends at the first slash: no user, port, backslash, query or fragment for a real URL parser
+/// to read differently.
 pub fn google_image(url: &str) -> bool {
     let Some((host, _)) = url.strip_prefix("https://").and_then(|r| r.split_once('/')) else {
         return false;
     };
-    host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
-        && ["googleusercontent.com", "ggpht.com", "ytimg.com"]
-            .iter()
-            .any(|d| host.strip_suffix(d).is_some_and(|sub| sub.is_empty() || sub.ends_with('.')))
+    let Some((name, domain)) = host.split_once('.') else { return false };
+    let digits = name.trim_start_matches(|c: char| c.is_ascii_lowercase());
+    matches!(&name[..name.len() - digits.len()], "lh" | "yt" | "i")
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && matches!(domain, "googleusercontent.com" | "ggpht.com" | "ytimg.com")
 }
 
 fn read_cover<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     Ok(Option::<String>::deserialize(d)?.filter(|u| google_image(u)))
+}
+
+/// How many colours a face can have; [`Face::tint`] counts below it.
+pub const TINTS: u8 = 8;
+
+/// What stands for a person in a room: a cover they picked, or one of the pictures every app ships,
+/// or their first letter, the last two on a colour. No picture is ever uploaded, so there is nothing
+/// for a server to keep and nothing to moderate past what a song's cover can already show.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Face {
+    /// None: [`Face::tint_for`] the name, the same on every screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tint: Option<u8>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_face_cover"
+    )]
+    pub cover: Option<String>,
+    /// The name of a bundled picture. One the reader doesn't have is drawn as the letter.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "read_pic")]
+    pub pic: Option<String>,
+}
+
+impl Face {
+    /// Nobody picked anything, or their app predates faces. Left out of the JSON.
+    fn unset(&self) -> bool {
+        *self == Face::default()
+    }
+
+    /// Whether a cover can be a face: what [`read_face_cover`] lets through.
+    pub fn can_wear(url: &str) -> bool {
+        url.len() <= 512 && google_image(url)
+    }
+
+    /// The colour of somebody who picked none, by the UTF-8 bytes of their name.
+    pub fn tint_for(name: &str) -> u8 {
+        (name.bytes().map(u32::from).sum::<u32>() % u32::from(TINTS)) as u8
+    }
+}
+
+fn read_face_cover<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.filter(|u| Face::can_wear(u)))
+}
+
+fn read_pic<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let name = |p: &String| p.len() <= 24 && p.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+    Ok(Option::<String>::deserialize(d)?.filter(name))
 }
 
 /// A room participant.
@@ -56,6 +106,8 @@ pub struct User {
     pub username: String,
     pub is_host: bool,
     pub is_connected: bool,
+    #[serde(default, skip_serializing_if = "Face::unset")]
+    pub face: Face,
 }
 
 /// The authoritative shared state the server owns and syncs to everyone.
@@ -305,11 +357,15 @@ pub enum ClientMessage {
     /// Create a room and become host.
     CreateRoom {
         username: String,
+        #[serde(default, skip_serializing_if = "Face::unset")]
+        face: Face,
     },
     /// Request to join an existing room (host must approve).
     JoinRoom {
         room_code: String,
         username: String,
+        #[serde(default, skip_serializing_if = "Face::unset")]
+        face: Face,
     },
     /// Re-attach after a dropped socket, using the token from create/join.
     Reconnect {
@@ -379,6 +435,10 @@ pub enum ClientMessage {
     SetGuestControl {
         on: bool,
     },
+    /// Listen Together: a new face while in the room.
+    SetFace {
+        face: Face,
+    },
 }
 
 /// Server → client. Internally tagged on `type`.
@@ -395,6 +455,8 @@ pub enum ServerMessage {
     JoinRequest {
         user_id: String,
         username: String,
+        #[serde(default, skip_serializing_if = "Face::unset")]
+        face: Face,
     },
     JoinApproved {
         user_id: String,
@@ -447,7 +509,11 @@ pub enum ServerMessage {
         code: String,
         message: String,
     },
-    Pong,
+    /// The server's time as it answered, for a room to be heard in step. An older server doesn't say.
+    Pong {
+        #[serde(default)]
+        server_time_ms: i64,
+    },
     /// Device link: reply to `JoinLink`. `room_code` is empty so the secret is never echoed.
     /// `status` is the player's last `link_status`.
     LinkJoined {
@@ -475,6 +541,11 @@ pub enum ServerMessage {
     /// turns it off without this message.
     GuestControl {
         on: bool,
+    },
+    /// Listen Together, to everyone else: somebody changed their face.
+    UserFace {
+        user_id: String,
+        face: Face,
     },
 }
 
@@ -536,6 +607,7 @@ mod tests {
             "https://lh3.googleusercontent.com/abc=w544-h544-l90-rj",
             "https://yt3.ggpht.com/a",
             "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg?sqp=a&rs=b",
+            "https://i9.ytimg.com/a",
         ] {
             assert!(google_image(url), "{url}");
         }
@@ -554,6 +626,12 @@ mod tests {
             r"https://evil.com\.ytimg.com/a",
             "https://i.ytimg.com:8080/a",
             "https://evil.com/.ytimg.com/a",
+            "https://ytimg.com/a",
+            "https://a.i.ytimg.com/a",
+            "https://other.googleusercontent.com/a",
+            "https://lh3x.googleusercontent.com/a",
+            "https://9.googleusercontent.com/a",
+            "https://s2.googleusercontent.com/s2/favicons?domain=evil.com",
         ] {
             assert!(!google_image(url), "{url}");
         }
@@ -623,6 +701,40 @@ mod tests {
         assert!(serde_json::from_str::<RoomState>(&json).unwrap().guest_control);
     }
 
+    /// Faces on the wire. One nobody picked stays out of it, so an old app reads the bytes it did.
+    #[test]
+    fn face_lines() {
+        client_line(
+            r#"{"type":"create_room","username":"a"}"#,
+            ClientMessage::CreateRoom { username: "a".into(), face: Face::default() },
+        );
+        let fox = Face { tint: Some(3), pic: Some("fox".into()), ..Default::default() };
+        client_line(
+            r#"{"type":"join_room","room_code":"X","username":"a","face":{"tint":3,"pic":"fox"}}"#,
+            ClientMessage::JoinRoom {
+                room_code: "X".into(),
+                username: "a".into(),
+                face: fox.clone(),
+            },
+        );
+        client_line(
+            r#"{"type":"set_face","face":{"tint":3,"pic":"fox"}}"#,
+            ClientMessage::SetFace { face: fox.clone() },
+        );
+        server_line(
+            r#"{"type":"user_face","user_id":"u","face":{"tint":3,"pic":"fox"}}"#,
+            ServerMessage::UserFace { user_id: "u".into(), face: fox },
+        );
+        // Both are read as none when they are not what an app sends: neither reaches a path or a host.
+        for bad in [
+            r#"{"pic":"../../etc/passwd"}"#,
+            r#"{"pic":"aaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
+            r#"{"cover":"https://evil.com/a.jpg"}"#,
+        ] {
+            assert_eq!(serde_json::from_str::<Face>(bad).unwrap(), Face::default(), "{bad}");
+        }
+    }
+
     /// The device-link wire lines, byte for byte. Android's `MessageCodecTest` holds the same
     /// strings, so a drift fails on both sides.
     const SECRET: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ";
@@ -662,6 +774,7 @@ mod tests {
                         username: "fedora".into(),
                         is_host: false,
                         is_connected: true,
+                        face: Face::default(),
                     }],
                     volume: 1.0,
                     ..Default::default()
@@ -877,5 +990,20 @@ mod tests {
         )
         .unwrap();
         assert!(old.shuffle && !old.dynamic && !old.items[0].suggested);
+    }
+
+    /// Apps before the pong said the time know it as a word of its own, and an older server sends it
+    /// that way.
+    #[test]
+    fn a_pong_with_the_time_reads_on_both_sides() {
+        #[derive(Deserialize, Debug, PartialEq)]
+        #[serde(tag = "type", rename_all = "snake_case")]
+        enum Old {
+            Pong,
+        }
+        let line = serde_json::to_string(&ServerMessage::Pong { server_time_ms: 7 }).unwrap();
+        assert_eq!(serde_json::from_str::<Old>(&line).unwrap(), Old::Pong);
+        let old = serde_json::from_str(r#"{"type":"pong"}"#).unwrap();
+        assert!(matches!(old, ServerMessage::Pong { server_time_ms: 0 }));
     }
 }

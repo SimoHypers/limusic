@@ -739,9 +739,11 @@ buttons) or by a later sibling (the flash, fullscreen's way out); a per-frame up
 notifies a view in a page or the stage. A room or glow change during a video rides a video frame.
 Theater mode, when it comes, hosts the picture through `full_at` (the shell decides which box).
 Unverified: VA-API zero-copy on Intel/AMD (only NVDEC here), Windows and macOS beyond a
-cross-target `cargo check` of the player crate, a minimized window on X11, Windows and macOS (a
-frame arriving with nothing painted for a second stops the decoding; Wayland stops painting a
-hidden window, the others may not), crossfade decks with two videos.
+cross-target `cargo check` of the player crate, a minimized window on X11, Windows and macOS,
+crossfade decks with two videos.
+**Refined (2026-12-30, #1038):** the window's visibility drives the decoding (`video::watch_window`):
+hidden stops it at once, visible starts it without waiting for a paint, focus alone changes nothing. A
+frame arriving with nothing painted for a second still stops it, for a compositor that never says hidden.
 
 ### D45. A browse grid is one route, `Page::Grid { id, params, title }`; mood tiles move in their hover copy (2026-12-04, Search typeahead, recents, Moods & Genres)
 
@@ -3699,8 +3701,12 @@ the database. The words around a title ("Watched ...") are read off the file, ne
   what goes to whom, with the button that turns it on. Once on, the pill only shows and hides translations; hidden, nothing
   is sent.
 - **One request a song, for a song whose lyrics are on screen**: a view asks (`NowLyrics::untranslated`), after 800 ms, so a song
-  skipped past is never sent. Plain English is not sent for a reader of English. After Google says "too many", songs wait 15
-  minutes; Try again does not.
+  skipped past is never sent. Plain English is not sent for a reader of English.
+- **Google is asked under three client names, in turn** (2026-12-30): `gtx`, the Chrome dictionary's `dict-chrome-ex` and
+  `at`, starting from the one that answered last. Google limits each on its own and answers one with "too many" for minutes
+  at a time, however little the app sent, so a refusal moves on to the next at once. Only when all three refuse do songs
+  wait 15 minutes; Try again does not. A translation service of the project's own, with one cache for everyone, is the
+  next step if listeners still see the limit.
 - **Kept by its words, not by its song**: the key is a hash of the lines, the language and the translator, so another source or
   another upload with the same lyrics costs nothing, and corrected lyrics are translated again.
 - **A source's own translation wins when it is in the language** (Netease, simplified Chinese only), else ours replaces it.
@@ -3965,3 +3971,169 @@ them. The earlier no to SponsorBlock stands for everything else it marks.
 sold with it would need the service's permission first.
 **Binds:** what decides is `limusic_core::offtopic`, tested without a player; `AppState::skip_offtopic` only moves it. A seek by the listener
 goes through `user_seek`, which is how it knows one.
+
+### D213. A room shows who is in it and who added what, and a face is never uploaded (2026-12-30, maintainer's ask)
+**Decision:** everyone in a Listen Together room has a face, drawn by `face::face`: a cover from their own music, or one of 23 bundled
+pictures, or their first letter, the last two on one of eight colours. In the queue it sits on the cover of each song they added, with their
+name before the artist.
+- **No picture is uploaded.** A face is a few words in the room's messages (`listen_protocol::Face`): a colour's number, a bundled picture's
+  name, or the address of a cover on Google's image hosts, the rule song covers already have. So the server stores nothing and there is nothing
+  to moderate that a song could not already show. A name this build does not have draws as the letter.
+- **The pictures are Fluent Emoji** (MIT): animals, and things of music. Characters out of anime, films or games belong to somebody, and an
+  app people install cannot carry them.
+- **Nobody has to pick:** without a choice the letter takes its colour from the name, so a room is not a column of grey circles. Picking is a
+  page of the room's own dialog, from the face beside the name, before or during a room, and is worn at once.
+- **The name is on the row, the face on the cover.** The queue's column has about 115 px for text: a pill after the title, as in the Tauri app,
+  took the title's place. The songs of the list the host started with have nobody. Outside a room nothing of it shows.
+- **A song keeps the face of who added it after they left**, for as long as the room lasts.
+- **The list is who is here.** Leaving, closing the app included, takes a name out at once; a dropped connection reads "Reconnecting…" and is
+  not counted, until the server gives the place up after two minutes and says so. Two of the same name are told apart by the server ("Ann 2"),
+  since songs name who added them.
+**Binds:** whatever shows a person of a room uses `face::face` and `together::adder`. A bundled picture is never renamed: other people's apps
+know it by its name.
+
+### D203. Friends: what it may know, and what it never does (2026-12-28)
+**Decision:** a Friends profile of its own (a nickname, a face, a random id), on a server of its own (`crates/friends-server`), with nothing in it
+from the Google account. The engine (`crates/core/src/friends.rs`) decides what leaves the computer; the window draws its `View`.
+- **People come in through a link they were sent.** No search, no suggestions, no requests from strangers, no contacts.
+- **What plays is passed on, never written down.** Sent after 3 seconds heard (20 at first: friends looked stuck on the last song), only while there is a friend to see it and sharing is on, and
+  never in a private session (D202). Friends see the song or the last one, and never when somebody was last here. (Whether they are here
+  now is D205, which took the place of "never online" on the same day.)
+- **Only songs go between people.** No messages, no reactions and no counts: there is nothing to moderate but a name, a picture and the one
+  line under a name, and a reported person loses all three until they change them.
+- **A picture is made again here** from its pixels (256 px, JPEG, 48 KB at most), so a photo's place and camera never leave with it.
+- **No request to YouTube for any of it.** A song is its id, title, artist and cover, as the friend's app had them.
+- **Nothing happens twice for one yes.** "Listen with" asks; the friend's "Let in" is the only answer, and it brings the asker in by itself.
+**Binds:** a new Friends feature keeps to these. Anything it stores on the server also goes on the site's privacy page (`website/src/privacy`).
+
+### D204. A person is drawn by `friends::face`, and told by `friends::told` (2026-12-28)
+**Decision:** one circle everywhere (title bar, panel, toasts, bell, menus, Share): the picture, else the cover they picked, else their first letter
+on one of eight colours. Those eight are fixed and not from the theme: they are the person's, and have to look the same on every friend's
+screen. What a friend sent is one line in one place (`told`), so the toast and the bell never say it differently.
+- **A click on a name sends at once**, with Undo in the toast; the window with ticks is for several friends.
+- **Clearing the bell does not lose a song.** It leaves the bell and waits in the panel until it is played, queued or dismissed there.
+**Binds:** anything that shows a friend uses both.
+
+### D205. Friends live in the title bar and a side panel, and each has a status (2026-12-28, 2026-12-29, maintainer)
+**Decision:** there is no Friends page. One item of the title bar (`topbar::Item::Friends`) holds your own face, the faces of who is here, and the
+button of a side panel with everyone (`friends/panel.rs`). A status is online, idle, do not disturb or invisible, as a mark on the face, with one
+line of text of the person's own (80 characters). A page of cards was built first and dropped: it took a whole window to say what five faces say,
+and nobody goes to a page to see who is around. A dropdown list came next: it shut at every click elsewhere, and unfolded cards inside itself.
+- **The panel stands beside the queue and the lyrics** (`Panels::friends`) and works like them, with three differences. It has no tab in the
+  player view, so it stays over the view and takes its width off it (`now::inset`); under 300 px left for the stage, the tabs take the view.
+  Never three panels at once: the queue and the lyrics take turns beside it (opening it keeps the queue), and where a panel covers the page it
+  stands alone. It stands to the left of the others, which stay where they are.
+- **In it, who is listening gets a card of two rows:** the person, then their song. What is about the person (listen along, the ⋯) is at the end
+  of the upper row, what is about the song (play next, add to queue) at the end of the lower one, both while the pointer is on the card, and a
+  click on the song plays it. At rest it is who and what, nothing to press. The ⋯ and a right-click open one menu, in words; a right-click on the
+  song opens the menu every song has. Everybody else is one row, with the cover of their last song at its end.
+- **The marks:** a dot, a moon, a dot with a bar, a ring, and a note in the same colour while they listen (level bars read as a chart). The words
+  and shapes are the usual ones of messengers, so nobody has to learn them (signs of our own, a pause and a stop, were tried and taken back). We
+  draw them ourselves, from theme colours. Who is not here has a faded face and no mark; the ring shows on your own face only.
+  `status::worn` draws a friend, `status::own` you, both on the colour they stand on, which the mark is cut out of.
+- **A small bell on a face: they left something** (a song, a question), and it goes once it is dealt with. It is there for somebody offline too,
+  and on the last button when their face has no room. A new friend is told by a toast and Home's bell only.
+- **The card under a face** (`card::card`) reads from the top: who, their song in a box that plays it, then buttons from edge to edge with words on
+  them, all one height: Play next and Add to queue as two halves of one, Listen along under them as the one filled button. Icons of four widths in
+  one row (play, two arrows, a word) had to be guessed. It has no ⋯: a menu over a hover card closes the card under it, and the panel has it.
+- **No reactions.** Five emoji under every song were built and taken out (2026-12-29): they filled the card for something few would press.
+- **All of it is as small as the app's menus**: 13 px words, 11 px under them (`friends::body`, `friends::fine`), rows of 44 px with a 32 px face,
+  28 px buttons, a 280 px card.
+- **Idle comes by itself** after ten minutes with nothing played and the app untouched; it is never told how long. A person who picked a status
+  keeps it.
+- **Invisible is offline to everyone else**: no song leaves the computer, and nothing says it was picked. **Do not disturb** keeps friends'
+  toasts away; the bells and the panel still have what they sent. A private session hides the song and leaves the status.
+- **The item stands at the left, after Refresh and a divider**, where faces that come and go push nothing along. None to six by the window's width.
+  It can be moved or taken off like any item (D157), and like the account it is never dropped in a narrow window: there is no other way in.
+- **What is about you hangs on your own face**, and the account in Settings, Friends.
+- **Privacy is said as what it does, in three short lines**, and in full on the site. A table of what the server keeps, in the app, made a
+  nickname sound like a secret.
+**Binds:** a new Friends surface goes in the panel or the card, shows a person through `status::worn`, and puts a setting in the tab.
+
+### D212. What hides holds here first, and the way back into a profile is never taken (2026-12-30)
+**Decision:** two rules for what the friends engine does when the server is away, or is wrong.
+- **Off needs nobody's yes.** Sharing off, Invisible and one friend off are a `Wish` that holds on this computer from the click on, is written down,
+  lies over whatever the server says, and is told again until the server has heard (after `state`, then every five minutes). Only what shows more goes
+  back when it did not arrive. While one friend's off is unheard, no song leaves for anybody: the server is who passes them on.
+- **`signed_out` takes the key, never the recovery code.** It can be a mistake, or another device's doing. The screens offer "Sign in again"
+  (`come_back`), and only the user's own Sign out and Delete forget the code. The server's half: it says `signed_out` only about a key nobody has,
+  never when it is full, switched off or in trouble, and it does not start without its database.
+- **A key belongs to one device.** A restored backup asks for one of its own first. Signing a device out offers a new recovery code in the same
+  step, for the code on a lost one still works.
+**Why:** both used to go back on by themselves or wipe the profile on one bad answer, and nobody would have seen why.
+**Binds:** a new switch about being seen goes through `FriendsSession::switch`; an action on one field puts only that field back.
+
+### D214. What a friend sends is read strictly, and hiding looks like leaving (2026-12-31)
+**Decision:** what the second look at Friends before its first release settled, for both apps and the server.
+- **A cover comes from `lh`, `yt` or `i` and digits, right before one of Google's three picture domains** (`listen_protocol::google_image`, Listen
+  Together too), not from any name under those.
+- **A picture is a plain JPEG of 512 px at most or nothing** (`friends_protocol::is_photo`), looked at by the server and again by the app before it
+  is decoded or kept. A name or a title with hidden characters or piles of marks is refused or cleaned (`clean_words`).
+- **One bad entry is left out, never the list** (`ServerMessage::State`): an app must stay usable when a newer one adds something.
+- **Invisible leaves the last song where it is**, as closing the app does. When it vanished at once, a friend could tell the two apart. Turning
+  sharing off, or a private session, still takes the last song away.
+- **Signing out works without the server** and says that the other devices still list this one. The question before it offers the recovery code.
+- **A new profile asks once to keep its recovery code** (`View::keep_code`), when there is a first friend to lose: there is no email behind a
+  profile, so that code is the only way back, and nobody finds it in Settings by themselves.
+- **In a room a person wears their Friends name and face** unless they gave others for rooms (`Friends::room_face`,
+  `LtSession::wear_unless_picked`), in the Listen Together window too, and `ui/face.rs` draws both.
+- **What a friend sends is a system notification while no Limusic window has the keyboard** (`notify::told`, a switch in the tab, on). A toast in a
+  hidden window told nobody, and "can I listen along" waits five minutes. Do not disturb keeps it away.
+- **A click on somebody's row opens their menu**, where a row has no song to play; a row that answered only a right-click looked dead. What plays
+  here is sent with one click at the end of the row. Asking to listen along is taken back with a second click. A report asks first.
+- **What waits folds after four**, questions before songs: who listens now is what the panel is opened for.
+- **A room opened for a friend starts with shared controls** (`create_room_for_friends`): the host picked who comes in, and somebody let in who
+  cannot even pause thinks it is broken. The host's switch works there as everywhere, and is remembered apart (`lt_friends_control`) from the one for
+  rooms shared by code, where anybody may turn up. Inviting a friend into a room that is already open changes nothing in it.
+- **50 friends at most** (`friends_protocol::FRIENDS_MAX`, the server checks both sides). Every change of song goes to each friend who is there, so
+  the cap bounds that. Raising it later is one number; lowering it would find people over it.
+**Binds:** a new field somebody else fills in is checked on the server and read by these; a new kind of row in the panel does something on a click.
+
+### D215. Every line being sung is lit, however many there are (2026-12-31, #926)
+**Decision:** a line stays lit, sweeping, until its last word ends, whoever sings it and whatever started meanwhile. The last line to start
+also stays lit until the next one does, as before. Before, only the newest line was: the first of two singers went dark the moment the
+second came in, unless the overlap was written as background vocals.
+- **The words' own times decide**, not the singer: many lyrics name nobody, and about one line in twenty of the word-timed songs measured
+  runs over the start of the next by more than 0.2 s. A line timed only as a whole has nothing that says when it ends, so it still ends at the next one.
+- **The view still moves to the newest line,** and what is sung over it is a line or two above, in sight. Where it would not be (the mini
+  player shows three lines), the newest one rests lower, a little past the middle at most (`rest_at`). Holding the view back until the first
+  singer is done would make it late for every line whose last word runs over by a moment.
+- **In the lyric editor the loop plays on through the next singer's line** while a line they answer is tapped, or it would start over, and
+  drop the take, 0.6 s after they come in. Once the line is timed the loop is its own again.
+- **The service needed no change:** it asks that lines start in order and says nothing about where they end.
+**Layouts:** all that `LyricsView` draws (D186). The line under the cover has room for one line and shows the newest.
+**Binds:** what is sung now is `voices::sung_at`, a list. Nothing new asks for "the" line being sung, except to place the view.
+
+### D216. A guest is kept in step all the time, and a friend is called in from anywhere they are shown (2026-12-31, maintainer's ask)
+**Decision:** a room is heard at the same moment by everyone in it, not started at about the same moment. `listentogether/follow.rs`, and the phone
+has the same two parts (`RoomFollow.kt`, `ServerClock.kt`): a change goes in both.
+- **Where the room is goes by the server's clock** (`RoomClock`): the server stamps its answer to a ping, the quickest of the last six says how far it
+  is, and nobody's own wall clock is asked. A host's word carries the time it gets there.
+- **A guest's player is looked at four times a second** (`Follow`): 60 ms off or more, one jump, aimed past the room by what the last ones took to be
+  heard; from 15 ms, 1% faster or slower until it is there, which nobody hears. It is judged after three exact reads in a row: a player just started
+  is wrong about where it is for up to a second.
+- **A jump that keeps being needed waits longer each time**, up to a minute, until the player stayed in step for 5 s. Skipping all the time is worse
+  than being late.
+- **The host's player leads.** A song takes a moment to be heard, so the host says where it really is once that settles, and only then. Nobody
+  arriving makes it send the song again.
+- **In a room everyone plays at the song's own speed.** The listener's own speed comes back after it.
+- **Calling a friend in** is `friends::invite`, and `friends::call` says whether it can be offered: on their card, their row and their menu, and in
+  the Listen Together window. It opens a room when there is none. "Invited" stands for ten minutes, until they come in or the room ends, everywhere
+  at once. In a room it takes the place of Listen along, which would mean leaving it.
+**Why:** a joiner worked out where to start before the song had loaded, up to 2 s off was let be, and only a pause and a play put it right.
+**Measured:** two real players in one room, on made-up networks: within 10 ms on a usual one, 25 ms on a very poor one, a second or two after a join,
+a pause, a seek or a song change. A server from before this one does not stamp its answers: 25 ms and 90 ms, 150 ms at worst.
+**Binds:** whatever moves a guest's player goes through `Follow`, so it learns what that cost. Bluetooth adds its own delay after all of this, and no
+app is told how much.
+
+### D217. A Friends profile is a part of a backup by itself, on by default (2026-12-31, maintainer's pick)
+**Decision:** `friends` is the sixth of `backup::KINDS`, ticked in the export window and in every automatic backup. It holds the key to the profile
+and its recovery code, never who the friends are: that list is the server's. The sign-ins stay opt-in and out of automatic backups, as in D97.
+- **A restore leaves it unticked where there is a profile already,** since that key may be the only one. Ticked, it takes the profile's place.
+- **The same profile keeps what is here** (`friends::restored`): the file's recovery code may have been replaced since. A copy that signs in to
+  nothing never replaces one that does.
+- **Without a profile** the export window does not mention it, and the file has no such part.
+**Why:** it was among the credentials, off in the export window and never in an automatic backup, so somebody who had backups all along would still
+have lost their friends with the machine. The key opens that profile and nothing else, unlike a Google cookie. The window and Settings say to keep
+the file to yourself.
+**Binds:** the file's version did not change: builds from before this skip the part they do not know.

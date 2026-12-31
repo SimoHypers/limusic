@@ -944,7 +944,7 @@ impl LinkSession {
                         stop = true;
                     }
                 }
-                ServerMessage::Pong => return false,
+                ServerMessage::Pong { .. } => return false,
                 // Listen Together only, or a reply to a claim this desktop never makes.
                 ServerMessage::RoomCreated { .. }
                 | ServerMessage::JoinRequest { .. }
@@ -955,6 +955,7 @@ impl LinkSession {
                 | ServerMessage::SuggestionApproved { .. }
                 | ServerMessage::SuggestionRejected { .. }
                 | ServerMessage::GuestControl { .. }
+                | ServerMessage::UserFace { .. }
                 | ServerMessage::Paired { .. } => return false,
             }
             if seen {
@@ -1104,6 +1105,7 @@ mod tests {
             username: id.into(),
             is_host: false,
             is_connected: on,
+            face: Default::default(),
         };
         let mut inner = Inner {
             config: Some(LinkConfig {

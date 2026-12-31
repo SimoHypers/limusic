@@ -3061,7 +3061,7 @@ const MIN_PAGE: f32 = 440.;
 pub(super) fn page_width(window: &Window, cx: &App) -> f32 {
     let w = f32::from(super::page_size(window).width);
     let p = cx.global::<nav::Ui>().panels.read(cx);
-    let open = p.show_queue() as u8 + p.show_lyrics() as u8;
+    let open = p.show_queue() as u8 + p.show_lyrics() as u8 + p.friends as u8;
     let room = w - super::sidebar::width_in(w);
     if w < 1024. || open == 0 {
         room

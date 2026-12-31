@@ -604,6 +604,12 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Room links from outside (`limusic://listen/...`), an invite page's Open in Limusic: the Windows
       setup and the .deb and .rpm register them, as the macOS bundle did; an AppImage has them once a
       launcher tool adds it to the menu, as in the Tauri app
+- [x] Who added each song in the room's queue, with the names of the Tauri app's pills and, past it,
+      a face for everyone: bundled pictures, their own covers or a colour (D213)
+- [x] The list of people is who is here: closing the app leaves the room, and the server says when a
+      dropped connection's place is given up
+- [x] A guest is kept in step with the host all the time, a friend is called into the room from the title
+      bar, the Friends panel and their menu (D216)
 
 ### Spotify import
 
@@ -685,6 +691,8 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Playback: every switch, crossfade length, blocked artists, word lyrics (dcf6f9f5, eb4c2594)
 - [x] New in the native app: Crossfade when you change songs, off to fade only at a song's own end. A
       song on repeat by itself never fades into itself
+- [x] New in the native app: Keep albums continuous, no fade between songs of one album in its own order. They
+      play without a gap, as with crossfade off, and the last one fades into what comes next (D#1090)
 - [x] Data and storage (proxy, usage), About, Discord (b9cfa090; merged 2715719e)
 - [x] Scrobbling (319ac7e0)
 - [x] Contributing (5ca4c572)

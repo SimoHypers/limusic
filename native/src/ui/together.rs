@@ -3,11 +3,12 @@
 //! host and guest rule are the engine's (`limusic_core::listentogether`); this draws its
 //! `lt-state` and calls it, as the Tauri commands do.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use gpui::{
     div, prelude::*, px, relative, AnyElement, App, ClipboardItem, Context, Div, Entity,
-    FontWeight, Global, Hsla, MouseButton, Subscription, Window,
+    FontWeight, Global, MouseButton, SharedString, Subscription, Window,
 };
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -15,9 +16,11 @@ use gpui_component::switch::Switch;
 use gpui_component::tab::{Tab, TabBar};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, WindowExt as _};
-use limusic_core::listentogether::invite;
+use innertube::SongItem;
+use limusic_core::listentogether::{invite, Face, FACE_KEY, TINTS};
 use serde_json::Value;
 
+use super::face::{self, face};
 use super::tracks::Hi;
 use super::widgets::{button, ghost, icon, icon_button, thumb};
 use super::{covers, motion, nav, toast};
@@ -25,14 +28,38 @@ use crate::i18n::{t, tf};
 use crate::theme;
 
 /// The room as the engine last described it (`LtSession::snapshot`, the `lt-state` event).
-pub struct Lt(Value);
+pub struct Lt {
+    room: Value,
+    /// The faces seen in this room by name, those who left included: their songs are still queued.
+    faces: HashMap<String, Face>,
+}
 
 impl Lt {
+    fn new(room: Value) -> Self {
+        let mut lt = Lt { room: Value::Null, faces: HashMap::new() };
+        lt.take(room);
+        lt
+    }
+    fn take(&mut self, room: Value) {
+        self.room = room;
+        if !self.in_room() {
+            return self.faces.clear();
+        }
+        for u in self.room["users"].as_array().into_iter().flatten() {
+            self.faces.insert(name_of(u), face_of(u));
+        }
+    }
     fn str(&self, key: &str) -> &str {
-        self.0[key].as_str().unwrap_or_default()
+        self.room[key].as_str().unwrap_or_default()
     }
     fn role(&self) -> &str {
-        self.0["role"].as_str().unwrap_or("none")
+        self.room["role"].as_str().unwrap_or("none")
+    }
+    /// The name this listener goes by in the room.
+    fn my_name(&self) -> Option<String> {
+        let me = self.room["myId"].as_str()?;
+        let users = self.room["users"].as_array()?;
+        users.iter().find(|u| u["user_id"] == me).map(name_of)
     }
     /// A guest adds to the room's queue and never replaces it.
     pub fn is_guest(&self) -> bool {
@@ -40,22 +67,79 @@ impl Lt {
     }
     /// This desktop may move and remove rows: anywhere but in a room whose host keeps the controls.
     pub fn edits_queue(&self) -> bool {
-        !self.is_guest() || self.0["guestControl"].as_bool() == Some(true)
+        !self.is_guest() || self.room["guestControl"].as_bool() == Some(true)
     }
     pub fn in_room(&self) -> bool {
         self.role() != "none"
     }
+    /// On the way into a room, one's own or somebody else's.
+    pub(super) fn entering(&self) -> bool {
+        self.room["requesting"].as_bool() == Some(true) && !self.in_room()
+    }
+    pub(super) fn has(&self, name: &str) -> bool {
+        let users = self.room["users"].as_array();
+        self.in_room() && users.is_some_and(|all| all.iter().any(|u| u["username"] == name))
+    }
+}
+
+fn name_of(user: &Value) -> String {
+    user["username"].as_str().unwrap_or_default().to_owned()
+}
+
+fn face_of(user: &Value) -> Face {
+    serde_json::from_value(user["face"].clone()).unwrap_or_default()
 }
 
 struct LtModel(Entity<Lt>);
 impl Global for LtModel {}
+
+/// Who put a song in the room's queue.
+pub(super) struct Adder {
+    name: String,
+    face: Face,
+    me: bool,
+}
+
+impl Adder {
+    /// The name as a row shows it.
+    pub(super) fn shown(&self) -> SharedString {
+        if self.me {
+            t("player.added_you").into()
+        } else {
+            self.name.clone().into()
+        }
+    }
+    pub(super) fn face(&self, side: f32) -> AnyElement {
+        face(&self.face, &self.name, side)
+    }
+    /// The whole sentence, for a tooltip.
+    pub(super) fn said(&self) -> String {
+        match self.me {
+            true => t("player.added_by_you"),
+            false => tf("player.added_by", &[("name", &self.name)]),
+        }
+    }
+}
+
+/// Who added `song`, while in a room. The songs of the list the host started with have nobody.
+pub(super) fn adder(song: &SongItem, cx: &App) -> Option<Adder> {
+    adder_named(song.queued_by.as_deref()?, model(cx).read(cx))
+}
+
+fn adder_named(name: &str, lt: &Lt) -> Option<Adder> {
+    lt.in_room().then(|| Adder {
+        name: name.to_owned(),
+        face: lt.faces.get(name).cloned().unwrap_or_default(),
+        me: lt.my_name().as_deref() == Some(name),
+    })
+}
 
 /// Read where the engine is (a room survives the mini player rebuilding the window, and the
 /// window may open while a reconnect is under way). After the `Ui` global is set.
 pub fn init(cx: &mut App) {
     let st = nav::state(cx);
     let snap = limusic_core::rt::block_on(async move { st.lt.snapshot().await });
-    let lt = cx.new(|_| Lt(snap));
+    let lt = cx.new(|_| Lt::new(snap));
     cx.set_global(LtModel(lt));
 }
 
@@ -67,14 +151,22 @@ pub fn model(cx: &App) -> Entity<Lt> {
 /// `onLtNotice`, `onLtJoined`).
 pub fn on_event(name: &str, v: &Value, cx: &mut App) {
     match (name, v.as_str()) {
-        ("lt-state", _) => model(cx).update(cx, |lt, cx| {
-            if lt.0 != *v {
-                lt.0 = v.clone();
-                cx.notify();
+        ("lt-state", _) => {
+            let lt = model(cx);
+            let was = lt.read(cx).in_room();
+            lt.update(cx, |lt, cx| {
+                if lt.room != *v {
+                    lt.take(v.clone());
+                    cx.notify();
+                }
+            });
+            if was && !lt.read(cx).in_room() {
+                super::friends::room_over(cx)
             }
-        }),
+        }
         ("lt-notice", Some(msg)) => toast::notice(cx, msg),
         ("lt-joined", Some(user)) => {
+            super::friends::came(user, cx);
             toast::info(cx, tf("dialogs.listen_together.user_joined", &[("user", user)]))
         }
         _ => {}
@@ -139,7 +231,7 @@ pub fn open_invite(link: String, window: &mut Window, cx: &mut App) {
     let lt = model(cx);
     let (in_room, waiting) = {
         let l = lt.read(cx);
-        (l.in_room(), l.0["requesting"].as_bool() == Some(true))
+        (l.in_room(), l.room["requesting"].as_bool() == Some(true))
     };
     if !in_room && !waiting {
         return open_with(Some(link), window, cx);
@@ -183,6 +275,11 @@ enum Copied {
 struct Together {
     lt: Entity<Lt>,
     hosting: bool,
+    face: Face,
+    /// The page of pictures is open, over the setup or the room.
+    picking: bool,
+    /// Covers of their own music to wear, read as that page opens.
+    covers: Vec<String>,
     name: Entity<InputState>,
     invite: Entity<InputState>,
     server: Entity<InputState>,
@@ -201,7 +298,10 @@ impl Together {
     fn new(given: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let st = nav::state(cx);
         let lt = model(cx);
-        let saved = st.db.get_setting(NAME_KEY).unwrap_or_default();
+        // The name friends know, before one is typed for a room.
+        let saved = st.db.get_setting(NAME_KEY).filter(|n| !n.is_empty());
+        let saved =
+            saved.unwrap_or_else(|| super::friends::model(cx).read(cx).view.me.name.clone());
         let name = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(t("dialogs.listen_together.your_name_placeholder"))
@@ -232,6 +332,7 @@ impl Together {
             }
             cx.notify();
         })];
+        subs.push(cx.observe(&super::friends::model(cx), |_, _, cx| cx.notify()));
         // Enter submits, as the web's forms do; the server field's "Use the default" follows it.
         for input in [&name, &invite, &server] {
             subs.push(cx.subscribe(input, |this, _, ev: &InputEvent, cx| match ev {
@@ -245,6 +346,9 @@ impl Together {
         Together {
             lt,
             hosting: false,
+            face: read_face(&st),
+            picking: false,
+            covers: Vec::new(),
             name,
             invite,
             server,
@@ -322,6 +426,9 @@ impl Together {
                     st.db.set_setting("lt_server_url", &server);
                     st.lt.set_server_url(server).await;
                 }
+                if let Some(face) = st.friends.room_face() {
+                    st.lt.wear_unless_picked(face).await;
+                }
                 match code {
                     Some(code) => st.lt.join_room(code, name).await,
                     None => st.lt.create_room(name).await,
@@ -385,22 +492,68 @@ fn destructive(b: Button, cx: &App) -> Button {
     b.custom(variant).bg(d.opacity(if dark { 0.2 } else { 0.1 }))
 }
 
-/// A participant's circle: the first letter of their name.
-fn initial(name: &str, fill: Hsla, fg: Hsla) -> Div {
-    let letter = name.trim().chars().next().map_or("?".into(), |c| c.to_uppercase().to_string());
+/// The face picked for rooms, or the one friends know.
+fn read_face(st: &limusic_core::state::AppState) -> Face {
+    let saved = st.db.get_setting(FACE_KEY).unwrap_or_default();
+    let picked = serde_json::from_str(&saved).ok().filter(|f| *f != Face::default());
+    picked.or_else(|| st.friends.room_face()).unwrap_or_default()
+}
+
+/// Who the room's list shows, in order: the host, then everyone as they came, then those whose
+/// connection dropped, until they are back or the server gives their place up. Someone who came
+/// back as new before that is in it once.
+fn roster(users: &[Value]) -> Vec<&Value> {
+    let on = |u: &Value| u["is_connected"].as_bool() == Some(true);
+    let mut list: Vec<&Value> = users
+        .iter()
+        .filter(|u| on(u) || !users.iter().any(|o| on(o) && o["username"] == u["username"]))
+        .collect();
+    // An id starts with when it was given out.
+    list.sort_by_key(|u| (!on(u), u["is_host"] != true, u["user_id"].as_str()));
+    list
+}
+
+/// One person of the room's list. A dropped connection says so in words: who left is not in it.
+fn person(
+    i: usize,
+    look: Option<AnyElement>,
+    name: String,
+    online: bool,
+    is_host: bool,
+    cx: &App,
+) -> gpui::Stateful<Div> {
+    let theme = cx.theme();
     div()
-        .size_7()
-        .flex_none()
-        .rounded_full()
+        .id(("lt-user-row", i))
+        .w_full()
+        .py_1()
         .flex()
         .items_center()
-        .justify_center()
-        .text_xs()
-        .font_weight(FontWeight::SEMIBOLD)
-        .bg(fill)
-        .text_color(fg)
-        .child(letter)
+        .gap(px(10.))
+        .child(div().flex_none().when(!online, |d| d.opacity(0.4)).children(look))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_sm()
+                .when(!online, |d| d.opacity(0.5))
+                .child(name),
+        )
+        .when(!online, |d| {
+            d.child(
+                div()
+                    .flex_none()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(t("dialogs.listen_together.reconnecting")),
+            )
+        })
+        .when(is_host, |d| d.child(icon("CrownIcon").size(px(14.)).text_color(theme.yellow)))
 }
+
+/// A choice in the page of pictures, and the ring of the one worn just outside it.
+const CHOICE: f32 = 40.;
 
 fn label(text: String, cx: &App) -> Div {
     div()
@@ -412,16 +565,205 @@ fn label(text: String, cx: &App) -> Div {
 
 impl Render for Together {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let snap = self.lt.read(cx).0.clone();
+        let snap = self.lt.read(cx).room.clone();
         let in_room = snap["role"].as_str().unwrap_or("none") != "none";
         let waiting = snap["requesting"].as_bool() == Some(true) && !in_room;
-        if waiting {
-            self.waiting(&snap, window, cx).into_any_element()
+        let (dur, ease) = (motion::fast(cx), motion::enter(cx));
+        let page = motion::arrive("lt-page", self.picking, dur, &ease, window, cx);
+        let body = if waiting {
+            self.waiting(&snap, window, cx)
+        } else if self.picking {
+            self.pictures(cx)
         } else if in_room {
-            self.room(&snap, window, cx).into_any_element()
+            self.room(&snap, window, cx)
         } else {
-            self.setup(cx).into_any_element()
+            self.setup(cx)
+        };
+        body.opacity(page)
+    }
+}
+
+/// Which picture to wear: a page of the dialog, not a dialog of its own.
+impl Together {
+    fn open_pictures(&mut self, cx: &mut Context<Self>) {
+        let st = nav::state(cx);
+        let ui = cx.global::<nav::Ui>();
+        // What plays, what they opened lately, their albums.
+        let playing = ui.playback.read(cx).now.as_ref().and_then(|s| s.thumbnail.clone());
+        let recent = super::home::recents(&st).into_iter().filter_map(|i| i.thumbnail);
+        let albums = ui.library.read(cx).albums.iter().filter_map(|i| i.thumbnail.clone());
+        self.covers.clear();
+        for url in self.face.cover.clone().into_iter().chain(playing).chain(recent).chain(albums) {
+            if self.covers.len() < 8 && Face::can_wear(&url) && !self.covers.contains(&url) {
+                self.covers.push(url);
+            }
         }
+        self.picking = true;
+        cx.notify();
+    }
+
+    /// Worn at once, here and by the room, and kept for the next one.
+    fn wear(&mut self, face: Face, cx: &mut Context<Self>) {
+        if self.face == face {
+            return;
+        }
+        self.face = face.clone();
+        cx.notify();
+        run(cx, move |st| async move {
+            st.db.set_setting(FACE_KEY, &serde_json::to_string(&face).unwrap_or_default());
+            st.lt.set_face(face).await;
+        });
+    }
+
+    /// The name on their face: the room's, or the one being typed.
+    fn my_name(&self, cx: &App) -> String {
+        let lt = self.lt.read(cx);
+        lt.my_name().unwrap_or_else(|| self.name.read(cx).value().to_string())
+    }
+
+    fn pictures(&mut self, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme();
+        let (fg, muted) = (theme.foreground, theme.muted_foreground);
+        let name = self.my_name(cx);
+        let now = self.face.clone();
+        let plain = Face { cover: None, pic: None, ..now.clone() };
+        let me = cx.entity().downgrade();
+        // One round choice: `worn` in a ring, a click wears `to`.
+        let choice = |id: SharedString, worn: bool, to: Face, el: AnyElement| {
+            let me = me.clone();
+            div().flex().justify_center().child(
+                div()
+                    .id(id)
+                    .relative()
+                    .size(px(CHOICE))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .when(!worn, |d| d.hover(move |s| s.bg(fg.opacity(0.1))))
+                    .child(el)
+                    .when(worn, |d| {
+                        let ring = div().absolute().inset(px(-4.)).rounded_full();
+                        d.child(ring.border_2().border_color(fg))
+                    })
+                    .on_click(move |_, _, cx| {
+                        let to = to.clone();
+                        let _ = me.update(cx, |this, cx| this.wear(to, cx));
+                    }),
+            )
+        };
+        let grid = || div().grid().grid_cols(8).gap_y_2();
+        let section = |key: &str, choices: Div| {
+            div().flex().flex_col().gap_2().child(label(t(key), cx)).child(choices)
+        };
+
+        let letter = choice(
+            "lt-face-letter".into(),
+            now.cover.is_none() && now.pic.is_none(),
+            plain.clone(),
+            face(&plain, &name, CHOICE),
+        );
+        let pics = face::PICS.iter().map(|(pic, _)| {
+            let to = Face { pic: Some((*pic).into()), ..plain.clone() };
+            let worn = now == to;
+            // The colour is on the one worn alone: on all of them it is a wall.
+            let el = match worn {
+                true => face(&to, &name, CHOICE),
+                false => div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .children(face::pic(pic, CHOICE * 0.76))
+                    .into_any_element(),
+            };
+            choice(format!("lt-face-{pic}").into(), worn, to, el)
+        });
+        let covers = self.covers.iter().enumerate().map(|(i, url)| {
+            let to = Face { cover: Some(url.clone()), ..plain.clone() };
+            let worn = now.cover.as_ref() == Some(url);
+            let el = face(&to, &name, CHOICE);
+            choice(format!("lt-face-cover-{i}").into(), worn, to, el)
+        });
+        let tints = (0..TINTS).map(|n| {
+            let to = Face { tint: Some(n), cover: None, ..now.clone() };
+            let worn = now.cover.is_none() && face::tint_of(&now, &name) == n;
+            let el = div().size_full().rounded_full().bg(face::tint(n)).into_any_element();
+            choice(format!("lt-face-tint-{n}").into(), worn, to, el)
+        });
+        let covers = (!self.covers.is_empty())
+            .then(|| section("dialogs.listen_together.from_your_music", grid().children(covers)));
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                div().flex().items_center().gap_3().child(face(&now, &name, 48.)).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(t("dialogs.listen_together.your_picture")),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(t("dialogs.listen_together.your_picture_hint")),
+                        ),
+                ),
+            )
+            .child(grid().child(letter).children(pics))
+            .children(covers)
+            .child(section("dialogs.listen_together.color", grid().children(tints)))
+            .child(
+                button("lt-face-done")
+                    .primary()
+                    .w_full()
+                    .h(px(36.))
+                    .label(t("common.done"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.picking = false;
+                        cx.notify();
+                    })),
+            )
+    }
+
+    /// Their own face, `side` across, as the way to the pictures: a pencil on its corner.
+    fn my_face(&self, side: f32, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let name = self.my_name(cx);
+        let badge = (side * 0.45).clamp(13., 16.);
+        div()
+            .id("lt-my-face")
+            .relative()
+            .flex_none()
+            .rounded_full()
+            .cursor_pointer()
+            .tooltip(|window, cx| {
+                Tooltip::new(t("dialogs.listen_together.choose_picture")).build(window, cx)
+            })
+            .on_click(cx.listener(|this, _, _, cx| this.open_pictures(cx)))
+            .child(face(&self.face, &name, side))
+            .child(
+                div()
+                    .absolute()
+                    .bottom(px(-3.))
+                    .right(px(-3.))
+                    .size(px(badge))
+                    .rounded_full()
+                    .border_2()
+                    .border_color(theme.popover)
+                    .bg(theme.foreground)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        icon("PencilEdit02Icon").size(px(badge - 6.)).text_color(theme.background),
+                    ),
+            )
     }
 }
 
@@ -596,7 +938,14 @@ impl Together {
                     .flex_col()
                     .gap(px(6.))
                     .child(label(t("dialogs.listen_together.your_name"), cx))
-                    .child(Input::new(&self.name)),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(self.my_face(36., cx))
+                            .child(div().flex_1().min_w_0().child(Input::new(&self.name))),
+                    ),
             )
             .child(form)
     }
@@ -673,6 +1022,7 @@ impl Together {
         let users = snap["users"].as_array().cloned().unwrap_or_default();
         let joins = snap["pendingJoins"].as_array().cloned().unwrap_or_default();
         let suggestions = snap["suggestions"].as_array().cloned().unwrap_or_default();
+        let users = roster(&users);
         let others = users.iter().filter(|u| u["user_id"].as_str() != Some(&my_id)).count();
 
         let mut list = div()
@@ -695,9 +1045,18 @@ impl Together {
             .flex_col()
             .gap_4()
             .child(self.invite_card(snap, host, cx))
+            .when(host, |d| d.children(self.friends(cx)))
             .when_some(self.now_playing(snap, cx), |d, now| d.child(now))
             .child(list)
             .child(self.footer(snap, host, cx))
+    }
+
+    /// Friends the host can call in with one click. They come in without a second yes.
+    fn friends(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let row = super::friends::send::invite_row(cx)?;
+        let muted = cx.theme().muted_foreground;
+        let title = div().text_sm().text_color(muted).child(t("friends.invite_friend"));
+        Some(div().child(title).child(row))
     }
 
     fn invite_card(&mut self, snap: &Value, host: bool, cx: &mut Context<Self>) -> Div {
@@ -788,7 +1147,7 @@ impl Together {
                     .child(copy_button(
                         "lt-copy-link",
                         Copied::Link,
-                        "Link01Icon",
+                        "Link04Icon",
                         "dialogs.listen_together.copy_link",
                     )),
             )
@@ -806,6 +1165,7 @@ impl Together {
     fn now_playing(&self, snap: &Value, cx: &App) -> Option<Div> {
         let track = snap.get("currentTrack").filter(|v| v.is_object())?;
         let muted = cx.theme().muted_foreground;
+        let by = track["queued_by"].as_str().and_then(|n| adder_named(n, self.lt.read(cx)));
         let art = track["thumbnail"].as_str().filter(|u| !u.is_empty()).map(|url| {
             gpui::img(covers::net(thumb(url, 96)))
                 .size_10()
@@ -814,32 +1174,50 @@ impl Together {
                 .object_fit(gpui::ObjectFit::Cover)
         });
         Some(
-            div().px_1().flex().items_center().gap_3().children(art).child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .truncate()
-                            .child(track["title"].as_str().unwrap_or_default().to_owned()),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(muted)
-                            .truncate()
-                            .child(track["artist"].as_str().unwrap_or_default().to_owned()),
-                    ),
-            ),
+            div()
+                .px_1()
+                .flex()
+                .items_center()
+                .gap_3()
+                .children(art)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .truncate()
+                                .child(track["title"].as_str().unwrap_or_default().to_owned()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .truncate()
+                                .child(track["artist"].as_str().unwrap_or_default().to_owned()),
+                        ),
+                )
+                .children(by.map(|by| {
+                    div()
+                        .flex_none()
+                        .max_w(relative(0.45))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_xs()
+                        .text_color(muted)
+                        .child(by.face(20.))
+                        .child(div().min_w_0().truncate().child(by.said()))
+                })),
         )
     }
 
     /// Host: who is asking to come in.
     fn joins(&self, joins: &[Value], cx: &App) -> Div {
         let theme = cx.theme();
-        let (fg, primary, border) = (theme.foreground, theme.primary, theme.border);
+        let (fg, border) = (theme.foreground, theme.border);
         let fill = theme.muted.opacity(0.4);
         div().child(label(t("dialogs.listen_together.join_requests"), cx).mb_2()).child(
             div().flex().flex_col().gap_2().children(joins.iter().enumerate().map(|(i, p)| {
@@ -855,7 +1233,7 @@ impl Together {
                     .border_color(border)
                     .bg(fill)
                     .p_2()
-                    .child(initial(&name, primary.opacity(0.1), primary))
+                    .child(face(&face_of(p), &name, 28.))
                     .child(div().flex_1().min_w_0().truncate().text_sm().child(name))
                     .child(
                         button(("lt-let-in", i))
@@ -882,124 +1260,75 @@ impl Together {
     }
 
     /// Everyone in the room. The host's Make host and Remove show on a row's hover, as the web's.
-    fn people(&self, users: &[Value], my_id: &str, host: bool, alone: bool, cx: &App) -> Div {
+    fn people(
+        &self,
+        users: &[&Value],
+        my_id: &str,
+        host: bool,
+        alone: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let muted = cx.theme().muted_foreground;
+        let here = users.iter().filter(|u| u["is_connected"] == true).count();
+        let mut mine = Some(self.my_face(28., cx).into_any_element());
         let rows = users.iter().enumerate().map(|(i, u)| {
             let id = u["user_id"].as_str().unwrap_or_default().to_owned();
-            let name = u["username"].as_str().unwrap_or_default().to_owned();
+            let name = name_of(u);
             let is_host = u["is_host"].as_bool() == Some(true);
             let online = u["is_connected"].as_bool() == Some(true);
-            let me = id == my_id;
-            let manage = host && !me;
+            if id == my_id {
+                let shown = format!("{name} {}", t("dialogs.listen_together.you"));
+                return person(i, mine.take(), shown, true, is_host, cx).into_any_element();
+            }
+            let theirs = face_of(u);
             motion::hovered(("lt-user", i), move |h, _, cx| {
-                let theme = cx.theme();
-                let (muted, primary) = (theme.muted_foreground, theme.primary);
-                let (circle, letter) =
-                    if is_host { (primary.opacity(0.1), primary) } else { (theme.muted, muted) };
-                let shown = if me {
-                    format!("{name} {}", t("dialogs.listen_together.you"))
-                } else {
-                    name.clone()
-                };
-                let state_dot = if online { theme.green } else { muted.opacity(0.4) };
-                let mut row = div()
-                    .id(("lt-user-row", i))
-                    .w_full()
-                    .py_1()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .relative()
-                            .flex_none()
-                            .child(initial(&name, circle, letter).when(!online, |d| d.opacity(0.4)))
-                            .child(
-                                div()
-                                    .id(("lt-user-dot", i))
-                                    .absolute()
-                                    .bottom(px(-2.))
-                                    .right(px(-2.))
-                                    .size(px(10.))
-                                    .rounded_full()
-                                    .border_2()
-                                    .border_color(theme.popover)
-                                    .bg(state_dot)
-                                    .tooltip(move |window, cx| {
-                                        let key = if online {
-                                            "dialogs.listen_together.connected"
-                                        } else {
-                                            "dialogs.listen_together.disconnected"
-                                        };
-                                        Tooltip::new(t(key)).build(window, cx)
-                                    }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_sm()
-                            .when(!online, |d| d.opacity(0.5))
-                            .child(shown),
-                    )
-                    .when(is_host, |d| {
-                        d.child(icon("CrownIcon").size(px(14.)).text_color(theme.yellow))
-                    });
-                if manage {
+                let look = Some(face(&theirs, &name, 28.));
+                let mut row = person(i, look, name.clone(), online, is_host, cx);
+                if host {
                     let (to, out) = (id.clone(), id.clone());
-                    row = row.child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .opacity(h.t)
-                            .child(
-                                icon_button(
-                                    ("lt-make-host", i),
-                                    "Exchange01Icon",
-                                    16.,
-                                    t("dialogs.listen_together.make_host"),
-                                    muted,
-                                    cx,
-                                    move |_, _, cx| {
-                                        let id = to.clone();
-                                        run(
-                                            cx,
-                                            move |st| async move { st.lt.transfer_host(id).await },
-                                        )
-                                    },
-                                )
-                                .xsmall(),
-                            )
-                            .child(
-                                icon_button(
-                                    ("lt-remove", i),
-                                    "UserRemove01Icon",
-                                    16.,
-                                    t("dialogs.listen_together.remove"),
-                                    muted,
-                                    cx,
-                                    move |_, _, cx| {
-                                        let id = out.clone();
-                                        run(cx, move |st| async move { st.lt.kick(id).await })
-                                    },
-                                )
-                                .custom(super::widgets::danger_icon(muted, cx))
-                                .xsmall(),
-                            ),
-                    );
+                    let muted = cx.theme().muted_foreground;
+                    // Nobody can hand the room to someone who is not there.
+                    let hand = online.then(|| {
+                        icon_button(
+                            ("lt-make-host", i),
+                            "Exchange01Icon",
+                            16.,
+                            t("dialogs.listen_together.make_host"),
+                            muted,
+                            cx,
+                            move |_, _, cx| {
+                                let id = to.clone();
+                                run(cx, move |st| async move { st.lt.transfer_host(id).await })
+                            },
+                        )
+                        .xsmall()
+                    });
+                    let remove = icon_button(
+                        ("lt-remove", i),
+                        "UserRemove01Icon",
+                        16.,
+                        t("dialogs.listen_together.remove"),
+                        muted,
+                        cx,
+                        move |_, _, cx| {
+                            let id = out.clone();
+                            run(cx, move |st| async move { st.lt.kick(id).await })
+                        },
+                    )
+                    .custom(super::widgets::danger_icon(muted, cx))
+                    .xsmall();
+                    row = row
+                        .child(div().flex().flex_none().opacity(h.t).children(hand).child(remove));
                 }
                 h.track(row).into_any_element()
             })
+            .into_any_element()
         });
+        let rows: Vec<AnyElement> = rows.collect();
         div()
             .child(
-                label(
-                    tf("dialogs.listen_together.in_room", &[("count", &users.len().to_string())]),
-                    cx,
-                )
-                .mb_2(),
+                label(tf("dialogs.listen_together.in_room", &[("count", &here.to_string())]), cx)
+                    .mb_2(),
             )
             .child(div().flex().flex_col().gap(px(2.)).children(rows))
             .when(host && alone, |d| {
@@ -1171,9 +1500,52 @@ impl SetFlag {
                 st.lt.set_auto_admit(on).await;
             }
             SetFlag::AllowGuests(on) => {
-                st.db.set_setting("lt_guest_control", flag(on));
-                st.lt.set_allow_guests(on).await;
+                let key = st.lt.set_allow_guests(on).await;
+                st.db.set_setting(key, flag(on));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn user(id: &str, name: &str, on: bool) -> Value {
+        json!({"user_id": id, "username": name, "is_host": false, "is_connected": on})
+    }
+
+    /// The reported room: someone's connection dropped, they came back as new, and both showed.
+    #[test]
+    fn who_came_back_is_listed_once() {
+        let mut host = user("user_3", "Host", true);
+        host["is_host"] = json!(true);
+        let users = [
+            user("user_1", "Ann", false),
+            user("user_4", "Bob", true),
+            user("user_2", "Cid", false),
+            host,
+            user("user_5", "Ann", true),
+        ];
+        let ids: Vec<_> =
+            roster(&users).into_iter().map(|u| u["user_id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["user_3", "user_4", "user_5", "user_2"]);
+    }
+
+    /// A song keeps the face of who added it after they left, and outside a room it says nothing.
+    #[test]
+    fn a_song_keeps_its_adder() {
+        let mut ann = user("user_1", "Ann", true);
+        ann["face"] = json!({"pic": "fox"});
+        let me = user("user_2", "Me", true);
+        let room = |users: Value| json!({"role": "host", "myId": "user_2", "users": users});
+        let mut lt = Lt::new(room(json!([ann, me.clone()])));
+        lt.take(room(json!([me])));
+        let by = adder_named("Ann", &lt).unwrap();
+        assert_eq!((by.face.pic.as_deref(), by.me), (Some("fox"), false));
+        assert!(adder_named("Me", &lt).unwrap().me);
+        lt.take(json!({"role": "none"}));
+        assert!(adder_named("Ann", &lt).is_none() && lt.faces.is_empty());
     }
 }

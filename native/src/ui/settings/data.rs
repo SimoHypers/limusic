@@ -388,6 +388,7 @@ impl Settings {
             lines.push(line(t("settings.data.auto_backup_pending"), muted));
         }
         let retained = status.retained_backups.to_string();
+        let friends = self.state.friends.has_profile();
         div()
             .mt_3()
             .flex()
@@ -402,6 +403,7 @@ impl Settings {
                         tf("settings.data.auto_backup_retention", &[("count", &retained)]),
                         muted,
                     ))
+                    .when(friends, |d| d.child(line(t("settings.data.auto_backup_friends"), muted)))
                     .children(lines)
             })
             .children(self.backup.error.clone().map(|e| line(e, danger)))

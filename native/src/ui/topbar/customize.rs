@@ -338,6 +338,7 @@ impl Editor {
             Item::Divider(_) => Some("customize.divider_between"),
             _ if always => Some("customize.always_on"),
             Item::Discord => Some("customize.when_discord"),
+            Item::Friends => Some("customize.when_friends"),
             Item::LastFm | Item::ListenBrainz => Some("customize.when_connected"),
             _ => None,
         };
@@ -677,7 +678,7 @@ mod tests {
         assert_eq!(slot_at(&bar, w, PAD + TILE), (Side::Left, 1));
         assert_eq!(slot_at(&bar, w, w), (Side::Right, 9));
         let Spots { middle, .. } = spots(&bar, w);
-        assert_eq!(slot_at(&bar, w, middle.0 + 1.), (Side::Left, 4));
+        assert_eq!(slot_at(&bar, w, middle.0 + 1.), (Side::Left, 6));
         assert_eq!(slot_at(&bar, w, middle.1 - 1.), (Side::Right, 0));
         // Everything there is, in the narrowest dialog: still inside it, the middle kept.
         while let Some(item) = bar.missing().first().copied() {

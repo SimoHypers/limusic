@@ -1,0 +1,22 @@
+# /etc/systemd/system/cloudflared-friends.service   (systemctl enable --now cloudflared-friends)
+#
+# A tunnel of its own. Adding a hostname to the one Listen Together uses means restarting it, which
+# ends every room, and a crowd here must not fill that one either.
+[Unit]
+Description=Cloudflare tunnel for Limusic Friends
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=notify
+# config-friends.yml: the tunnel's id, its credentials-file, and one ingress rule,
+# friends.limusic.app -> http://localhost:8082, then http_status:404.
+ExecStart=/usr/bin/cloudflared --no-autoupdate --config /etc/cloudflared/config-friends.yml tunnel run
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=0
+LimitNOFILE=65536
+MemoryMax=1500M
+
+[Install]
+WantedBy=multi-user.target

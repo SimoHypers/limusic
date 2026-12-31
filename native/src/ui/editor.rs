@@ -1046,12 +1046,22 @@ impl Editor {
         if model::needs_line_time(line) {
             return None;
         }
-        model::loop_range(&self.lines, self.cur, self.duration_ms(cx), self.spill())
+        // The next singer may come in before this line is over: a take of it plays on through
+        // theirs, or the loop would drop its last words.
+        let spill = self.backing()
+            || model::answered(&self.lines, self.cur)
+                && (!model::words_timed(line) || self.take_open());
+        model::loop_range(&self.lines, self.cur, self.duration_ms(cx), spill)
     }
 
     /// Timing the background of a line that has a lead too: the loop runs on over the next line.
-    fn spill(&self) -> bool {
+    fn backing(&self) -> bool {
         self.lines.get(self.cur).is_some_and(|l| self.tap_bg && model::two_voices(&l.words))
+    }
+
+    /// A take is under way, up to the tap that says where its last word ends.
+    fn take_open(&self) -> bool {
+        self.pass.as_ref().is_some_and(|p| self.tap_count() <= p.len())
     }
 
     pub(super) fn select(&mut self, i: usize, seek: bool, cx: &mut Context<Self>) {
@@ -1159,10 +1169,10 @@ impl Editor {
         self.taps.push(Some(ms));
         self.marks =
             if slot + 1 >= n { Vec::new() } else { self.taps.iter().flatten().copied().collect() };
-        let spill = self.spill();
+        let backing = self.backing();
         let end =
-            model::line_span(&self.lines, self.cur, self.duration_ms(cx), spill).map(|r| r.end);
-        let end = if spill { end } else { line.end.or(end) };
+            model::line_span(&self.lines, self.cur, self.duration_ms(cx), backing).map(|r| r.end);
+        let end = if backing { end } else { line.end.or(end) };
         if let Some(words) = model::words_from_pass(&line.words, &pass, &self.taps, end) {
             let at = self.cur;
             let next = model::with_words(&line, words);

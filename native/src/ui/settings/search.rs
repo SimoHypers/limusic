@@ -36,6 +36,7 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
         &[("settings.tabs.scrobbling", Some("settings.tabs.scrobbling_hint"), None)],
     ),
     (Tab::Hotkeys, None, &[("settings.tabs.hotkeys", Some("settings.tabs.hotkeys_hint"), None)]),
+    (Tab::Friends, None, &[("settings.tabs.friends", Some("settings.tabs.friends_hint"), None)]),
     (Tab::Devices, None, &[("settings.tabs.devices", Some("settings.tabs.devices_hint"), None)]),
     (Tab::Data, None, &[("settings.tabs.data", Some("settings.tabs.data_hint"), None)]),
     (
@@ -307,6 +308,11 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
                 Some("settings.playback.crossfade"),
             ),
             (
+                "settings.playback.crossfade_skip_album",
+                Some("settings.playback.crossfade_skip_album_hint"),
+                Some("settings.playback.crossfade"),
+            ),
+            (
                 "settings.playback.prevent_duplicates",
                 Some("settings.playback.prevent_duplicates_hint"),
                 None,
@@ -526,6 +532,21 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
         &[
             ("settings.scrobbling.section_rules", Some("settings.scrobbling.rules_hint"), None),
             ("settings.scrobbling.section_edits", Some("settings.scrobbling.edits_hint"), None),
+        ],
+    ),
+    (
+        Tab::Friends,
+        None,
+        &[
+            ("friends.edit_title", None, None),
+            ("friends.shares", Some("friends.shares_hint"), None),
+            ("friends.notify", Some("friends.notify_hint"), None),
+            ("friends.recovery_title", Some("friends.recovery_desc"), None),
+            ("friends.devices", Some("friends.devices_hint"), None),
+            ("friends.blocked", Some("friends.blocked_hint"), None),
+            ("friends.privacy", Some("friends.privacy_songs"), None),
+            ("friends.sign_out", Some("friends.sign_out_hint"), None),
+            ("friends.delete_profile", Some("friends.delete_hint"), None),
         ],
     ),
     (
@@ -855,6 +876,7 @@ mod tests {
             include_str!("discord.rs"),
             include_str!("scrobbling.rs"),
             include_str!("hotkeys.rs"),
+            include_str!("./friends.rs"),
             include_str!("about.rs"),
         ]
         .concat();
