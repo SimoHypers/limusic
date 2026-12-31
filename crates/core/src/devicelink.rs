@@ -374,16 +374,17 @@ impl LinkSession {
         }
     }
 
-    /// The room's track, upcoming queue and live position, when another device holds them and
-    /// they can be played here.
-    pub fn handoff(&self) -> Option<(Track, Vec<Track>, i64)> {
+    /// The room's track, upcoming queue, live position and repeat ("off", "all", "one", or nothing
+    /// known), when another device holds them and they can be played here.
+    pub fn handoff(&self) -> Option<(Track, Vec<Track>, i64, Option<String>)> {
         let inner = self.lock();
         let track = inner.room.current_track.clone().filter(shareable)?;
         if inner.is_player() {
             return None;
         }
         let queue = inner.room.queue.iter().filter(|t| shareable(t)).cloned().collect();
-        Some((track, queue, inner.room.live_position_ms(now_ms())))
+        let repeat = inner.status.as_ref().map(|s| s.repeat.clone());
+        Some((track, queue, inner.room.live_position_ms(now_ms()), repeat))
     }
 
     /// "Link a phone": make the link if there is none, join the room and ask for a code.
@@ -792,7 +793,7 @@ impl LinkSession {
     }
 
     /// One server message. Returns true when the connection should stop for good.
-    fn handle(&self, sm: ServerMessage) -> bool {
+    pub(crate) fn handle(&self, sm: ServerMessage) -> bool {
         let mut stop = false;
         let mut alone = false;
         // Sync goes out once the lock is let go: a peer that came online, or a `sync_*` action.

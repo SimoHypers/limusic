@@ -7765,14 +7765,14 @@ impl AppState {
             self.emit_guest_hint();
             return;
         }
-        let Some((track, _, _)) = self.link.handoff() else { return };
+        let Some((track, ..)) = self.link.handoff() else { return };
         // Resolve first, into the URL cache, while the other device keeps playing: the load below
         // is then quick, and the position read after it is where the music is now.
         if let Err(e) = self.resolve(&track.id, false, track.duration_ms / 1000).await {
             self.emit_error(&track.id, &e.to_string());
             return;
         }
-        let Some((track, upcoming, position_ms)) = self.link.handoff() else { return };
+        let Some((track, upcoming, position_ms, repeat)) = self.link.handoff() else { return };
         let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let position = self.current_position();
         {
@@ -7789,6 +7789,11 @@ impl AppState {
             q.hydrating = None;
             q.shuffle_orig = None;
             q.dynamic = false;
+            // Its repeat comes along. A player too old to say leaves ours as it is.
+            if let Ok(repeat) = serde_json::from_value(repeat.into()) {
+                q.repeat = repeat;
+                let _ = self.player.set_loop_file(self.loops_file(repeat));
+            }
         }
         *self.pending_seek.lock().unwrap() = Some((track.id.clone(), position_ms as f64 / 1000.0));
         if self.start_current(gen).await {
@@ -9927,6 +9932,65 @@ mod tests {
         st.reset_tempo(true).await.unwrap();
         st.hold_tempo(None).await.unwrap();
         assert_eq!(speed(), 1.0);
+    }
+
+    /// The song moves here from a linked phone with the phone's repeat; a phone that never said
+    /// leaves ours alone.
+    #[tokio::test]
+    async fn continue_here_brings_the_other_devices_repeat() {
+        use super::RepeatMode::{self, All, Off, One};
+        use listen_protocol::{LinkStatus, RoomState, ServerMessage, Track};
+        for (theirs, ours, then) in [
+            (Some("one"), Off, One),
+            (Some("all"), One, All),
+            (Some("off"), One, Off),
+            (Some(""), One, One),
+            (None, All, All),
+        ] {
+            let st = crate::boot::tests::app_state(
+                super::InnerTube::new(Default::default(), None).unwrap(),
+            );
+            let row = crate::db::CachedStream {
+                url: "http://127.0.0.1:9/a.opus".into(),
+                itag: 251,
+                expires_at: i64::MAX,
+                loudness_db: None,
+                is_video: Some(false),
+                is_episode: Some(false),
+                ping_url: None,
+                ping_client: None,
+                client: None,
+                watchtime_url: None,
+                artists: None,
+                subtitles: None,
+            };
+            st.db.put_stream("phoneSong01", &row, 0);
+            st.db.set_setting("autoplay", "false");
+            st.queue.lock().await.repeat = ours;
+            let track = Track {
+                id: "phoneSong01".into(),
+                title: "t".into(),
+                artist: "a".into(),
+                thumbnail: None,
+                duration_ms: 200_000,
+                queued_by: None,
+            };
+            let status = LinkStatus { repeat: theirs.unwrap_or("").into(), ..Default::default() };
+            st.link.handle(ServerMessage::LinkJoined {
+                state: RoomState {
+                    host_id: "phone".into(),
+                    current_track: Some(track),
+                    is_playing: true,
+                    ..Default::default()
+                },
+                status: theirs.map(|_| serde_json::to_value(status).unwrap()),
+            });
+            st.link_continue_here().await;
+            let q = st.queue.lock().await;
+            assert_eq!(q.items.len(), 1, "{theirs:?}: it moved here");
+            let repeat: RepeatMode = q.repeat;
+            assert_eq!(repeat, then, "{theirs:?} over {ours:?}");
+        }
     }
 
     /// A shuffle waits for its first song before it touches the queue. What was asked for last
