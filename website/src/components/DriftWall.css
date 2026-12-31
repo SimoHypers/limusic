@@ -4,16 +4,15 @@
   --dw-ease: cubic-bezier(0.22, 1, 0.36, 1);
   position: relative;
   height: 100%;
-  overflow: hidden;
+  /* Its left side is the edge of the first column, the rest runs off the window. */
+  overflow-y: clip;
   perspective: 1200px;
-  -webkit-mask-image: radial-gradient(ellipse 70% 76% at 54% 50%, #000 36%, transparent 100%);
-  mask-image: radial-gradient(ellipse 70% 76% at 54% 50%, #000 36%, transparent 100%);
 }
 
 .drift-wall__plane {
   position: absolute;
   top: 50%;
-  left: 50%;
+  left: 38.5rem;
   display: flex;
   transform-style: preserve-3d;
   will-change: transform;
@@ -45,12 +44,10 @@
   inset: calc(var(--dw-gap) / 2);
   overflow: hidden;
   border-radius: 12px;
-  background: var(--muted);
-  opacity: 0.72;
+  background: rgb(0 0 0 / 0.2);
   pointer-events: none;
   transition:
     transform 0.42s var(--dw-ease),
-    opacity 0.42s var(--dw-ease),
     box-shadow 0.42s var(--dw-ease);
 }
 
@@ -62,16 +59,6 @@
   user-select: none;
 }
 
-/* Resting covers sink into the page colour, light or dark; hover clears it. */
-.drift-wall__inner::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: var(--background);
-  opacity: 0.32;
-  transition: opacity 0.42s var(--dw-ease);
-}
-
 .drift-wall__label {
   position: absolute;
   bottom: 8px;
@@ -81,9 +68,10 @@
   overflow: hidden;
   padding: 3px 9px;
   border-radius: 999px;
-  background: color-mix(in oklch, var(--background) 82%, transparent);
-  color: var(--foreground);
-  font-size: 11px;
+  background: var(--color-lime);
+  color: var(--color-ink);
+  font-size: 13px;
+  font-weight: 600;
   line-height: 1.4;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -92,13 +80,8 @@
 }
 
 .drift-wall__tile.is-active .drift-wall__inner {
-  opacity: 1;
   transform: translateZ(64px);
   box-shadow: 0 24px 60px -18px rgb(0 0 0 / 0.6);
-}
-
-.drift-wall__tile.is-active .drift-wall__inner::after {
-  opacity: 0;
 }
 
 .drift-wall__tile.is-active .drift-wall__label {

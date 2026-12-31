@@ -1,120 +1,163 @@
 @import 'tailwindcss';
-@import '@fontsource-variable/oxanium';
-@import '@fontsource-variable/ibm-plex-sans';
+@import '@fontsource/ibm-plex-mono/latin-700.css';
 
-/* Limusic app theme (default, dark), tokens copied from ui/src/routes/layout.css .dark block.
-   The landing page is dark-only (`class="dark"` on its <html>); the lyrics pages follow the system
-   theme, light below. */
-:root {
-  color-scheme: dark;
-  --background: oklch(0.145 0.008 326);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.212 0.019 322.12);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.212 0.019 322.12);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.455 0.188 13.697);
-  --primary-foreground: oklch(0.969 0.015 12.422);
-  --secondary: oklch(0.274 0.006 286.033);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.263 0.024 320.12);
-  --muted-foreground: oklch(0.711 0.019 323.02);
-  --accent: oklch(0.455 0.188 13.697);
-  --accent-foreground: oklch(0.969 0.015 12.422);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.542 0.034 322.5);
-  --radius: 0.45rem;
-  /* the brighter crimson the app uses for active/play accents */
-  --primary-bright: oklch(0.645 0.246 16.439);
-  /* the lyrics board's first place */
-  --gold: oklch(0.84 0.15 86);
-  /* second and third in the lyrics board's headline, beside the accent */
-  --orchid: oklch(0.74 0.16 318);
-  --amber: oklch(0.8 0.14 62);
+/* IBM Plex Sans with its width axis, the app's own heading face: normal for text, condensed for the
+   headlines. Latin only, as the site is in English; what it lacks falls to the system. */
+@font-face {
+  font-family: 'Plex';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 700;
+  font-stretch: 85% 100%;
+  src: url('@fontsource-variable/ibm-plex-sans/files/ibm-plex-sans-latin-wdth-normal.woff2') format('woff2');
 }
 
-/* The app's default light palette (layout.css :root, hue 326). --primary-bright is the light
-   primary there: the dark one is too pale for text on white. */
-@media (prefers-color-scheme: light) {
-  :root:not(.dark) {
-    color-scheme: light;
-    --background: oklch(1 0 0);
-    --foreground: oklch(0.145 0.008 326);
-    --card: oklch(1 0 0);
-    --card-foreground: oklch(0.145 0.008 326);
-    --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.145 0.008 326);
-    --primary: oklch(0.514 0.222 16.935);
-    --secondary: oklch(0.967 0.001 326);
-    --secondary-foreground: oklch(0.21 0.006 326);
-    --muted: oklch(0.96 0.003 326);
-    --muted-foreground: oklch(0.542 0.034 326);
-    --accent: oklch(0.514 0.222 16.935);
-    --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.922 0.005 326);
-    --input: oklch(0.922 0.005 326);
-    --ring: oklch(0.711 0.019 326);
-    --primary-bright: oklch(0.514 0.222 16.935);
-    --gold: oklch(0.7 0.15 75);
-    --orchid: oklch(0.56 0.2 318);
-    --amber: oklch(0.64 0.16 55);
-  }
+/* The project's banner grown into a site: full-width flat colours, crimson and lime from the logo,
+   near-black and a pale lime for the rest. A `.field` sets the ground, and everything on it reads
+   the same six names, so a part can move from one colour to another as it is. */
+@theme {
+  --color-crimson: #a50036;
+  --color-lime: #8ae500;
+  --color-pale: #c2ff80;
+  --color-pulp: #f1fbdf;
+  --color-ink: #16060c;
+  --font-sans: 'Plex', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-primary-bright: var(--primary-bright);
-  --color-gold: var(--gold);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
-  --color-border: var(--border);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
-  --font-sans: 'Oxanium Variable', sans-serif;
-  --font-heading: 'IBM Plex Sans Variable', sans-serif;
+  --color-ground: var(--ground);
+  --color-text: var(--text);
+  --color-dim: var(--dim);
+  --color-line: var(--line);
+  --color-pop: var(--pop);
+  --color-on-pop: var(--on-pop);
+}
+
+.field {
+  background: var(--ground);
+  color: var(--text);
+}
+.crimson {
+  --ground: #a50036;
+  --text: #fff;
+  --dim: #ffcfdb;
+  --line: rgb(255 255 255 / 0.24);
+  --pop: #8ae500;
+  --on-pop: #16060c;
+}
+.ink {
+  --ground: #16060c;
+  --text: #fff;
+  --dim: #c9b3ba;
+  --line: rgb(255 255 255 / 0.16);
+  --pop: #8ae500;
+  --on-pop: #16060c;
+}
+.lime {
+  --ground: #8ae500;
+  --text: #16060c;
+  --dim: #2c3b0c;
+  --line: rgb(22 6 12 / 0.24);
+  --pop: #a50036;
+  --on-pop: #fff;
+}
+.pulp {
+  --ground: #f1fbdf;
+  --text: #16060c;
+  --dim: #55534a;
+  --line: rgb(22 6 12 / 0.18);
+  --pop: #a50036;
+  --on-pop: #fff;
 }
 
 @layer base {
   * {
-    border-color: var(--color-border);
+    border-color: var(--line);
   }
   html {
+    color-scheme: dark;
     scroll-behavior: smooth;
+    scroll-padding-top: 4.5rem;
+    background: #a50036;
   }
   body {
-    @apply bg-background text-foreground font-sans antialiased;
+    @apply font-sans antialiased;
+  }
+  /* The slice and the wide pictures on a phone run off the sides. */
+  #root {
+    overflow-x: clip;
   }
   button {
     cursor: pointer;
   }
+  :focus-visible {
+    outline: 3px solid var(--pop);
+    outline-offset: 3px;
+  }
+  ::selection {
+    background: #8ae500;
+    color: #16060c;
+  }
 }
 
-/* The lyrics board's headline: each word fills left to right once, like a sung line in the app's
-   lyrics view (LyricsView's sweep, --foreground over --muted-foreground). */
+@utility display {
+  font-stretch: 85%;
+  font-weight: 700;
+  letter-spacing: -0.045em;
+  line-height: 0.9;
+}
+
+@utility wrap {
+  width: 100%;
+  max-width: 90rem;
+  margin-inline: auto;
+  padding-inline: clamp(1.25rem, 4.5vw, 4rem);
+}
+
+/* --- coming into view (`Rise` and `Big` in components/Site.tsx) --- */
+
+.rise {
+  transition:
+    opacity 0.7s var(--ease-out),
+    translate 0.9s var(--ease-out);
+  transition-delay: var(--at, 0ms);
+}
+.rise:not(.seen) {
+  opacity: 0;
+  translate: 0 2rem;
+}
+
+/* A headline's lines come up from under their own edge. The padding is room for descenders. */
+.big-line {
+  display: block;
+  overflow: clip;
+  overflow-clip-margin: 0.02em;
+  padding-bottom: 0.14em;
+  margin-bottom: -0.14em;
+}
+.big-line > span {
+  display: block;
+  transition: translate 1s var(--ease-out);
+  transition-delay: var(--at, 0ms);
+}
+:not(.seen) > .big-line > span {
+  translate: 0 115%;
+}
+.now > .big-line > span {
+  animation: line-up 1s var(--ease-out) var(--at, 0ms) backwards;
+}
+@keyframes line-up {
+  from {
+    translate: 0 115%;
+  }
+}
+
+/* --- a sung word: fills left to right once, as in the app's lyrics view --- */
+
 .sweep-word {
-  background-image: linear-gradient(
-    90deg,
-    var(--foreground) 47%,
-    color-mix(in oklch, var(--muted-foreground) 45%, transparent) 53%
-  );
+  background-image: linear-gradient(90deg, var(--sung, var(--text)) 47%, var(--unsung) 53%);
   background-size: 220% 100%;
   background-position: 100% 0;
   background-clip: text;
@@ -123,27 +166,24 @@
   -webkit-text-fill-color: transparent;
   animation: sweep var(--d) linear var(--t) forwards;
 }
-
-/* The headline's names, which are links, each fill in its own colour (`--sung`). */
-.sweep-word.is-name {
-  background-image: linear-gradient(
-    90deg,
-    var(--sung) 47%,
-    color-mix(in oklch, var(--muted-foreground) 45%, transparent) 53%
-  );
+:root {
+  --unsung: rgb(255 255 255 / 0.3);
 }
 
-/* A word the visitor just tapped in the try-it line: it lands in the accent with a glow, then
-   settles. */
+/* A line waiting for its turn: its words hold, unsung. */
+.sweep-wait .sweep-word {
+  animation-play-state: paused;
+}
+
+/* A word the visitor just tapped: it lands in the accent, then settles. */
 .tap-word {
   animation: tap 0.6s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes tap {
   from {
-    color: var(--primary-bright);
+    color: var(--pop);
     transform: translateY(-0.12em) scale(1.08);
-    text-shadow: 0 0 0.5em color-mix(in oklch, var(--primary-bright) 70%, transparent);
   }
 }
 
@@ -153,9 +193,65 @@
   }
 }
 
+/* --- the hero --- */
+
+/* The slice slides up out of the window like a record out of its sleeve, once. */
+@keyframes unsleeve {
+  from {
+    translate: -18% 62%;
+  }
+}
+/* On the pages behind a link it rolls in from the side. */
+@keyframes roll-in {
+  from {
+    translate: 75%;
+  }
+}
+@keyframes settle {
+  from {
+    translate: 0 7rem;
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .unsleeve {
+    animation: unsleeve 1.5s var(--ease-out) 0.25s backwards;
+  }
+  .roll-in {
+    animation: roll-in 1.4s var(--ease-out) 0.1s backwards;
+  }
+  .settle {
+    animation: settle 1.1s var(--ease-out) backwards;
+  }
+}
+
+.no-bar {
+  scrollbar-width: none;
+}
+.no-bar::-webkit-scrollbar {
+  display: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
+  }
+  *,
+  ::before,
+  ::after {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+  .rise:not(.seen) {
+    opacity: 1;
+    translate: none;
+  }
+  :not(.seen) > .big-line > span {
+    translate: none;
+  }
+  .now > .big-line > span {
+    animation: none;
   }
   .sweep-word {
     animation: none;
@@ -164,9 +260,4 @@
   .tap-word {
     animation: none;
   }
-}
-
-/* A line waiting for its turn (the steps under the board): its words hold, unsung. */
-.sweep-wait .sweep-word {
-  animation-play-state: paused;
 }
