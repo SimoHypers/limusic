@@ -75,6 +75,11 @@ impl Sock {
         self.say(ClientMessage::Ping).await;
         assert_eq!(self.any().await, ServerMessage::Pong);
     }
+    /// The ids of the song a friend is told to play now, and of their last.
+    async fn plays(&mut self) -> (Option<String>, Option<String>) {
+        let ServerMessage::Playing { now, last, .. } = self.next().await else { panic!("no song") };
+        (now.map(|s| s.track.id), last.map(|s| s.track.id))
+    }
     async fn play(&mut self, id: &str) {
         self.say(ClientMessage::Song { track: track(id) }).await;
     }
@@ -587,15 +592,16 @@ async fn other_devices_and_the_recovery_code() {
     let (mut at_maya, ..) = maya.come().await;
     desk.play(A).await;
     at_maya.next().await;
+    desk.play(B).await;
+    assert_eq!(at_maya.plays().await, (Some(B.into()), Some(A.into())));
     at_phone.play(B).await;
-    at_maya.next().await;
+    assert_eq!(at_maya.plays().await, (Some(B.into()), Some(A.into())));
     desk.say(ClientMessage::Stopped { forget: false }).await;
     desk.quiet_after_me().await;
     at_maya.quiet().await;
     // Nor does it by turning private, which drops the last song.
     desk.say(ClientMessage::Stopped { forget: true }).await;
-    let ServerMessage::Playing { now, last, .. } = at_maya.next().await else { panic!() };
-    assert_eq!((now.unwrap().track.id.as_str(), last), (B, None));
+    assert_eq!(at_maya.plays().await, (Some(B.into()), None));
 
     let (_, list) = sam.ask(Method::GET, "/v1/me/devices", Value::Null).await;
     let list: Vec<Device> = serde_json::from_value(list).unwrap();
@@ -718,6 +724,69 @@ async fn a_restart_keeps_friends_and_forgets_songs() {
     let bytes = std::fs::read(&copy).unwrap();
     assert!(!bytes.windows(8).any(|w| w == b"Low Tide"));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// One profile on two devices, both playing. Each ends its own song only, and the other one's shows again.
+#[tokio::test]
+async fn a_song_ends_where_it_plays_and_the_other_device_shows_again() {
+    let s = server().await;
+    let (sam, maya) = (s.person("Sam").await, s.person("Maya").await);
+    maya.befriend(&sam).await;
+    let (mut desk, ..) = sam.come().await;
+    let (_, v) = sam.ask(Method::POST, "/v1/devices/code", Value::Null).await;
+    let claim = json!({ "code": v["code"], "device": "Phone" });
+    let (_, v) = s.ask(Method::POST, "/v1/devices/claim", None, claim).await;
+    let phone_key = v["key"].as_str().unwrap().to_string();
+    let mut phone = s.sock(&phone_key).await;
+    phone.next().await;
+    let (mut at_maya, ..) = maya.come().await;
+
+    phone.play(A).await;
+    assert_eq!(at_maya.plays().await.0.as_deref(), Some(A));
+    desk.play(B).await;
+    assert_eq!(at_maya.plays().await.0.as_deref(), Some(B));
+    // The phone comes back on another socket: nothing new started there.
+    drop(phone);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let mut phone = s.sock(&phone_key).await;
+    phone.next().await;
+    phone.play(A).await;
+    phone.quiet_after_me().await;
+    at_maya.quiet().await;
+    live::tick(&s.app, now_secs() + 600);
+    at_maya.quiet().await;
+
+    desk.say(ClientMessage::Stopped { forget: false }).await;
+    assert_eq!(at_maya.plays().await, (Some(A.into()), Some(B.into())), "the phone still plays");
+
+    // The same song on both is still two of them.
+    desk.play(A).await;
+    assert_eq!(at_maya.plays().await.0.as_deref(), Some(A));
+    desk.say(ClientMessage::Stopped { forget: false }).await;
+    assert_eq!(at_maya.plays().await.0.as_deref(), Some(A));
+    phone.say(ClientMessage::Stopped { forget: false }).await;
+    assert_eq!(at_maya.plays().await, (None, Some(A.into())));
+
+    // One that ends behind the other changes nothing a friend is told.
+    phone.play(A).await;
+    at_maya.plays().await;
+    desk.play(B).await;
+    assert_eq!(at_maya.plays().await, (Some(B.into()), Some(A.into())));
+    phone.say(ClientMessage::Stopped { forget: false }).await;
+    phone.quiet_after_me().await;
+    at_maya.quiet().await;
+    desk.say(ClientMessage::Stopped { forget: false }).await;
+    assert_eq!(at_maya.plays().await, (None, Some(B.into())));
+
+    // A device that is lost takes only its own along.
+    phone.play(A).await;
+    at_maya.plays().await;
+    desk.play(B).await;
+    at_maya.plays().await;
+    drop(desk);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    live::tick(&s.app, now_secs() + 91);
+    assert_eq!(at_maya.plays().await.0.as_deref(), Some(A));
 }
 
 #[tokio::test]

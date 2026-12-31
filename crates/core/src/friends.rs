@@ -47,8 +47,8 @@ pub(crate) const KEYS: [&str; 3] = [SETTING, CACHE, SEEN];
 
 /// This much of a song has to be heard before friends see it: skipping past ten sends one, not ten.
 const COUNTS: Duration = Duration::from_secs(3);
-/// And this long after it stopped they still do: a pause for the door is not the end of it.
-const LINGERS: Duration = Duration::from_secs(60);
+/// And this long after it stopped they still do: the gap before the next song is not the end of it.
+const LINGERS: Duration = Duration::from_secs(10);
 /// Nobody touched the app and nothing played for this long: idle.
 const IDLE: Duration = Duration::from_secs(10 * 60);
 const PING: Duration = Duration::from_secs(45);
