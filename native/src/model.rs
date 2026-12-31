@@ -155,6 +155,7 @@ fn now_playing(v: &Value) -> Option<SongItem> {
         artists: text("artists").unwrap_or_default(),
         artist_id: text("artistId"),
         album: text("album"),
+        album_id: text("albumId"),
         thumbnail: text("thumbnail"),
         duration: text("duration"),
         rating: serde_json::from_value(v["rating"].clone()).ok(),

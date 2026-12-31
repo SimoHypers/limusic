@@ -111,6 +111,9 @@ pub struct DetailPage {
     /// The mode the queue plays this page in, for the header's shuffle control: none while it plays
     /// another page, or autoplay has moved past this page's end (`shuffle_now`).
     shuffle: Option<Shuffle>,
+    /// Whether the queue plays this page right now, including local albums and On Repeat which
+    /// have no YouTube `source_id` to seed shuffle from.
+    from_here: bool,
     /// The header's shuffle menu is open, so its chevron points back up and the click that closes
     /// it reads as the same control.
     shuffle_open: bool,
@@ -294,6 +297,7 @@ impl DetailPage {
             now: playback.read(cx).now.as_ref().map(|s| s.video_id.clone()),
             playing: playback.read(cx).playing,
             shuffle: None,
+            from_here: false,
             shuffle_open: false,
             queue: queue.clone(),
             expanded: false,
@@ -780,11 +784,24 @@ impl DetailPage {
         }
     }
 
+    /// The page's title as stored in `queue.source_name`, for sources without a `source_id`.
+    fn queue_name(&self) -> Option<&str> {
+        match &self.data {
+            Some(Data::Album(a)) => a.title.as_deref(),
+            Some(Data::Playlist(p)) => p.title.as_deref(),
+            _ => None,
+        }
+    }
+
     /// Take the mode the queue plays this page in from the mirror, redrawing only when it moved.
     fn read_shuffle(&mut self, cx: &mut Context<Self>) {
-        let now = shuffle_now(self.queue.read(cx), self.queue_source().as_deref());
-        if now != self.shuffle {
+        let source = self.queue_source();
+        let queue = self.queue.read(cx);
+        let now = shuffle_now(queue, source.as_deref());
+        let from_here = playing_page(queue, source.as_deref(), self.queue_name());
+        if now != self.shuffle || from_here != self.from_here {
             self.shuffle = now;
+            self.from_here = from_here;
             cx.notify();
         }
     }
@@ -1183,6 +1200,9 @@ impl DetailPage {
             super::home::note_recent(&nav::state(cx), &item);
         }
         let (src, start) = self.in_order(start, !shuffle && self.sorting());
+        if let Page::Album(id) = &self.page {
+            super::cards::remember_album(id, src.1.as_deref());
+        }
         super::queue::remember_art(&src.2, self.art(), cx);
         play_source(src, start, shuffle, dynamic, cx)
     }
@@ -1717,7 +1737,7 @@ impl DetailPage {
         let description = a.description.clone();
         let songs = a.items.clone();
         let partial = a.continuation.is_some();
-        let from_here = self.shuffle.is_some();
+        let from_here = self.from_here;
         let active_playing = from_here && self.playing;
         let play_glyph = if active_playing { "PauseIcon" } else { "PlayIcon" };
         let play_label = t(if active_playing { "player.pause" } else { "player.play" });
@@ -1732,6 +1752,9 @@ impl DetailPage {
                     .disabled(none && !from_here)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if from_here {
+                            if this.pending.take().is_some() {
+                                cx.notify();
+                            }
                             nav::run(cx, |st| Box::pin(async move { st.resume_or_toggle().await }));
                         } else {
                             this.play(None, false, None, cx);
@@ -1977,7 +2000,7 @@ impl DetailPage {
         let partial = p.continuation.is_some();
         // Walking the rest in for a sorted play, or waiting on YouTube's sort.
         let preparing = self.pending.is_some() || self.resorting;
-        let from_here = self.shuffle.is_some();
+        let from_here = self.from_here;
         let active_playing = from_here && self.playing;
         let play_off = !from_here && (none || preparing);
         let play_glyph = if active_playing { "PauseIcon" } else { "PlayIcon" };
@@ -1999,6 +2022,9 @@ impl DetailPage {
                     .when(play_off, |b| b.cursor_default())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if from_here {
+                            if this.pending.take().is_some() {
+                                cx.notify();
+                            }
                             nav::run(cx, |st| Box::pin(async move { st.resume_or_toggle().await }));
                         } else {
                             this.play(None, false, None, cx);
@@ -3714,13 +3740,26 @@ pub(super) fn play_source(
     });
 }
 
+fn bare_id(id: &str) -> &str {
+    id.strip_prefix("VL").unwrap_or(id)
+}
+
+/// Whether the queue plays this page right now, even when it has no YouTube radio seed
+/// (local albums and On Repeat match `queue.source_name` while `queue.source_id` is absent).
+fn playing_page(queue: &Queue, source: Option<&str>, name: Option<&str>) -> bool {
+    if queue.items.get(queue.current).is_none_or(|row| row.autoplay) {
+        return false;
+    }
+    match source {
+        Some(source) => queue.source_id.as_deref().map(bare_id) == Some(bare_id(source)),
+        None => queue.source_id.is_none() && name.is_some() && queue.source_name.as_deref() == name,
+    }
+}
+
 /// The mode the queue plays `source` in, or none when it plays another page, or autoplay has moved
 /// past this page's end (`shuffleModeFor` and `playingFrom` in `player.svelte.ts`).
 fn shuffle_now(queue: &Queue, source: Option<&str>) -> Option<Shuffle> {
-    fn bare(id: &str) -> &str {
-        id.strip_prefix("VL").unwrap_or(id)
-    }
-    if source.is_none() || queue.source_id.as_deref().map(bare) != source.map(bare) {
+    if source.is_none() || queue.source_id.as_deref().map(bare_id) != source.map(bare_id) {
         return None;
     }
     // The first row autoplay added ends this page: the queue still names it, but plays another.
@@ -4144,6 +4183,17 @@ mod tests {
         assert_eq!(shuffle_now(&q, Some("PL123")), Some(Shuffle::Off));
         assert_eq!(shuffle_now(&q, Some("PL999")), None);
         assert_eq!(shuffle_now(&at(q, 1), Some("VLPL123")), None);
+    }
+
+    #[test]
+    fn playing_page_covers_local_albums_and_on_repeat_without_shuffle_source() {
+        let mut q = queue(None, false, false, vec![row("a", false), row("b", true)]);
+        q.source_name = Some("On Repeat".into());
+
+        assert!(playing_page(&q, None, Some("On Repeat")));
+        assert!(!playing_page(&q, None, Some("Other Album")));
+        assert_eq!(shuffle_now(&q, None), None);
+        assert!(!playing_page(&at(q, 1), None, Some("On Repeat")));
     }
 
     #[test]

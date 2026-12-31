@@ -716,10 +716,11 @@ pub struct Models {
 /// Hands the cards what plays (`cards::set_now`).
 fn mark_now(playback: &Entity<Playback>, queue: &Entity<Queue>, cx: &mut App) {
     let p = playback.read(cx);
-    let (song, album) =
-        p.now.as_ref().map_or((None, None), |s| (Some(s.video_id.clone()), s.album_id.clone()));
+    let song = p.now.as_ref().map(|s| s.video_id.clone());
+    let track_album_id = p.now.as_ref().and_then(|s| s.album_id.as_deref());
     let playing = p.playing;
     let from = sidebar::playing_from(queue.read(cx)).and_then(|(id, _)| id);
+    let album = from.as_deref().and_then(|f| cards::album_for_source(f, track_album_id));
     cards::set_now(cards::Now { song, album, from, playing }, cx);
 }
 
