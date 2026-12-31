@@ -127,6 +127,9 @@ pub(in crate::ui) fn row(anchor: Anchor, window: &mut Window, cx: &mut App) -> A
         .px_1()
         .flex()
         .items_center()
+        // The kit's bar takes a press anywhere in it for a window move, and on Windows the click
+        // never comes. Here for the whole row: the kit's own button lets the press through.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .children(mine)
         .children(faces)
         .child(everyone)
@@ -230,8 +233,6 @@ fn one(f: Friend, anchor: Anchor, window: &mut Window, cx: &mut App) -> AnyEleme
                 .id("face")
                 .relative()
                 .cursor_pointer()
-                // The kit's bar starts a window move on a press anywhere in it.
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(|_, window, cx| open_panel(window, cx))
                 .child(worn(&f, SIDE, base, cx))
                 .when(rings > 0., |d| d.child(bell(rings, base, cx)))

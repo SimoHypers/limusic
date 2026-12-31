@@ -68,6 +68,20 @@ pub fn small() -> RgbaImage {
     picked().map_or_else(|| OURS.clone(), |p| p.small.clone())
 }
 
+/// The app's icon as a file, for what Windows draws from a path: the picked one, or Limusic's,
+/// written here once.
+#[cfg(windows)]
+pub fn file() -> std::io::Result<PathBuf> {
+    if picked().is_some() {
+        return Ok(path());
+    }
+    let ours = crate::data_dir().join("limusic.png");
+    if std::fs::read(&ours).ok().as_deref() != Some(BUNDLED) {
+        write(&ours, BUNDLED)?;
+    }
+    Ok(ours)
+}
+
 /// The app's icon, to draw in the app.
 pub fn logo() -> ImageSource {
     static OURS: LazyLock<Arc<gpui::Image>> = LazyLock::new(|| {

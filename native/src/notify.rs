@@ -122,8 +122,8 @@ fn register() {
 
 /// Windows delivers a toast only for an AppUserModelID it knows. The installer's Start menu
 /// shortcut names none, so the app registers its own under HKCU (as Windows documents for apps
-/// without a package), with the name the toast shows. Every time: it is one small write, and an
-/// uninstall or a cleaner may have taken it.
+/// without a package), with the name and the icon the toast shows. Every time: it is two small
+/// writes, an uninstall or a cleaner may have taken them, and the icon is the user's to change.
 #[cfg(windows)]
 fn register_app_id() {
     use windows_sys::Win32::System::Registry::{
@@ -132,7 +132,10 @@ fn register_app_id() {
     };
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let path = wide(&format!(r"Software\Classes\AppUserModelId\{APP_ID}"));
-    let (name, value) = (wide("DisplayName"), wide(crate::APP_NAME));
+    let icon = crate::appicon::file()
+        .inspect_err(|e| tracing::debug!("notification: no icon file: {e}"))
+        .map(|p| p.to_string_lossy().into_owned());
+    let values = [("DisplayName", Some(crate::APP_NAME.to_owned())), ("IconUri", icon.ok())];
     let mut key: HKEY = std::ptr::null_mut();
     // SAFETY: every pointer is a live, NUL-terminated UTF-16 buffer or an out pointer to `key`,
     // and the key is closed before return.
@@ -152,14 +155,18 @@ fn register_app_id() {
             tracing::debug!("notification: could not register the app id ({made})");
             return;
         }
-        RegSetValueExW(
-            key,
-            name.as_ptr(),
-            0,
-            REG_SZ,
-            value.as_ptr().cast(),
-            (value.len() * 2) as u32,
-        );
+        for (name, value) in values {
+            let Some(value) = value else { continue };
+            let (name, value) = (wide(name), wide(&value));
+            RegSetValueExW(
+                key,
+                name.as_ptr(),
+                0,
+                REG_SZ,
+                value.as_ptr().cast(),
+                (value.len() * 2) as u32,
+            );
+        }
         RegCloseKey(key);
     }
 }
