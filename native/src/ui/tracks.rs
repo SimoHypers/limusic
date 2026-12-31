@@ -49,8 +49,9 @@ pub enum From {
     Picked(Many, Option<Yours>),
     /// The player's ⋮ (`linksOnly`): the queue items are the bar's own.
     Bar,
-    /// A row of Library ▸ Songs that can leave it: the menu takes it out through the page.
-    Library(Rc<dyn Fn(&mut App)>),
+    /// A row of Library ▸ Songs: the menu takes it out through the page, where it can leave. One
+    /// there because its album is saved can't.
+    Library(Option<Rc<dyn Fn(&mut App)>>),
 }
 
 /// `top` painted over `under`, see-through where both are.
@@ -107,7 +108,21 @@ pub fn track_menu(
     if !local {
         menu = menu.item(strip(song, songs.clone(), cx)).separator();
     }
-    menu = playlist_rows(menu, songs.clone(), window, cx).separator();
+    menu = playlist_rows(menu, songs.clone(), window, cx);
+    // Library ▸ Songs, not Liked Music. Its own rows leave it at the menu's foot, and ticked rows
+    // would each be a request.
+    let one = !matches!(from, From::Library(_) | From::Picked(..) | From::Queue(_, Some(_)));
+    if one && super::rating::savable(song, cx) {
+        let saved = super::rating::in_library(song, cx);
+        let (label, icon) = match saved {
+            true => ("library.remove_from_library", "BookmarkMinus02Icon"),
+            false => ("library.save_to_library", "BookmarkAdd02Icon"),
+        };
+        let s = song.clone();
+        let save = Rc::new(move |cx: &mut App| super::rating::set_in_library(&s, !saved, cx));
+        menu = menu.item(item(&t(label), icon, save));
+    }
+    menu = menu.separator();
     // Not red: it only changes what plays next, and red is for what leaves your playlist (D125).
     let unqueue = |ix: usize| {
         item(
@@ -283,7 +298,7 @@ pub fn track_menu(
             let entry = item(&t("player.remove_from_playlist"), "PlayListRemoveIcon", remove);
             menu = menu.item(entry.danger(true))
         }
-        From::Library(remove) => {
+        From::Library(Some(remove)) => {
             let entry = item(&t("library.remove_from_library"), "BookmarkCheck02Icon", remove);
             menu = menu.item(entry.danger(true))
         }

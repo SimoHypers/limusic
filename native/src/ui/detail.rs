@@ -21,6 +21,7 @@ use gpui_component::{ActiveTheme as _, Disableable as _, Icon, Side, Sizable as 
 use innertube::{
     AlbumPage, ArtistCarousel, ArtistPage, BrowseItem, PlaylistPage, Rating, SongItem,
 };
+use limusic_core::folders::bare;
 use limusic_core::state::{is_local_playlist, is_mix, AppState, Rest, Shuffle, ON_REPEAT_ID};
 use limusic_core::writes::{self, LIKED_MUSIC_ID};
 
@@ -110,6 +111,9 @@ pub struct DetailPage {
     /// The mode the queue plays this page in, for the header's shuffle control: none while it plays
     /// another page, or autoplay has moved past this page's end (`shuffle_now`).
     shuffle: Option<Shuffle>,
+    /// The queue plays this page (`plays`), and the player is playing: the header's Play is Pause.
+    here: bool,
+    playing: bool,
     /// The header's shuffle menu is open, so its chevron points back up and the click that closes
     /// it reads as the same control.
     shuffle_open: bool,
@@ -230,16 +234,18 @@ impl DetailPage {
     ) -> Self {
         cx.observe(playback, |this, pb, cx| {
             let now = pb.read(cx).now.as_ref().map(|s| s.video_id.clone());
-            if now != this.now {
-                this.now = now;
+            let playing = pb.read(cx).playing;
+            if now != this.now || (playing != this.playing && this.here) {
                 cx.notify();
             }
+            (this.now, this.playing) = (now, playing);
         })
         .detach();
         // A like or a dislike anywhere shows on its row.
         cx.observe_global::<super::rating::Ratings>(|_, cx| cx.notify()).detach();
-        // Only a change of shuffle mode redraws the header, not every track start or append.
-        cx.observe(queue, |this, _, cx| this.read_shuffle(cx)).detach();
+        // Only a change of shuffle mode, or of whether the queue plays this page, redraws the header,
+        // not every track start or append.
+        cx.observe(queue, |this, _, cx| this.read_queue(cx)).detach();
         // The header's wash is GPUI's to keep in its atlas until dropped: the page going takes it.
         cx.on_release(|this, cx| {
             for art in this.wash.take().map(|(_, art)| art).into_iter().chain(this.spent.take()) {
@@ -289,6 +295,8 @@ impl DetailPage {
             shelf_scroll: Vec::new(),
             now: playback.read(cx).now.as_ref().map(|s| s.video_id.clone()),
             shuffle: None,
+            here: false,
+            playing: playback.read(cx).playing,
             shuffle_open: false,
             queue: queue.clone(),
             expanded: false,
@@ -411,9 +419,9 @@ impl DetailPage {
                             this.subscribed = Some(a.subscribed);
                         }
                         this.data = Some(data);
-                        // The queue may already play this page: the header's shuffle control
-                        // needs its mode now, not at the next queue event.
-                        this.read_shuffle(cx);
+                        // The queue may already play this page: the header's Play and shuffle
+                        // need to know now, not at the next queue event.
+                        this.read_queue(cx);
                         this.load_appears(cx);
                     }
                     Err(e) => this.error = Some(e),
@@ -775,12 +783,36 @@ impl DetailPage {
         }
     }
 
-    /// Take the mode the queue plays this page in from the mirror, redrawing only when it moved.
-    fn read_shuffle(&mut self, cx: &mut Context<Self>) {
-        let now = shuffle_now(self.queue.read(cx), self.queue_source().as_deref());
-        if now != self.shuffle {
-            self.shuffle = now;
+    /// Take whether the queue plays this page, and in which mode, from the mirror, redrawing only
+    /// when either moved.
+    fn read_queue(&mut self, cx: &mut Context<Self>) {
+        let (queue, source) = (self.queue.read(cx), self.queue_source());
+        let here = match &self.page {
+            Page::Playlist(id) if id == ON_REPEAT_ID => plays_on_repeat(queue),
+            _ => plays(queue, source.as_deref()),
+        };
+        let now = shuffle_now(queue, source.as_deref());
+        if (here, now) != (self.here, self.shuffle) {
+            (self.here, self.shuffle) = (here, now);
             cx.notify();
+        }
+    }
+
+    /// The header's Play: pauses and resumes while the queue plays this page, as the sidebar's
+    /// covers do. A list that has run out starts over, as does any page the queue is not playing.
+    fn press_play(&mut self, cx: &mut Context<Self>) {
+        let ui = cx.global::<nav::Ui>();
+        if self.here && !ran_out(self.queue.read(cx), ui.playback.read(cx)) {
+            return nav::run(cx, |st| Box::pin(async move { st.resume_or_toggle().await }));
+        }
+        self.play(None, false, None, cx)
+    }
+
+    /// The header's Play as it reads now: its icon and its word.
+    fn play_face(&self) -> (&'static str, &'static str) {
+        match self.here && self.playing {
+            true => ("PauseIcon", "player.pause"),
+            false => ("PlayIcon", "player.play"),
         }
     }
 
@@ -1712,6 +1744,7 @@ impl DetailPage {
         let description = a.description.clone();
         let songs = a.items.clone();
         let partial = a.continuation.is_some();
+        let (play_icon, play_word) = self.play_face();
         let controls = div()
             .flex()
             .flex_wrap()
@@ -1719,9 +1752,9 @@ impl DetailPage {
             .gap_3()
             .child(
                 // The web writes foreground on primary, dark on red in light themes: the theme's pair reads.
-                solid("play", "PlayIcon", t("player.play"), primary, on_primary, 24., cx)
+                solid("play", play_icon, t(play_word), primary, on_primary, 24., cx)
                     .disabled(none)
-                    .on_click(cx.listener(|this, _, _, cx| this.play(None, false, None, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.press_play(cx))),
             )
             .child(shuffle_control(
                 self.queue_source(),
@@ -1966,17 +1999,20 @@ impl DetailPage {
         // Walking the rest in for a sorted play, or waiting on YouTube's sort.
         let preparing = self.pending.is_some() || self.resorting;
         let play_off = none || preparing;
-        let label = t(if preparing { "common.sorting" } else { "player.play" });
+        let (play_icon, play_word) = match preparing {
+            true => ("PlayIcon", "common.sorting"),
+            false => self.play_face(),
+        };
         let controls = div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap_3()
             .child(
-                solid("play", "PlayIcon", label, primary, on_primary, 24., cx)
+                solid("play", play_icon, t(play_word), primary, on_primary, 24., cx)
                     .disabled(play_off)
                     .when(play_off, |b| b.cursor_default())
-                    .on_click(cx.listener(|this, _, _, cx| this.play(None, false, None, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.press_play(cx))),
             )
             .child(shuffle_control(
                 self.queue_source(),
@@ -3699,14 +3735,37 @@ pub(super) fn play_source(
     });
 }
 
+/// The queue plays the page `source` names (`playingFrom` in `player.svelte.ts`).
+fn plays(queue: &Queue, source: Option<&str>) -> bool {
+    source.is_some_and(|id| queue.source_id.as_deref().map(bare) == Some(bare(id))) && within(queue)
+}
+
+/// The queue plays On Repeat, which has no id to give it: only its name, in English from its page
+/// and in the window's language from a card.
+fn plays_on_repeat(queue: &Queue) -> bool {
+    let named = |name: &str| name == "On Repeat" || name == t("library.on_repeat");
+    queue.source_id.is_none() && queue.source_name.as_deref().is_some_and(named) && within(queue)
+}
+
+/// The queue is still in the page it was started from. The first row autoplay added ends that page:
+/// the queue still names it, but plays another.
+fn within(queue: &Queue) -> bool {
+    queue.items.get(queue.current).is_some_and(|row| !row.autoplay)
+}
+
+/// The queue's last song played to its end and nothing followed. Resuming would only play that one
+/// song again.
+fn ran_out(queue: &Queue, playback: &Playback) -> bool {
+    !playback.playing
+        && queue.current + 1 >= queue.items.len()
+        && playback.duration > 0.
+        && playback.position + 1. >= playback.duration
+}
+
 /// The mode the queue plays `source` in, or none when it plays another page, or autoplay has moved
-/// past this page's end (`shuffleModeFor` and `playingFrom` in `player.svelte.ts`).
+/// past this page's end (`shuffleModeFor` in `player.svelte.ts`).
 fn shuffle_now(queue: &Queue, source: Option<&str>) -> Option<Shuffle> {
-    if queue.source_id.as_deref() != Some(source?) {
-        return None;
-    }
-    // The first row autoplay added ends this page: the queue still names it, but plays another.
-    if queue.items.get(queue.current).is_none_or(|row| row.autoplay) {
+    if !plays(queue, source) {
         return None;
     }
     Some(match (queue.shuffle, queue.dynamic) {
@@ -4134,6 +4193,41 @@ mod tests {
         assert_eq!(shuffle_now(&at(past, 1), Some("PL1")), None);
         // An empty queue names a page but has no row to stand on.
         assert_eq!(shuffle_now(&queue(Some("PL1"), true, false, Vec::new()), Some("PL1")), None);
+    }
+
+    #[test]
+    fn a_page_knows_the_queue_plays_it() {
+        let rows = || vec![row("a", false), row("b", true)];
+        let from = |source| queue(source, false, false, rows());
+        assert!(plays(&from(Some("PL1")), Some("PL1")));
+        assert!(plays(&from(Some("PL1")), Some("VLPL1")), "the library lists it with a VL");
+        assert!(!plays(&from(Some("PL1")), Some("PL2")));
+        assert!(!plays(&from(None), None), "an artist's page has no source to match");
+        assert!(!plays(&at(from(Some("PL1")), 1), Some("PL1")), "autoplay took over");
+        // On Repeat has only its name, and a playlist called the same has an id.
+        let named = |source| Queue { source_name: Some("On Repeat".into()), ..from(source) };
+        assert!(plays_on_repeat(&named(None)));
+        assert!(!plays_on_repeat(&named(Some("PL1"))));
+        assert!(!plays_on_repeat(&from(None)));
+        assert!(!plays_on_repeat(&at(named(None), 1)));
+    }
+
+    #[test]
+    fn a_list_that_ran_out_starts_over() {
+        let q = |current| {
+            at(queue(None, false, false, vec![row("a", false), row("b", false)]), current)
+        };
+        let pb = |playing, position| Playback {
+            playing,
+            position,
+            duration: 200.,
+            ..Default::default()
+        };
+        assert!(ran_out(&q(1), &pb(false, 199.8)));
+        assert!(!ran_out(&q(1), &pb(false, 120.)), "paused in the last song");
+        assert!(!ran_out(&q(1), &pb(true, 199.8)), "still playing");
+        assert!(!ran_out(&q(0), &pb(false, 199.8)), "another song follows");
+        assert!(!ran_out(&q(1), &Playback::default()), "nothing loaded yet: a restored queue");
     }
 
     #[test]
