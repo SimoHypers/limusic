@@ -13,7 +13,9 @@ export interface RepoInfo {
   deb: string | null
   rpm: string | null
   appimage: string | null
+  arm: boolean
   exe: string | null
+  portable: string | null
   dmg: string | null
   androidVersion: string | null
   apk: string | null
@@ -27,7 +29,9 @@ const empty: RepoInfo = {
   deb: null,
   rpm: null,
   appimage: null,
+  arm: false,
   exe: null,
+  portable: null,
   dmg: null,
   androidVersion: null,
   apk: null,
@@ -50,11 +54,14 @@ export function useGitHub(): RepoInfo {
         setInfo(prev => ({
           ...prev,
           version: d.tag_name,
-          deb: find(d.assets, n => n.endsWith('.deb')),
-          rpm: find(d.assets, n => n.endsWith('.rpm')),
-          appimage: find(d.assets, n => n.endsWith('.AppImage')),
-          exe: find(d.assets, n => n.endsWith('.exe')),
-          dmg: find(d.assets, n => n.endsWith('.dmg')),
+          // By machine, not by extension alone: a release has each Linux file for x86_64 and for ARM.
+          deb: find(d.assets, n => n.endsWith('_amd64.deb')),
+          rpm: find(d.assets, n => n.endsWith('.x86_64.rpm')),
+          appimage: find(d.assets, n => n.endsWith('_amd64.AppImage')),
+          arm: find(d.assets, n => n.endsWith('_aarch64.AppImage')) !== null,
+          exe: find(d.assets, n => n.endsWith('-setup.exe')),
+          portable: find(d.assets, n => n.endsWith('-portable.zip')),
+          dmg: find(d.assets, n => n.endsWith('_aarch64.dmg')),
         })),
       )
       .catch(() => {})

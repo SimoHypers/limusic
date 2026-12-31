@@ -517,6 +517,8 @@ function Download({ info, os }: { info: ReturnType<typeof useGitHub>; os: string
         { label: '.AppImage, most distros', href: info.appimage },
         { label: '.deb, Ubuntu and Debian', href: info.deb },
         { label: '.rpm, Fedora', href: info.rpm },
+        // Only once a release has them.
+        ...(info.arm ? [{ label: 'ARM: all three formats', href: RELEASES_URL }] : []),
         { label: 'AUR, Arch Linux', href: AUR_URL },
       ],
       note: 'Needs Ubuntu 24.04, Debian 13, Fedora 40 or newer (glibc 2.39). The AppImage updates itself and uses your system’s libmpv 2 and WebKitGTK 4.1. The .deb and .rpm install those for you, and you update them by downloading the new one.',
@@ -525,8 +527,11 @@ function Download({ info, os }: { info: ReturnType<typeof useGitHub>; os: string
       os: 'Windows',
       icon: WindowsOldIcon,
       detected: os === 'windows',
-      links: [{ label: 'Installer (.exe)', href: info.exe }],
-      note: 'For Windows 10 and 11. No admin rights needed, and the app updates itself.',
+      links: [
+        { label: 'Installer (.exe)', href: info.exe },
+        ...(info.portable ? [{ label: 'Portable (.zip)', href: info.portable }] : []),
+      ],
+      note: 'For Windows 10 and 11. No admin rights needed, and the installed app updates itself.',
     },
     {
       os: 'macOS',
