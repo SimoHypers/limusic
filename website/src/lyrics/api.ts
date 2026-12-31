@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 
-/* The lyrics server's public reads (its README, "Public reads"). VITE_LYRICS_URL points a dev
-   build at a local server, which needs this origin in its WEB_ORIGINS. */
-const BASE = import.meta.env.VITE_LYRICS_URL ?? 'https://lyrics.limusic.app'
+/* The lyrics server's public reads (its README, "Public reads"). `pnpm dev` passes them on itself
+   (vite.config.ts); VITE_LYRICS_URL points it at a local server, which needs this origin in its
+   WEB_ORIGINS. */
+const BASE = import.meta.env.VITE_LYRICS_URL ?? (import.meta.env.DEV ? '' : 'https://lyrics.limusic.app')
 
 export type Period = 'all' | 'month' | 'week'
 
