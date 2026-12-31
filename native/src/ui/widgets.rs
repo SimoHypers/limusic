@@ -678,11 +678,12 @@ pub(super) fn error_state(
 pub(super) fn icon_tab(icon_name: &'static str, label: String, gap: f32) -> Tab {
     Tab::new().cursor_pointer().aria_label(label.clone()).child(
         div()
+            .min_w_0()
             .flex()
             .items_center()
             .gap(px(gap))
-            .child(Icon::new(Hi(icon_name)).size_4())
-            .child(label),
+            .child(Icon::new(Hi(icon_name)).size_4().flex_none())
+            .child(div().min_w_0().truncate().child(label)),
     )
 }
 

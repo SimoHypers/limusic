@@ -3215,9 +3215,17 @@ impl<M: InputModeKind> Element for TextElement<M> {
         let multi_line = state.is_multi_line();
         let text = state.text.clone();
         let is_empty = text.len() == 0;
-        let placeholder = self.placeholder.clone();
+        let mut placeholder = self.placeholder.clone();
 
         let text_style = window.text_style();
+        // LIMUSIC: a hint too long for its field ends in an ellipsis; it was cut in the middle of a letter.
+        if is_empty && !multi_line {
+            let run = text_style.to_run(placeholder.len());
+            let mut wrapper = cx.text_system().line_wrapper(text_style.font(), text_size);
+            let width = bounds.size.width;
+            placeholder =
+                wrapper.truncate_line(placeholder, width, "…", &[run], gpui::TruncateFrom::End).0;
+        }
         let disabled = state.disabled;
         let dim = |color: Hsla| if disabled { color.opacity(0.5) } else { color };
         let fg = dim(text_style.color);

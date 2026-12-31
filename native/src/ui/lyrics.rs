@@ -1658,6 +1658,7 @@ impl Render for CoverLyric {
         let panels = self.panels.clone();
         div()
             .id("cover-lyric")
+            .aria_label(t("player.lyrics"))
             .w_full()
             .pt_3()
             .h(h)
