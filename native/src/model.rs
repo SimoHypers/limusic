@@ -533,9 +533,18 @@ pub struct Library {
     /// What was saved on this machine (`limusic_core::saved`), newest first: kept in the lists
     /// above by [`Library::merge_saved`], so every list of the library draws it.
     pub saved: Vec<innertube::BrowseItem>,
+    /// Goes up with every change of account: a load that began before it answers for someone else.
+    turn: u32,
 }
 
 impl Library {
+    /// The library of whoever is signed in now, empty until it loads but for `saved`, which belongs
+    /// to this machine. What an earlier account still has on its way is dropped when it lands.
+    pub fn start_over(&mut self, saved: Vec<innertube::BrowseItem>) {
+        *self = Library { saved, turn: self.turn + 1, ..Default::default() };
+        self.merge_saved();
+    }
+
     /// The list a card of this kind sits in.
     pub fn list_mut(&mut self, kind: &str) -> &mut Vec<innertube::BrowseItem> {
         match kind {
@@ -594,6 +603,7 @@ impl Library {
         self.loading = true;
         self.error = None;
         cx.notify();
+        let turn = self.turn;
         let st = state.clone();
         let job_st = st.clone();
         let job = limusic_core::rt::spawn(async move {
@@ -605,6 +615,9 @@ impl Library {
         cx.spawn(async move |this, cx| {
             let got = job.await.unwrap_or_else(|e| Err((e.to_string(), local_playlists(&st))));
             let _ = this.update(cx, |this, cx| {
+                if this.turn != turn {
+                    return;
+                }
                 this.loading = false;
                 this.apply_playlists(got);
                 cx.notify();
@@ -656,6 +669,7 @@ impl Library {
         self.extras_loading = true;
         self.extras_error = None;
         cx.notify();
+        let turn = self.turn;
         let st = state.clone();
         let job = limusic_core::rt::spawn(async move {
             let client = limusic_core::pages::metadata_client(&st)?;
@@ -675,6 +689,9 @@ impl Library {
         cx.spawn(async move |this, cx| {
             let got = job.await.unwrap_or_else(|e| Err(e.to_string()));
             let _ = this.update(cx, |this, cx| {
+                if this.turn != turn {
+                    return;
+                }
                 this.extras_loading = false;
                 this.apply_extras(got);
                 cx.notify();
