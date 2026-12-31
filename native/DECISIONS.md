@@ -4126,6 +4126,18 @@ a pause, a seek or a song change. A server from before this one does not stamp i
 **Binds:** whatever moves a guest's player goes through `Follow`, so it learns what that cost. Bluetooth adds its own delay after all of this, and no
 app is told how much.
 
+### D217. A Friends profile is a part of a backup by itself, on by default (2026-12-31, maintainer's pick)
+**Decision:** `friends` is the sixth of `backup::KINDS`, ticked in the export window and in every automatic backup. It holds the key to the profile
+and its recovery code, never who the friends are: that list is the server's. The sign-ins stay opt-in and out of automatic backups, as in D97.
+- **A restore leaves it unticked where there is a profile already,** since that key may be the only one. Ticked, it takes the profile's place.
+- **The same profile keeps what is here** (`friends::restored`): the file's recovery code may have been replaced since. A copy that signs in to
+  nothing never replaces one that does.
+- **Without a profile** the export window does not mention it, and the file has no such part.
+**Why:** it was among the credentials, off in the export window and never in an automatic backup, so somebody who had backups all along would still
+have lost their friends with the machine. The key opens that profile and nothing else, unlike a Google cookie. The window and Settings say to keep
+the file to yourself.
+**Binds:** the file's version did not change: builds from before this skip the part they do not know.
+
 ### D218. ARM Linux gets the same three files, and Windows a portable .zip (2026-12-31, maintainer's ask)
 Refines D87 and D129.
 **Decision:** each release gains `limusic_<version>_aarch64.AppImage`, `limusic_<version>_arm64.deb`,

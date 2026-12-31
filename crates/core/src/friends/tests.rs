@@ -443,14 +443,21 @@ fn a_new_profile_reminds_of_its_recovery_code_until_it_was_read() {
 #[test]
 fn a_restored_backup_asks_for_its_own_key() {
     let row = r#"{"key":"theirs","recovery":"K7QM"}"#;
-    assert_eq!(restored(row, Some(row)), row, "our own backup, back on this computer");
+    let newer = r#"{"key":"theirs","recovery":"NEWR"}"#;
+    assert_eq!(restored(row, Some(newer)), None, "our own, with the code it has by now");
     let bare = r#"{"key":"theirs"}"#;
-    assert_eq!(restored(bare, None), bare, "no code to ask with");
+    assert_eq!(restored(bare, None).as_deref(), Some(bare), "no code to ask with");
+    let out = r#"{"key":"","recovery":"K7QM"}"#;
+    assert_eq!(restored(out, None).as_deref(), Some(out), "the way back in, if there is nothing");
+    assert_eq!(restored(out, Some(bare)), None, "it signs in to nothing, ours does");
+    let old = r#"{"key":"","recovery":"OLD"}"#;
+    assert_eq!(restored(out, Some(old)).as_deref(), Some(out), "neither signs in: the one asked for");
+    assert_eq!(restored("theirs", None), None, "not a profile");
     let dir = tempfile::tempdir().unwrap();
     crate::rt::block_on(async {
         let server = Fake::new().await;
         let db = Db::open(&dir.path().join("t.db")).unwrap();
-        db.set_setting(SETTING, &restored(row, None));
+        db.set_setting(SETTING, &restored(row, None).unwrap());
         let s = session(dir.path(), &server.url());
         assert!(server.http("200 OK", SAM).await.contains("K7QM"));
         assert_eq!(server.ws().await.0, "fresh");

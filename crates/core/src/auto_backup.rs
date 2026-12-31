@@ -444,6 +444,7 @@ mod tests {
         automatic.configure(&db, schedule(&folder)).unwrap();
         automatic.sync_web(&db, web(), false).unwrap();
         db.set_setting("session_cookie", "private");
+        db.set_setting(crate::friends::SETTING, r#"{"key":"mine"}"#);
 
         automatic.run(&db);
         let status = automatic.status();
@@ -466,6 +467,7 @@ mod tests {
         assert!(!text.contains("private"));
         let backup = backup::parse(&text).unwrap();
         assert!(backup.credentials.is_none());
+        assert_eq!(backup.friends.as_deref(), Some(r#"{"key":"mine"}"#));
         assert_eq!(backup.settings.unwrap().web, Some(web()));
     }
 
