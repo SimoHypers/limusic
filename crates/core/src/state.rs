@@ -103,6 +103,14 @@ enum SleepTimer {
 const AUTO_PAUSE_DELAY: Duration = Duration::from_secs(1);
 const AUTO_RESUME_DELAY: Duration = Duration::from_secs(10);
 
+/// What [`AppState::hold_tempo`] was last asked for, and the listener's own tempo while the lyric
+/// editor's is on.
+#[derive(Default)]
+struct HeldTempo {
+    wanted: Option<f64>,
+    own: Option<f64>,
+}
+
 pub struct AppState {
     pub it: InnerTube,
     pub clients: Clients,
@@ -114,6 +122,8 @@ pub struct AppState {
     pub lt: Arc<LtSession>,
     // Serialize effect commands with the room's tempo reset, including requests already pending.
     playback_effects: Mutex<()>,
+    /// The lyric editor's tempo, and the listener's own while it is on ([`Self::hold_tempo`]).
+    held_tempo: std::sync::Mutex<HeldTempo>,
     /// The equalizer as the listener left it ([`Self::set_equalizer`]).
     equalizer: std::sync::Mutex<Equalizer>,
     /// The song is let through as it is, to compare ([`Self::hear_original`]).
@@ -1130,6 +1140,7 @@ impl AppState {
             lastfm,
             queue: Mutex::new(QueueState::default()),
             playback_effects: Mutex::new(()),
+            held_tempo: Default::default(),
             equalizer,
             equalizer_original: AtomicBool::new(false),
             equalizer_apply: Default::default(),
@@ -4857,10 +4868,41 @@ impl AppState {
         reverb: player::Reverb,
     ) -> Result<(), String> {
         let _effects = self.playback_effects.lock().await;
-        if self.lt.in_room().await && speed != 1.0 {
-            return Err("Tempo cannot be changed during shared listening".into());
-        }
         self.apply_playback_params(speed, semitones, reverb).await
+    }
+
+    /// The lyric editor's tempo while it drives the player, `None` for the listener's own back.
+    /// What is wanted is noted at once, and each call applies the latest: Preview pressed twice in
+    /// a row used to read the speed before the first change was in, and took the editor's slow one
+    /// for the listener's from then on (#1103).
+    pub fn hold_tempo(
+        self: &Arc<Self>,
+        speed: Option<f64>,
+    ) -> impl std::future::Future<Output = Result<(), String>> + Send + 'static {
+        self.held_tempo.lock().unwrap().wanted = speed;
+        let st = self.clone();
+        async move {
+            let _effects = st.playback_effects.lock().await;
+            let (now, semitones, reverb) = st.player.playback_params();
+            let (wanted, own) = {
+                let mut held = st.held_tempo.lock().unwrap();
+                if held.wanted.is_some() {
+                    held.own.get_or_insert(now);
+                }
+                (held.wanted, held.own)
+            };
+            let Some(to) = wanted.or(own) else { return Ok(()) };
+            if to != now {
+                if let Err(e) = st.apply_playback_params(to, semitones, reverb).await {
+                    tracing::warn!(error = %e, now, to, "tempo");
+                    return Err(e);
+                }
+            }
+            if wanted.is_none() {
+                st.held_tempo.lock().unwrap().own = None;
+            }
+            Ok(())
+        }
     }
 
     // Caller holds playback_effects through the update and notification so two windows cannot
@@ -4871,6 +4913,9 @@ impl AppState {
         semitones: i32,
         reverb: player::Reverb,
     ) -> Result<(), String> {
+        if self.lt.in_room().await && speed != 1.0 {
+            return Err("Tempo cannot be changed during shared listening".into());
+        }
         self.player.set_playback_params(speed, semitones, reverb).map_err(|e| e.to_string())?;
         self.media_refresh_timing().await;
         let _ = self.app.emit(
@@ -4885,8 +4930,14 @@ impl AppState {
     async fn reset_tempo(&self, live: bool) -> Result<(), String> {
         let _effects = self.playback_effects.lock().await;
         let (speed, semitones, reverb) = self.player.playback_params();
-        if speed != 1.0 && (live || self.lt.in_room().await) {
-            self.apply_playback_params(1.0, semitones, reverb).await?;
+        if live || self.lt.in_room().await {
+            // Nor does the lyric editor bring another one back afterwards.
+            if let Some(own) = &mut self.held_tempo.lock().unwrap().own {
+                *own = 1.0;
+            }
+            if speed != 1.0 {
+                self.apply_playback_params(1.0, semitones, reverb).await?;
+            }
         }
         Ok(())
     }
@@ -9845,6 +9896,37 @@ mod tests {
             queued_by: by.map(Into::into),
             ..Default::default()
         }
+    }
+
+    /// #1103: Preview pressed twice before the first press got its turn left the listener with the
+    /// editor's slow speed as their own.
+    #[tokio::test]
+    async fn the_lyric_editors_tempo_never_becomes_the_listeners() {
+        let st =
+            crate::boot::tests::app_state(super::InnerTube::new(Default::default(), None).unwrap());
+        let speed = || st.player.playback_params().0;
+        st.set_playback_params(1.25, 0, Default::default()).await.unwrap();
+        for (asked, heard) in [
+            (vec![Some(0.5), None, Some(0.5)], 0.5),
+            (vec![None, Some(0.75)], 0.75),
+            (vec![None], 1.25),
+            (vec![Some(0.5), None], 1.25),
+        ] {
+            let calls: Vec<_> = asked.iter().map(|&s| st.hold_tempo(s)).collect();
+            for call in calls.into_iter().rev() {
+                call.await.unwrap();
+            }
+            assert_eq!(speed(), heard, "{asked:?}");
+        }
+        // With the editor shut the tempo is the listener's to change.
+        st.set_playback_params(1.5, 0, Default::default()).await.unwrap();
+        st.hold_tempo(None).await.unwrap();
+        assert_eq!(speed(), 1.5);
+        // A broadcast plays at 1x, and leaving the editor does not speed it up again.
+        st.hold_tempo(Some(0.5)).await.unwrap();
+        st.reset_tempo(true).await.unwrap();
+        st.hold_tempo(None).await.unwrap();
+        assert_eq!(speed(), 1.0);
     }
 
     /// A shuffle waits for its first song before it touches the queue. What was asked for last
