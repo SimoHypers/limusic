@@ -1103,6 +1103,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A popover opens on the press, not the click.** Anything inside its trigger that stops a mouse down keeps it shut, with nothing in the log. The
   kit's popover stops the press itself, so a trigger in the title bar needs no guard against moving the window; a `HoverCard`'s does.
   (2026-12-28)
+- **Every other control in the title bar stops its own left mouse down**, the kit's `Button` too: it lets the press through, Windows then
+  drags the window and `on_click` never comes, while Linux and macOS click as usual. 2.1.0-beta.3 shipped a Friends button that did nothing on
+  Windows. The guard sits on the row round the controls (`friends/bar.rs`, `row`). (2027-01-01)
 - **The kit clips a `HoverCard` at its box**, and the edge of `popover_style` is a shadow outside it: with a frame of your own the card has no edge
   in a light theme until its `overflow` is visible (`friends/bar.rs`). (2026-12-28)
 - **`.text_size()` on a kit `Button` or `Input` changes nothing**: the kit sets the size on the label inside, from the control's own size. Smaller
