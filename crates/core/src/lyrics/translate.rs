@@ -1,6 +1,9 @@
 //! Lyrics translated into the listener's language (#849, #1031), when the source brings no
 //! translation of its own in it.
 //!
+//! A video's uploader may have subtitled it in that language: somebody wrote those for the song, so
+//! they come first, and nothing is sent anywhere for them ([`subtitled`]).
+//!
 //! Off until switched on, because the lines leave this computer: to Google's free translator, or to
 //! the AI service whose key the listener gave ([`Ai`], anything that speaks OpenAI's chat API, a
 //! model on their own computer included). One request a song, for the song on screen only, and the
@@ -12,12 +15,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use innertube::Cue;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use super::{LyricLine, Lyrics};
-use crate::db::Db;
+use crate::db::{now_secs, Db};
+use crate::state::AppState;
 
 pub const ON: &str = "native_translate";
 /// The language, as a `locale` id. None: the app's own.
@@ -51,6 +56,9 @@ const GOOGLE_CHARS: usize = 4500;
 const MAX_CHARS: usize = 20_000;
 /// After every Google client says "too many", songs wait this long before they ask by themselves again.
 const REST: Duration = Duration::from_secs(15 * 60);
+
+/// Names the uploader's subtitles in the cache's key, where a translator's name goes.
+const SUBTITLES: &str = "subtitles";
 
 /// Why a song has no translation, for the line under the lyrics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,13 +155,36 @@ fn texts(lines: &[LyricLine]) -> Vec<&str> {
     words.filter(|t| t.chars().any(char::is_alphabetic) && seen.insert(*t)).collect()
 }
 
-fn key(texts: &[&str], to: &str, with: &With) -> String {
+fn key(texts: &[&str], to: &str, with: &str) -> String {
     let mut h = Sha256::new();
-    for part in [to, &with.name()].iter().chain(texts) {
+    for part in [to, with].iter().chain(texts) {
         h.update(part.as_bytes());
         h.update([0]);
     }
     format!("{:x}", h.finalize())
+}
+
+/// What was kept for the lines, one for each.
+fn known(db: &Db, texts: &[&str], to: &str, with: &str) -> Option<Vec<String>> {
+    serde_json::from_str(&db.get_translation(&key(texts, to, with))?).ok()
+}
+
+fn keep(db: &Db, texts: &[&str], to: &str, with: &str, got: Vec<String>) -> Result<(), Error> {
+    // A line already in the language comes back as it went: nothing to print under it.
+    let lines: Vec<String> = (texts.iter().zip(got))
+        .map(|(t, tr)| if same(t, &tr) { String::new() } else { tr })
+        .collect();
+    let json = serde_json::to_string(&lines).map_err(|_| Error::Refused)?;
+    db.put_translation(&key(texts, to, with), &json);
+    Ok(())
+}
+
+/// The same words, whatever their case and punctuation.
+fn same(a: &str, b: &str) -> bool {
+    let bare = |s: &str| -> String {
+        s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+    };
+    bare(a) == bare(b)
 }
 
 /// Whether the lyrics are plainly in English, which nobody reading English needs translated: most
@@ -192,9 +223,9 @@ pub fn fill(db: &Db, lyrics: &mut Lyrics) {
         return;
     }
     let texts = texts(&lyrics.lines);
-    let kept = db.get_translation(&key(&texts, &to, &With::of(db)));
-    let kept: Vec<String> =
-        kept.and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default();
+    let kept = known(db, &texts, &to, SUBTITLES)
+        .or_else(|| known(db, &texts, &to, &With::of(db).name()))
+        .unwrap_or_default();
     let of: HashMap<String, String> =
         texts.into_iter().map(str::to_owned).zip(kept).filter(|(_, t)| !t.is_empty()).collect();
     for line in &mut lyrics.lines {
@@ -203,9 +234,9 @@ pub fn fill(db: &Db, lyrics: &mut Lyrics) {
 }
 
 /// Whether a translation could be asked for: words not in the listener's language as far as can be
-/// told from here, with none from the source or in the cache. Asked while switched off too, for
-/// whether to offer it.
-pub fn wanted(db: &Db, lyrics: &Lyrics) -> bool {
+/// told from here, with none from the source or in the cache, or one in the cache that the subtitles
+/// of `video_id` may replace. Asked while switched off too, for whether to offer it.
+pub fn wanted(db: &Db, video_id: &str, lyrics: &Lyrics) -> bool {
     let to = target(db);
     let texts = texts(&lyrics.lines);
     let chars: usize = texts.iter().map(|t| t.chars().count()).sum();
@@ -214,15 +245,30 @@ pub fn wanted(db: &Db, lyrics: &Lyrics) -> bool {
         && chars <= MAX_CHARS
         && !own(lyrics, &to)
         && !(to == "en" && english(&texts))
-        && db.get_translation(&key(&texts, &to, &With::of(db))).is_none()
+        && known(db, &texts, &to, SUBTITLES).is_none()
+        && (known(db, &texts, &to, &With::of(db).name()).is_none()
+            || (lyrics.synced
+                && db.get_subtitles(video_id, now_secs()).is_some_and(|s| s.track(&to).is_some())))
 }
 
-/// Translate the lyrics and keep the answer, for [`fill`] to put on them. `again` is the listener
-/// asking: it goes out even while Google's rest lasts.
-pub async fn run(db: &Db, lyrics: &Lyrics, again: bool) -> Result<(), Error> {
+/// Translate the lyrics of `video_id` and keep the answer, for [`fill`] to put on them. `again` is
+/// the listener asking: it goes out even while Google's rest lasts.
+pub async fn run(
+    state: &AppState,
+    video_id: &str,
+    lyrics: &Lyrics,
+    again: bool,
+) -> Result<(), Error> {
     static RESTING: Mutex<Option<Instant>> = Mutex::new(None);
+    let db = &state.db;
     let (to, with) = (target(db), With::of(db));
     let texts = texts(&lyrics.lines);
+    if let Some(got) = subtitled(state, video_id, lyrics, &texts, &to).await {
+        return keep(db, &texts, &to, SUBTITLES, got);
+    }
+    if known(db, &texts, &to, &with.name()).is_some() {
+        return Ok(());
+    }
     let got = match &with {
         With::Google => {
             let resting = RESTING.lock().unwrap().is_some_and(|at| at.elapsed() < REST);
@@ -239,19 +285,92 @@ pub async fn run(db: &Db, lyrics: &Lyrics, again: bool) -> Result<(), Error> {
         }
         With::Ai(ai) => ask_ai(ai, &texts, &to).await?,
     };
-    // A line already in the language comes back as it went: nothing to print under it.
-    let same = |a: &str, b: &str| {
-        let bare = |s: &str| -> String {
-            s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
-        };
-        bare(a) == bare(b)
+    keep(db, &texts, &to, &with.name(), got)
+}
+
+/// What the uploader of `video_id` subtitled it with in `to`, a line for each of `texts`. One small
+/// request, and only when YouTube listed such subtitles as the song was resolved.
+async fn subtitled(
+    state: &AppState,
+    video_id: &str,
+    lyrics: &Lyrics,
+    texts: &[&str],
+    to: &str,
+) -> Option<Vec<String>> {
+    if !lyrics.synced {
+        return None;
+    }
+    let subs = state.subtitles(video_id).await?;
+    let track = subs.track(to)?;
+    let client = state.clients.get(innertube::METADATA_CLIENT)?;
+    let cues = match state.it.subtitle_cues(client, &track.url).await {
+        Ok(cues) => cues,
+        Err(e) => {
+            tracing::info!(video_id, error = %e, "translate: no subtitles");
+            return None;
+        }
     };
-    let lines: Vec<String> = (texts.iter().zip(got))
-        .map(|(t, tr)| if same(t, &tr) { String::new() } else { tr })
+    let got = on_lines(lyrics, &cues, texts, subs.sung_in(to));
+    tracing::debug!(video_id, lang = track.lang, fits = got.is_some(), "translate: subtitles");
+    got
+}
+
+/// The subtitles on the lines they were written for, one for each of `texts`: a line has the
+/// subtitle on screen as it starts, row by row where it has a row for each of its lines. `None` when
+/// they don't start together often enough to be sure, or leave much of the song without a line.
+/// `sung`: they are in the language sung.
+fn on_lines(lyrics: &Lyrics, cues: &[Cue], texts: &[&str], sung: bool) -> Option<Vec<String>> {
+    const SLACK_MS: i64 = 500;
+    let lines: Vec<(i64, &str)> = (lyrics.lines.iter())
+        .filter_map(|l| Some((l.time_ms? as i64 + lyrics.offset_ms, l.text.trim())))
+        .filter(|(_, t)| t.chars().any(char::is_alphabetic))
         .collect();
-    let json = serde_json::to_string(&lines).map_err(|_| Error::Refused)?;
-    db.put_translation(&key(&texts, &to, &with), &json);
-    Ok(())
+    let mut under: Vec<Vec<(i64, &str)>> = vec![Vec::new(); cues.len()];
+    for &(at, text) in &lines {
+        let after = cues.partition_point(|c| c.start_ms as i64 <= at + SLACK_MS);
+        if let Some(ix) = after.checked_sub(1).filter(|&i| at < cues[i].end_ms as i64) {
+            under[ix].push((at, text));
+        }
+    }
+    let together = (cues.iter().zip(&under))
+        .filter(|(c, u)| {
+            u.first().is_some_and(|l| l.0.abs_diff(c.start_ms as i64) <= SLACK_MS as u64)
+        })
+        .count();
+    let reached: usize = under.iter().map(Vec::len).sum();
+    if reached == 0
+        || together * 4 < cues.len().min(lines.len()) * 3
+        || reached * 4 < lines.len() * 3
+    {
+        return None;
+    }
+
+    // In order, so a subtitle that starts inside a line joins what the line has.
+    let mut said: Vec<(&str, String)> = Vec::new();
+    let mut end = i64::MIN;
+    for (cue, under) in cues.iter().zip(&under) {
+        if under.len() == cue.rows.len() {
+            said.extend(under.iter().zip(&cue.rows).map(|(l, row)| (l.1, row.clone())));
+        } else if let Some(first) = under.first() {
+            said.push((first.1, cue.rows.join(" ")));
+        } else if let Some(last) = said.last_mut().filter(|_| cue.start_ms as i64 <= end) {
+            last.1 = format!("{} {}", last.1, cue.rows.join(" "));
+        } else {
+            continue;
+        }
+        end = cue.end_ms as i64 + SLACK_MS;
+    }
+    let mut of: HashMap<&str, String> = HashMap::new();
+    for (text, tr) in said {
+        of.entry(text).or_insert(tr);
+    }
+    // The lyrics themselves, for who reads them: a line worded a little differently is no
+    // translation. Not told by the words alone, as half of a Korean song may be in English.
+    let own = texts.iter().filter(|t| of.get(*t).is_some_and(|tr| same(t, tr))).count();
+    if sung && own * 2 > of.len() {
+        of.clear();
+    }
+    Some(texts.iter().map(|t| of.get(t).cloned().unwrap_or_default()).collect())
 }
 
 /// Ask the AI service for one line, so the settings can say whether the key works.
@@ -578,22 +697,22 @@ mod tests {
         let before = l.clone();
         fill(&db, &mut l);
         assert_eq!(l.lines, before.lines, "nothing changes while it is off");
-        assert!(wanted(&db, &l), "offered while off");
+        assert!(wanted(&db, "v", &l), "offered while off");
 
         db.set_setting(ON, "1");
-        let k = key(&texts(&l.lines), "en", &With::Google);
+        let k = key(&texts(&l.lines), "en", &With::Google.name());
         db.put_translation(&k, r#"["the green lamp",""]"#);
         fill(&db, &mut l);
         let tr = |i: usize| l.lines[i].translation.as_deref();
         assert_eq!((tr(0), tr(1), tr(2), tr(3)), (Some("the green lamp"), None, None, tr(0)));
-        assert!(!wanted(&db, &l));
+        assert!(!wanted(&db, "v", &l));
 
         // Another language, or another translator, is another translation.
         db.set_setting(TO, "fr");
-        assert!(wanted(&db, &l));
+        assert!(wanted(&db, "v", &l));
         db.set_setting(TO, "en");
         db.set_setting(WITH, "openai");
-        assert!(wanted(&db, &l));
+        assert!(wanted(&db, "v", &l));
         let _ = std::fs::remove_file(path);
     }
 
@@ -634,6 +753,137 @@ mod tests {
         assert_eq!(model_names(&json!({ "error": {} })), None);
     }
 
+    /// Lines as `(ms, text)`, subtitles as `(from, until, rows)`.
+    fn placed(lines: &[(u64, &str)], cues: &[(u64, u64, &str)]) -> Option<Vec<String>> {
+        let mut l = lyrics(&lines.iter().map(|l| l.1).collect::<Vec<_>>());
+        l.synced = true;
+        l.lines.iter_mut().zip(lines).for_each(|(l, (at, _))| l.time_ms = Some(*at));
+        let cues: Vec<Cue> = (cues.iter())
+            .map(|&(start_ms, end_ms, rows)| Cue {
+                start_ms,
+                end_ms,
+                rows: rows.split('|').map(str::to_owned).collect(),
+            })
+            .collect();
+        on_lines(&l, &cues, &texts(&l.lines), false)
+    }
+
+    #[test]
+    fn subtitles_land_on_the_lines_they_were_written_for() {
+        let lines = [(1000, "uno"), (3000, "dos"), (6000, "tres"), (9000, "uno")];
+        let got = placed(
+            &lines,
+            &[(1100, 5500, "one|two"), (5800, 8000, "three"), (9200, 11_000, "one again")],
+        );
+        assert_eq!(got.unwrap(), ["one", "two", "three"], "a repeated line keeps its first");
+
+        // One row for two lines goes under the first, two rows for one line are one sentence.
+        let got = placed(&lines, &[(1000, 5000, "one and two"), (6000, 9500, "three|and one")]);
+        assert_eq!(got.unwrap(), ["one and two", "", "three"], "three and uno share the second");
+        let got =
+            placed(&[(1000, "uno"), (5000, "dos")], &[(1000, 4000, "a|b"), (5000, 7000, "c")]);
+        assert_eq!(got.unwrap(), ["a b", "c"]);
+        // Shorter subtitles than lines: all of a line's are under it, a credit long after is not.
+        let cues =
+            [(1000, 2900, "a"), (3000, 4900, "b"), (5000, 7000, "c"), (60_000, 62_000, "by me")];
+        assert_eq!(placed(&[(1000, "uno"), (5000, "dos")], &cues).unwrap(), ["a b", "c"]);
+    }
+
+    #[test]
+    fn subtitles_that_dont_fit_the_lyrics_are_left_alone() {
+        let lines = [(1000, "uno"), (4000, "dos"), (7000, "tres"), (10_000, "cuatro")];
+        let cues = |by: u64| {
+            ["one", "two", "three", "four"]
+                .iter()
+                .zip([1000, 4000, 7000, 10_000])
+                .map(|(t, at)| (at + by, at + by + 2500, *t))
+                .collect::<Vec<_>>()
+        };
+        assert!(placed(&lines, &cues(400)).is_some());
+        assert_eq!(placed(&lines, &cues(1500)), None, "another cut's timing");
+        assert_eq!(placed(&lines, &cues(0)[..2]), None, "half the song");
+        assert_eq!(placed(&lines, &[]), None);
+        assert_eq!(placed(&[], &cues(0)), None);
+    }
+
+    #[test]
+    fn subtitles_in_the_language_sung_print_nothing_and_a_half_english_song_keeps_its_translation()
+    {
+        let mut l = lyrics(&["Oh my lamp", "uno", "Hey you", "Oh yeah"]);
+        l.lines.iter_mut().zip([1000, 4000, 7000, 10_000]).for_each(|(l, at)| l.time_ms = Some(at));
+        let cues: Vec<Cue> = ["oh my lamp!", "one", "hey, you", "oh yeah"]
+            .iter()
+            .zip([1000, 4000, 7000, 10_000])
+            .map(|(t, start_ms)| Cue { start_ms, end_ms: start_ms + 2000, rows: vec![(*t).into()] })
+            .collect();
+        let texts = texts(&l.lines);
+        assert_eq!(on_lines(&l, &cues, &texts, true).unwrap(), ["", "", "", ""]);
+        assert_eq!(on_lines(&l, &cues, &texts, false).unwrap()[1], "one");
+    }
+
+    /// The real reply's timing, with made-up words: 31 subtitles over the 48 lines our own lyric has.
+    #[test]
+    fn a_real_videos_subtitles_match_its_lyrics_row_by_row() {
+        let track = include_str!("../../../innertube/tests/fixtures/subtitle_track.json");
+        let v: Value = serde_json::from_str(track).unwrap();
+        let cues: Vec<Cue> = (v["events"].as_array().unwrap().iter())
+            .map(|e| Cue {
+                start_ms: e["tStartMs"].as_u64().unwrap(),
+                end_ms: e["tStartMs"].as_u64().unwrap() + e["dDurationMs"].as_u64().unwrap(),
+                rows: e["segs"][0]["utf8"].as_str().unwrap().lines().map(str::to_owned).collect(),
+            })
+            .collect();
+        const STARTS: [u64; 48] = [
+            11715, 14472, 18173, 29319, 32055, 35838, 40588, 43736, 46493, 49587, 53350, 56172,
+            59857, 65084, 67845, 71587, 76641, 89130, 92052, 95807, 100978, 103719, 108170, 112292,
+            115485, 118128, 121328, 125079, 127806, 131552, 136786, 139550, 143225, 148344, 161325,
+            164676, 166681, 169750, 172998, 178887, 181697, 195405, 198202, 201777, 207045, 209726,
+            213476, 218623,
+        ];
+        let names: Vec<String> = (0..48).map(|i| format!("línea {}", "a".repeat(i + 1))).collect();
+        let mut l = lyrics(&names.iter().map(String::as_str).collect::<Vec<_>>());
+        l.synced = true;
+        l.lines.iter_mut().zip(STARTS).for_each(|(l, at)| l.time_ms = Some(at));
+        let got = on_lines(&l, &cues, &texts(&l.lines), false).unwrap();
+        let want: Vec<String> = (1..=48).map(|i| format!("made up line {i}")).collect();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn subtitles_come_before_a_translator_and_take_the_place_of_what_it_said() {
+        let (db, path) = db("subtitles");
+        db.set_setting(ON, "1");
+        let mut l = lyrics(&["la lampara verde"]);
+        l.synced = true;
+        let kept = |with: &str, tr: &str| {
+            keep(&db, &["la lampara verde"], "en", with, vec![tr.to_owned()]).unwrap()
+        };
+        kept("google", "the lamp green");
+        assert!(!wanted(&db, "v", &l), "nothing better is listed");
+        let row = crate::db::CachedStream {
+            url: "https://x/1".into(),
+            itag: 251,
+            expires_at: i64::MAX,
+            loudness_db: None,
+            is_video: Some(true),
+            is_episode: None,
+            ping_url: None,
+            ping_client: None,
+            watchtime_url: None,
+            client: None,
+            artists: None,
+            subtitles: Some(r#"{"sung":"es","tracks":[{"lang":"en-GB","url":"u"}]}"#.into()),
+        };
+        db.put_stream("v", &row, 0);
+        assert!(wanted(&db, "v", &l));
+        assert!(!wanted(&db, "another", &l));
+        kept(SUBTITLES, "the green lamp");
+        assert!(!wanted(&db, "v", &l));
+        fill(&db, &mut l);
+        assert_eq!(l.lines[0].translation.as_deref(), Some("the green lamp"));
+        let _ = std::fs::remove_file(path);
+    }
+
     #[test]
     fn a_sources_own_translation_stays_for_who_reads_it() {
         let (db, path) = db("own");
@@ -643,7 +893,7 @@ mod tests {
         l.lines[0].translation = Some("绿灯".into());
         fill(&db, &mut l);
         assert_eq!(l.lines[0].translation.as_deref(), Some("绿灯"));
-        assert!(!wanted(&db, &l));
+        assert!(!wanted(&db, "v", &l));
         let _ = std::fs::remove_file(path);
     }
 }

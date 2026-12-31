@@ -76,6 +76,9 @@ pub struct PlayerResponse {
     pub video_details: Option<VideoDetails>,
     #[serde(default)]
     pub playback_tracking: Option<PlaybackTracking>,
+    /// Read by [`Self::subtitles`] alone, and as it came: no shape of it may cost the song.
+    #[serde(default)]
+    captions: serde_json::Value,
 }
 
 /// What a live broadcast resolves to: the client said it is on air, and handed over the HLS
@@ -93,6 +96,11 @@ pub enum Live<'a> {
 }
 
 impl PlayerResponse {
+    /// The subtitles somebody wrote for the video.
+    pub fn subtitles(&self) -> Option<super::subtitles::Subtitles> {
+        super::subtitles::Subtitles::of(&self.captions)
+    }
+
     pub fn live(&self) -> Live<'_> {
         let on_air = self.video_details.as_ref().is_some_and(|v| v.is_live == Some(true));
         if !on_air {

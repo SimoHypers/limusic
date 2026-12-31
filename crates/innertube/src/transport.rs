@@ -13,6 +13,7 @@ use crate::ailist::{Ai, AiList};
 use crate::blocklist::BlockList;
 use crate::clients::YouTubeClient;
 use crate::models::context::Locale;
+use crate::models::subtitles::{parse_cues, Cue};
 
 pub const BASE_URL: &str = "https://music.youtube.com/youtubei/v1/";
 pub const ORIGIN: &str = "https://music.youtube.com";
@@ -793,6 +794,20 @@ impl InnerTube {
     ) -> Result<(), Error> {
         let url = build_watchtime_url(base_url, client, cpn, report);
         self.stats_get(client, url).await
+    }
+
+    /// One track of a video's subtitles, from the address its `/player` reply gave. Without the
+    /// account: the address is signed and opens for whoever asked for the video.
+    pub async fn subtitle_cues(
+        &self,
+        client: &YouTubeClient,
+        url: &str,
+    ) -> Result<Vec<Cue>, Error> {
+        let req = self.http.get(url).query(&[("fmt", "json3")]);
+        let req = req.header("user-agent", &client.user_agent).timeout(Duration::from_secs(12));
+        // The address holds the listener's IP, so it stays out of the error, which gets logged.
+        let text = async { req.send().await?.error_for_status()?.text().await };
+        Ok(parse_cues(&text.await.map_err(reqwest::Error::without_url)?))
     }
 
     /// The GET behind both stats pings, as `client` with its authed headers.

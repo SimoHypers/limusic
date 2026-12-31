@@ -1961,7 +1961,8 @@ impl AppState {
                 // to the queue row's flag, which is exactly the thing that can't be trusted.
                 is_video: c.is_video,
                 is_episode: c.is_episode,
-                live: false, // never written to the cache, see below
+                subtitles: None, // read from the row where they are wanted, `Self::subtitles`
+                live: false,     // never written to the cache, see below
                 stream_client: c.client.unwrap_or_else(|| "cache".to_owned()),
             });
         }
@@ -1995,11 +1996,27 @@ impl AppState {
                         .and_then(|p| p.watchtime_url.clone()),
                     client: Some(data.stream_client.clone()),
                     artists: data.artists.clone(),
+                    subtitles: (data.subtitles.as_ref())
+                        .and_then(|s| serde_json::to_string(s).ok()),
                 },
                 now,
             );
+            if data.subtitles.is_some() {
+                // Its lyrics may be on screen already, looked for while nobody knew of these: a
+                // queue brought back paused is not resolved until it is played.
+                self.db.forget_missed_lyrics(video_id);
+                let _ = self.app.emit("lyrics-updated", video_id);
+            }
         }
         Ok(data)
+    }
+
+    /// The subtitles YouTube listed for `video_id` when it was resolved for playing, once a resolve
+    /// under way is through. Never a request: without one there are none.
+    pub async fn subtitles(&self, video_id: &str) -> Option<innertube::Subtitles> {
+        let turn = resolve_turn(&self.resolving, video_id);
+        let _turn = turn.lock().await;
+        self.db.get_subtitles(video_id, now_secs())
     }
 
     /// Start a fresh queue from one track (a search-result click), then hydrate the radio via
@@ -9174,6 +9191,7 @@ mod tests {
                     client: None,
                     watchtime_url: None,
                     artists: None,
+                    subtitles: None,
                 };
                 db.put_stream(id, &row, 0);
             }

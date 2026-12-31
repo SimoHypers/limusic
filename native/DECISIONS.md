@@ -4154,3 +4154,22 @@ updating), Windows on ARM (V8 has no ready-made library for it), a Linux tar.gz 
 **Binds:**
 - Whatever picks a file of a release picks it by machine (`_amd64.AppImage`), never by extension: the ARM one comes first in the list.
 - A new folder the app writes to goes under `data_dir()`, or a portable copy leaves things behind on the PC.
+
+### D219. A video's own subtitles come before any translator, and are its lyrics when nothing else has them (2026-12-31, a listener's ask)
+**Decision:** the `/player` reply a song is played from lists the subtitles its uploader wrote (`innertube::Subtitles`). They are kept in the stream
+cache's row, beside the URL they expire with, so a replay has them too.
+- **As a translation** (`lyrics::translate::subtitled`): the track in the listener's language, before Google or the listener's AI. Behind the same
+  switch as D185, though nothing is sent for it. Kept by the lines like any translation, so the song has it too once its video was played.
+- **Only where they fit.** A line gets the subtitle on screen as it starts, row by row where the subtitle has a row for each of its lines
+  (`on_lines`). Three in four have to start within half a second of a line, and three in four lines have to get one, else the translator is asked.
+- **As lyrics** (`subtitles_get`): the last timed answer of the YouTube Music source, and for a video whose song has no lyrics. Only the track in the
+  language sung, which is the one YouTube's speech recognition names. Without that track nobody can tell lyrics from a translation, so there are none.
+- **Never** what speech recognition made of the song, YouTube's own machine translation (`tlang`), or a request to find out whether there are any.
+- A track that wants a PoToken of its own (`exp=xpe`, `xpv`) counts as not there.
+- **Lyrics can be looked for before the video is resolved**: a queue brought back paused is not, until it is played. So a resolve that brings
+  subtitles drops a kept "no lyrics" and says `lyrics-updated`, for lyrics and a translation already on screen.
+**Why:** somebody wrote these for the song, they cost one small request, and Google refuses songs for minutes at a time. Other players use them as
+lyrics in the app's language, which shows an English listener the translation in place of the words.
+**Measured:** one video, signed out: five written tracks, no token needed, and 31 subtitles whose 48 rows match the 48 lines of its lyric one to one.
+**Binds:** `PlayerResponse` keeps `captions` as plain JSON: no shape of it may fail the reply a song plays from. A subtitle's address holds the
+listener's IP: never in a log, an error or the window.
