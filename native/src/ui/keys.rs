@@ -778,6 +778,7 @@ pub(super) fn settings_chip(cx: &App) -> impl IntoElement {
         let colour = motion::mix(muted, fg, h.t);
         let chip = div()
             .id("shortcuts-hint")
+            .min_w_0()
             .flex()
             .items_center()
             .gap_2()
@@ -793,15 +794,16 @@ pub(super) fn settings_chip(cx: &App) -> impl IntoElement {
             .child(icon("KeyboardIcon").size(px(14.)).text_color(colour))
             .child(
                 div()
+                    .min_w_0()
                     .flex()
-                    .child(before.clone())
+                    .child(div().min_w_0().truncate().child(before.clone()))
                     .child(
                         div()
                             .font_family(theme.mono_font_family.clone())
                             .font_weight(FontWeight::MEDIUM)
                             .children(keys.clone()),
                     )
-                    .child(after.clone()),
+                    .child(div().min_w_0().truncate().child(after.clone())),
             )
             .on_click(|_, window, cx| from_settings(window, cx));
         div().flex().child(h.track(chip)).into_any_element()

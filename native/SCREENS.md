@@ -1116,3 +1116,11 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   wash alone, and keep the opaque colour for what is cut out of it (a status mark's edge). (2026-12-29)
 - **`hover::menu_spot` works in any row with a `context_menu`**, not only in the hover layer: the ⋯ and the right-click are then one menu, and it
   stays open when the row's own hover is gone. A `dropdown_menu` on a button that fades out with the row goes with it. (2026-12-29)
+- **A field in a dialog is focused after the dialog is open**: `cx.defer_in(window, ...)` around `focus`. `open_dialog` takes the focus for itself,
+  so a field focused before it gets no letters. Three dialogs shipped that way. (2026-12-31)
+- **A button that goes to the next of something asks the engine for the next, never "the one after what I drew"**: two quick presses then land on
+  the same value. The repeat button counted a double press once (`cycle_repeat` now). (2026-12-31)
+- **An id in a list is unique across its groups.** Two rows with one id share their state, so a press on the second does nothing (Settings search,
+  #1095). (2026-12-31)
+- **What is loaded for an account asks, when it lands, whether that account is still the one** (`Library::turn`): the first channel's albums turned
+  up in the second one's library when a switch overtook the load. (2026-12-31)

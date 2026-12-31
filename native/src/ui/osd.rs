@@ -262,7 +262,7 @@ fn said(f: &Fired, cx: &App) -> Said {
         Action::Repeat => {
             let q = cx.global::<super::Main>().models.queue.read(cx);
             // The label the bar would show for the mode now on.
-            let (icon, _, label) = bar::repeat_step(&q.repeat);
+            let (icon, label) = bar::repeat_face(&q.repeat);
             s.icon = icon;
             s.title = label.into();
         }

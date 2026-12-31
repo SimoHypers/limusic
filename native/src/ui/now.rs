@@ -944,7 +944,7 @@ impl Render for NpColumn {
             .children(tabs.iter().map(|&(_, icon_name, key)| {
                 let tab = icon_tab(icon_name, t(key), if classic { 10. } else { 8. });
                 if classic {
-                    tab.flex_1()
+                    tab.flex_1().min_w_0()
                 } else {
                     tab.inner_px(px(3.))
                 }
@@ -957,7 +957,8 @@ impl Render for NpColumn {
             .gap_2()
             .when(!classic, |d| d.px_4().pt_3())
             .when(big, |d| d.justify_end())
-            .when(!big, |d| d.child(bar))
+            // Room for the button beside it, whatever the tabs' words take.
+            .when(!big, |d| d.child(div().flex_1().min_w_0().child(bar)))
             .children(enlarge);
         let body = match tab {
             Tab::Queue => AnyView::from(self.queue_list.clone()),

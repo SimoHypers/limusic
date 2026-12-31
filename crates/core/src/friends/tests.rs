@@ -451,7 +451,11 @@ fn a_restored_backup_asks_for_its_own_key() {
     assert_eq!(restored(out, None).as_deref(), Some(out), "the way back in, if there is nothing");
     assert_eq!(restored(out, Some(bare)), None, "it signs in to nothing, ours does");
     let old = r#"{"key":"","recovery":"OLD"}"#;
-    assert_eq!(restored(out, Some(old)).as_deref(), Some(out), "neither signs in: the one asked for");
+    assert_eq!(
+        restored(out, Some(old)).as_deref(),
+        Some(out),
+        "neither signs in: the one asked for"
+    );
     assert_eq!(restored("theirs", None), None, "not a profile");
     let dir = tempfile::tempdir().unwrap();
     crate::rt::block_on(async {

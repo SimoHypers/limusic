@@ -887,7 +887,9 @@ impl CookieForm {
             _ => {}
         })
         .detach();
-        input.update(cx, |i, cx| i.focus(window, cx));
+        // After the dialog, which takes the focus as it opens.
+        let field = input.clone();
+        cx.defer_in(window, move |_, window, cx| field.update(cx, |i, cx| i.focus(window, cx)));
         CookieForm { input, window_failed, error: None, busy: false }
     }
 

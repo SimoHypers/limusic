@@ -141,6 +141,8 @@ gpui_apple = { package = "gpui-fast-apple", version = "=0.1.15", features = ["fo
 # GPUI unoptimized is too slow to judge by hand; the app's own code stays quick to rebuild.
 [profile.dev]
 opt-level = 1
+# Lines in a backtrace, not every variable's type: the binary was 2.3 GB with those.
+debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 3
 
