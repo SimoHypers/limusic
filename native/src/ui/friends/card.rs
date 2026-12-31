@@ -7,7 +7,7 @@ use gpui::{div, prelude::*, px, AnyElement, App, Div, FontWeight, SharedString};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::tooltip::Tooltip;
-use gpui_component::{ActiveTheme as _, Icon, Side, Sizable as _};
+use gpui_component::{ActiveTheme as _, Disableable as _, Icon, Side, Sizable as _};
 use limusic_core::friends::{track_of, Friend, Item, ItemKind, Track};
 
 use super::super::tracks::Hi;
@@ -15,8 +15,8 @@ use super::super::widgets::{button, cover, ghost, icon, icon_button};
 use super::super::{bell, cards, motion, nav, stats};
 use super::status::{colour, word, worn};
 use super::{
-    act, ask, body, dismiss, fine, hidden, listen_with, model, named, open_panel, part, send,
-    song_of,
+    act, ask, body, call, dismiss, fine, hidden, invite, listen_with, model, named, open_panel,
+    part, send, song_of, Call,
 };
 use crate::i18n::{t, tf};
 use crate::theme;
@@ -228,8 +228,9 @@ fn song(f: &Friend, first: bool, cx: &mut App) -> Vec<AnyElement> {
             out.push(line_up.into_any_element());
         }
     }
-    if f.now.is_some() {
-        let (with, asking) = (f.clone(), model(cx).read(cx).view.asked.contains_key(&f.id));
+    let asking = model(cx).read(cx).view.asked.contains_key(&f.id);
+    if joinable(f, cx) {
+        let with = f.clone();
         let join = wide(at("join"))
             .icon(
                 Icon::new(Hi(if asking { "Cancel01Icon" } else { "HeadphonesIcon" })).size(px(14.)),
@@ -239,7 +240,7 @@ fn song(f: &Friend, first: bool, cx: &mut App) -> Vec<AnyElement> {
             .map(|b| if first && !asking { b.primary() } else { b.outline() })
             .on_click(move |_, _, cx| listen_with(&with, cx));
         out.push(join.into_any_element());
-    } else if plays(cx) {
+    } else if f.now.is_none() && plays(cx) {
         let to = f.id.clone();
         let send = wide(at("send"))
             .outline()
@@ -248,7 +249,25 @@ fn song(f: &Friend, first: bool, cx: &mut App) -> Vec<AnyElement> {
             .on_click(move |_, _, cx| send::playing_to(vec![to.clone()], cx));
         out.push(send.into_any_element());
     }
+    let called = call(f, cx);
+    if matches!(called, Call::Can | Call::Called) {
+        let (who, done) = (f.clone(), called == Call::Called);
+        let glyph = if done { "Tick02Icon" } else { "UserGroup02Icon" };
+        let invite = wide(at("invite"))
+            .outline()
+            .icon(Icon::new(Hi(glyph)).size(px(14.)))
+            .label(t(if done { "friends.invited" } else { "friends.invite_along" }))
+            .disabled(done)
+            .on_click(move |_, _, cx| invite(&who, cx));
+        out.push(invite.into_any_element());
+    }
     out
+}
+
+/// They play something and nobody is in a room yet, or they were asked and have not answered.
+pub(super) fn joinable(f: &Friend, cx: &App) -> bool {
+    let in_room = super::super::together::model(cx).read(cx).in_room();
+    f.now.is_some() && !in_room || model(cx).read(cx).view.asked.contains_key(&f.id)
 }
 
 pub(super) fn last_played(at: i64, dates: &stats::Dates) -> String {
@@ -324,7 +343,7 @@ pub(super) fn menu(menu: PopupMenu, id: &str, cx: &App) -> PopupMenu {
     let mut menu = menu.min_w(px(200.)).check_side(Side::Right);
     let mut any = false;
     let asking = view.asked.contains_key(id);
-    if f.now.is_some() || asking {
+    if joinable(&f, cx) {
         let with = f.clone();
         let along = match asking {
             true => item("friends.stop_asking", "Cancel01Icon"),
@@ -332,6 +351,19 @@ pub(super) fn menu(menu: PopupMenu, id: &str, cx: &App) -> PopupMenu {
         };
         menu = menu.item(along.on_click(move |_, _, cx| listen_with(&with, cx)));
         any = true;
+    }
+    match call(&f, cx) {
+        Call::Can => {
+            let who = f.clone();
+            let call = item("friends.invite_along", "UserGroup02Icon");
+            menu = menu.item(call.on_click(move |_, _, cx| invite(&who, cx)));
+            any = true;
+        }
+        Call::Called => {
+            menu = menu.item(item("friends.invited", "Tick02Icon").disabled(true));
+            any = true;
+        }
+        Call::No | Call::Here => {}
     }
     if plays(cx) {
         let to = f.id.clone();

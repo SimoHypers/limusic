@@ -19,7 +19,7 @@ pub use listen_protocol::google_image;
 pub use friends_protocol::{
     clean_code, clean_name, clean_note, is_photo, Blocked, Device, Face, Friend, Item, ItemKind,
     Link, LinkOwner, Me, Song, Status, Track, FRIENDS_MAX, KNOCK_SECS, NAME_MAX, NOTE_MAX,
-    PHOTO_MAX_BYTES, PHOTO_SIDE, SEND_MAX, TINTS,
+    PHOTO_MAX_BYTES, PHOTO_SIDE, ROOM_SECS, SEND_MAX, TINTS,
 };
 use friends_protocol::{ClientMessage, Code, Profile, Send, Sent, ServerMessage, SignedIn};
 use futures_util::{SinkExt, StreamExt};
@@ -414,6 +414,8 @@ pub struct FriendsSession {
     fetching: AtomicBool,
     /// Switches reach the server one after the other, as they were pressed.
     switching: tokio::sync::Mutex<()>,
+    /// Two friends invited at once go into the one room.
+    opening: tokio::sync::Mutex<()>,
 }
 
 impl FriendsSession {
@@ -460,6 +462,7 @@ impl FriendsSession {
             retry: Notify::new(),
             fetching: AtomicBool::new(false),
             switching: Default::default(),
+            opening: Default::default(),
         });
         if s.signed_in() {
             s.connect();
@@ -1309,6 +1312,7 @@ impl FriendsSession {
     /// without the host having to say yes again.
     pub async fn invite(&self, to: Vec<String>) -> Res<()> {
         let st = self.app.try_state().ok_or("internal")?;
+        let opening = self.opening.lock().await;
         if !st.lt.in_room().await {
             let me = self.enter(&st.lt).await;
             let control = self.db.get_setting(FRIENDS_CONTROL_KEY).as_deref() != Some("0");
@@ -1325,6 +1329,7 @@ impl FriendsSession {
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
         };
+        drop(opening);
         let names: Vec<String> = {
             let i = self.lock();
             to.iter().filter_map(|id| i.view.friend(id)).map(|f| f.name.clone()).collect()
