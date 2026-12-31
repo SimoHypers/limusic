@@ -22,8 +22,9 @@ VERSION="$1"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "$VERSION is not a stable version"
 
 setup="limusic_${VERSION}_x64-setup.exe"
-release="$(gh release view "v$VERSION" --repo "$REPO" --json isDraft,publishedAt,assets)"
+release="$(gh release view "v$VERSION" --repo "$REPO" --json isDraft,isPrerelease,publishedAt,assets)"
 [ "$(jq -r .isDraft <<<"$release")" = false ] || die "v$VERSION is still a draft"
+[ "$(jq -r .isPrerelease <<<"$release")" = false ] || die "v$VERSION is marked a prerelease"
 # GitHub's own checksum of the file it serves.
 sha="$(jq -r --arg n "$setup" '.assets[] | select(.name == $n) | .digest // "" | ltrimstr("sha256:") | ascii_upcase' <<<"$release")"
 [[ "$sha" =~ ^[0-9A-F]{64}$ ]] || die "no checksum for $setup in v$VERSION"
@@ -107,6 +108,8 @@ kind="New version"
 [ -n "$known" ] || kind="New package"
 title="$kind: $ID version $VERSION"
 commit="$(gh api -X POST "repos/$fork/git/commits" -f message="$title" -f tree="$tree" -f "parents[]=$base" --jq .sha)"
-gh api -X POST "repos/$fork/git/refs" -f ref="refs/heads/limusic-$VERSION" -f sha="$commit" >/dev/null
+# The branch may be there from a run that stopped before its pull request.
+gh api -X POST "repos/$fork/git/refs" -f ref="refs/heads/limusic-$VERSION" -f sha="$commit" >/dev/null 2>&1 \
+  || gh api -X PATCH "repos/$fork/git/refs/heads/limusic-$VERSION" -f sha="$commit" -F force=true >/dev/null
 gh pr create --repo "$UPSTREAM" --base master --head "$me:limusic-$VERSION" --title "$title" \
   --body "Limusic $VERSION, a desktop YouTube Music client. Release notes: https://github.com/$REPO/releases/tag/v$VERSION"
