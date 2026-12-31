@@ -3999,6 +3999,8 @@ from the Google account. The engine (`crates/core/src/friends.rs`) decides what 
 - **What plays is passed on, never written down.** Sent after 3 seconds heard (20 at first: friends looked stuck on the last song), only while there is a friend to see it and sharing is on, and
   never in a private session (D202). Friends see the song or the last one, and never when somebody was last here. (Whether they are here
   now is D205, which took the place of "never online" on the same day.)
+  It ends 10 seconds after a pause (60 at first: a paused song looked like one still playing). Of a profile on two devices friends see the
+  song that started last, and the other device's again when that one ends (2027-01-01).
 - **Only songs go between people.** No messages, no reactions and no counts: there is nothing to moderate but a name, a picture and the one
   line under a name, and a reported person loses all three until they change them.
 - **A picture is made again here** from its pixels (256 px, JPEG, 48 KB at most), so a photo's place and camera never leave with it.

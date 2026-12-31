@@ -62,7 +62,7 @@ fn a_song_counts_after_three_seconds_heard() {
     d.song("a");
     assert_eq!(d.wait(300), NOTHING);
     // Skipping through songs: what friends see stays, but not for ever.
-    for _ in 0..29 {
+    for _ in 0..4 {
         d.song("b");
         assert_eq!(d.wait(1), NOTHING);
         d.song("c");
@@ -84,11 +84,11 @@ fn paused_seconds_do_not_count_and_a_long_pause_ends_it() {
     assert_eq!(d.wait(1), NOTHING);
     assert_eq!(d.wait(1), ["a"]);
     d.playing(false);
-    assert_eq!(d.wait(59), NOTHING);
+    assert_eq!(d.wait(9), NOTHING);
     d.playing(true);
-    assert_eq!(d.wait(59), NOTHING, "back in time, and the minute starts over");
+    assert_eq!(d.wait(9), NOTHING, "back in time, and the wait starts over");
     d.playing(false);
-    assert_eq!(d.wait(60), ["stop"]);
+    assert_eq!(d.wait(10), ["stop"]);
     d.playing(true);
     assert_eq!(d.wait(0), ["a"], "it was heard already");
 }
