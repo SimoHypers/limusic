@@ -343,7 +343,7 @@ fn cover_play(item: &BrowseItem, id: &ElementId, live: bool, look: Look, cx: &Ap
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 if !hover::held(cx, &card) {
-                    play_item(&it, false, Some(card.clone()), cx)
+                    super::toggle_or_play(&it, Some(card.clone()), cx)
                 }
             })
             .into_any_element();
@@ -352,7 +352,7 @@ fn cover_play(item: &BrowseItem, id: &ElementId, live: bool, look: Look, cx: &Ap
     motion::reveal(
         div().absolute().inset_0().flex().items_center().justify_center().child(match look.busy {
             Some(since) => motion::loader(since, 26., white, motion::still(cx)).into_any_element(),
-            None => icon("PlayIcon").size(px(24.)).text_color(white).into_any_element(),
+            None => icon(super::play_icon(item)).size(px(24.)).text_color(white).into_any_element(),
         }),
         look.play,
     )

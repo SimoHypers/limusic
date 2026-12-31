@@ -107,6 +107,7 @@ pub struct DetailPage {
     /// Each shelf's sideways scroll, by its place in the page's shelves.
     shelf_scroll: Vec<ScrollHandle>,
     now: Option<String>,
+    playing: bool,
     /// The mode the queue plays this page in, for the header's shuffle control: none while it plays
     /// another page, or autoplay has moved past this page's end (`shuffle_now`).
     shuffle: Option<Shuffle>,
@@ -229,9 +230,12 @@ impl DetailPage {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(playback, |this, pb, cx| {
-            let now = pb.read(cx).now.as_ref().map(|s| s.video_id.clone());
-            if now != this.now {
+            let p = pb.read(cx);
+            let now = p.now.as_ref().map(|s| s.video_id.clone());
+            let playing = p.playing;
+            if now != this.now || playing != this.playing {
                 this.now = now;
+                this.playing = playing;
                 cx.notify();
             }
         })
@@ -288,6 +292,7 @@ impl DetailPage {
             more_failed: false,
             shelf_scroll: Vec::new(),
             now: playback.read(cx).now.as_ref().map(|s| s.video_id.clone()),
+            playing: playback.read(cx).playing,
             shuffle: None,
             shuffle_open: false,
             queue: queue.clone(),
@@ -1712,6 +1717,10 @@ impl DetailPage {
         let description = a.description.clone();
         let songs = a.items.clone();
         let partial = a.continuation.is_some();
+        let from_here = self.shuffle.is_some();
+        let active_playing = from_here && self.playing;
+        let play_glyph = if active_playing { "PauseIcon" } else { "PlayIcon" };
+        let play_label = t(if active_playing { "player.pause" } else { "player.play" });
         let controls = div()
             .flex()
             .flex_wrap()
@@ -1719,9 +1728,15 @@ impl DetailPage {
             .gap_3()
             .child(
                 // The web writes foreground on primary, dark on red in light themes: the theme's pair reads.
-                solid("play", "PlayIcon", t("player.play"), primary, on_primary, 24., cx)
-                    .disabled(none)
-                    .on_click(cx.listener(|this, _, _, cx| this.play(None, false, None, cx))),
+                solid("play", play_glyph, play_label, primary, on_primary, 24., cx)
+                    .disabled(none && !from_here)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if from_here {
+                            nav::run(cx, |st| Box::pin(async move { st.resume_or_toggle().await }));
+                        } else {
+                            this.play(None, false, None, cx);
+                        }
+                    })),
             )
             .child(shuffle_control(
                 self.queue_source(),
@@ -1962,18 +1977,33 @@ impl DetailPage {
         let partial = p.continuation.is_some();
         // Walking the rest in for a sorted play, or waiting on YouTube's sort.
         let preparing = self.pending.is_some() || self.resorting;
-        let play_off = none || preparing;
-        let label = t(if preparing { "common.sorting" } else { "player.play" });
+        let from_here = self.shuffle.is_some();
+        let active_playing = from_here && self.playing;
+        let play_off = !from_here && (none || preparing);
+        let play_glyph = if active_playing { "PauseIcon" } else { "PlayIcon" };
+        let label = t(if active_playing {
+            "player.pause"
+        } else if !from_here && preparing {
+            "common.sorting"
+        } else {
+            "player.play"
+        });
         let controls = div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap_3()
             .child(
-                solid("play", "PlayIcon", label, primary, on_primary, 24., cx)
+                solid("play", play_glyph, label, primary, on_primary, 24., cx)
                     .disabled(play_off)
                     .when(play_off, |b| b.cursor_default())
-                    .on_click(cx.listener(|this, _, _, cx| this.play(None, false, None, cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if from_here {
+                            nav::run(cx, |st| Box::pin(async move { st.resume_or_toggle().await }));
+                        } else {
+                            this.play(None, false, None, cx);
+                        }
+                    })),
             )
             .child(shuffle_control(
                 self.queue_source(),
@@ -3687,7 +3717,10 @@ pub(super) fn play_source(
 /// The mode the queue plays `source` in, or none when it plays another page, or autoplay has moved
 /// past this page's end (`shuffleModeFor` and `playingFrom` in `player.svelte.ts`).
 fn shuffle_now(queue: &Queue, source: Option<&str>) -> Option<Shuffle> {
-    if queue.source_id.as_deref() != Some(source?) {
+    fn bare(id: &str) -> &str {
+        id.strip_prefix("VL").unwrap_or(id)
+    }
+    if source.is_none() || queue.source_id.as_deref().map(bare) != source.map(bare) {
         return None;
     }
     // The first row autoplay added ends this page: the queue still names it, but plays another.
@@ -4102,6 +4135,15 @@ mod tests {
         assert!(!shuffle_offer(Some(ON_REPEAT_ID)));
         assert!(!shuffle_offer(None));
         assert!(!shuffle_offer(Some("VLRDCLAK5uy_mix")));
+    }
+
+    #[test]
+    fn shuffle_now_matches_vl_prefix_and_stops_on_autoplay() {
+        let q = queue(Some("PL123"), false, false, vec![row("a", false), row("b", true)]);
+        assert_eq!(shuffle_now(&q, Some("VLPL123")), Some(Shuffle::Off));
+        assert_eq!(shuffle_now(&q, Some("PL123")), Some(Shuffle::Off));
+        assert_eq!(shuffle_now(&q, Some("PL999")), None);
+        assert_eq!(shuffle_now(&at(q, 1), Some("VLPL123")), None);
     }
 
     #[test]

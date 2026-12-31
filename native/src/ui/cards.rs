@@ -800,7 +800,7 @@ fn list_face(
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         if !hover::held(cx, &card) {
-                            play_item(&it, false, Some(card.clone()), cx)
+                            toggle_or_play(&it, Some(card.clone()), cx)
                         }
                     }),
             )
@@ -810,7 +810,9 @@ fn list_face(
                 Some(since) => {
                     motion::loader(since, 20., gpui::white(), motion::still(cx)).into_any_element()
                 }
-                None => icon("PlayIcon").size(px(18.)).text_color(gpui::white()).into_any_element(),
+                None => {
+                    icon(play_icon(item)).size(px(18.)).text_color(gpui::white()).into_any_element()
+                }
             };
             d.child(
                 div().absolute().inset_0().rounded(radius).bg(gpui::black().opacity(0.45 * look.t)),
@@ -1090,6 +1092,7 @@ pub struct Now {
     pub song: Option<String>,
     pub album: Option<String>,
     pub from: Option<String>,
+    pub playing: bool,
 }
 
 /// Keeps what plays for the cards, and redraws every window when it changed: a song change, or a
@@ -1111,6 +1114,29 @@ pub(super) fn playing(item: &BrowseItem) -> bool {
         "playlist" => now.from.as_deref().is_some_and(|f| bare(f) == bare(&item.id)),
         _ => false,
     })
+}
+
+/// Whether a playlist or album is actively playing (not paused).
+pub(super) fn is_playing(item: &BrowseItem) -> bool {
+    matches!(item.kind, "playlist" | "album") && playing(item) && NOW.with_borrow(|now| now.playing)
+}
+
+/// Toggle playback when a card's active playlist or album is clicked; otherwise play it.
+pub(super) fn toggle_or_play(item: &BrowseItem, card: Option<ElementId>, cx: &mut App) {
+    if matches!(item.kind, "playlist" | "album") && playing(item) {
+        nav::run(cx, |st| Box::pin(async move { st.resume_or_toggle().await }));
+        return;
+    }
+    play_item(item, false, card, cx);
+}
+
+/// The play or pause glyph for a playlist or album button.
+pub(super) fn play_icon(item: &BrowseItem) -> &'static str {
+    if is_playing(item) {
+        "PauseIcon"
+    } else {
+        "PlayIcon"
+    }
 }
 
 /// The shade a lit card's picture takes, `t` of the way in.
@@ -1848,7 +1874,7 @@ fn play_spot(item: &BrowseItem, id: &ElementId, live: bool, look: Look, cx: &App
                 cx.stop_propagation();
                 // Already starting (the web disables the button meanwhile).
                 if !hover::held(cx, &card) {
-                    play_item(&it, false, Some(card.clone()), cx)
+                    toggle_or_play(&it, Some(card.clone()), cx)
                 }
             })
             .into_any_element();
@@ -1876,7 +1902,9 @@ fn play_spot(item: &BrowseItem, id: &ElementId, live: bool, look: Look, cx: &App
                 Some(since) => {
                     motion::loader(since, 24., on_primary, motion::still(cx)).into_any_element()
                 }
-                None => icon("PlayIcon").size(px(16.)).text_color(on_primary).into_any_element(),
+                None => {
+                    icon(play_icon(item)).size(px(16.)).text_color(on_primary).into_any_element()
+                }
             }),
         look.play,
     )
@@ -2657,5 +2685,37 @@ mod tests {
             ..item("song")
         });
         assert_eq!((s.artist_id.as_deref(), s.album_id.as_deref()), (Some("UCa"), Some("MPRE")));
+    }
+
+    #[test]
+    fn play_icon_switches_to_pause_only_for_playing_playlist_or_album() {
+        let playlist = BrowseItem { id: "VLPL123".into(), ..item("playlist") };
+        let other_playlist = BrowseItem { id: "PL999".into(), ..item("playlist") };
+        let album = BrowseItem { id: "MPRE1".into(), ..item("album") };
+        let song = BrowseItem { id: "vid1".into(), ..item("song") };
+
+        NOW.set(Now {
+            song: Some("vid1".into()),
+            album: Some("MPRE1".into()),
+            from: Some("PL123".into()),
+            playing: true,
+        });
+        assert_eq!(play_icon(&playlist), "PauseIcon");
+        assert_eq!(play_icon(&album), "PauseIcon");
+        assert_eq!(play_icon(&other_playlist), "PlayIcon");
+        assert_eq!(play_icon(&song), "PlayIcon");
+
+        NOW.set(Now {
+            song: Some("vid1".into()),
+            album: Some("MPRE1".into()),
+            from: Some("PL123".into()),
+            playing: false,
+        });
+        assert_eq!(play_icon(&playlist), "PlayIcon");
+        assert_eq!(play_icon(&album), "PlayIcon");
+        assert!(playing(&playlist) && playing(&album));
+
+        NOW.set(Now::default());
+        assert_eq!(play_icon(&playlist), "PlayIcon");
     }
 }

@@ -512,7 +512,7 @@ fn face(
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         if !hover::held(cx, &card) {
-                            cards::play_item(&it, false, Some(card.clone()), cx)
+                            cards::toggle_or_play(&it, Some(card.clone()), cx)
                         }
                     }),
             )
@@ -522,7 +522,10 @@ fn face(
                 Some(since) => {
                     motion::loader(since, 24., gpui::white(), motion::still(cx)).into_any_element()
                 }
-                None => icon("PlayIcon").size(px(20.)).text_color(gpui::white()).into_any_element(),
+                None => icon(cards::play_icon(item))
+                    .size(px(20.))
+                    .text_color(gpui::white())
+                    .into_any_element(),
             };
             d.child(
                 div()
