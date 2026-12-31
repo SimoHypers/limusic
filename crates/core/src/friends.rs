@@ -84,7 +84,8 @@ pub(crate) fn restored(row: &str, here: Option<&str>) -> Option<String> {
     let theirs = read(row)?;
     // One that signs in to nothing never takes the place of ours. The same one is ours as it was
     // then, and its recovery code may have been replaced since.
-    if here.and_then(read).is_some_and(|h| theirs.key.is_empty() || h.key == theirs.key) {
+    let ours = here.and_then(read).filter(|h| !h.key.is_empty());
+    if ours.is_some_and(|h| theirs.key.is_empty() || h.key == theirs.key) {
         return None;
     }
     // Without the code there is no other key to be had.
@@ -485,6 +486,12 @@ impl FriendsSession {
 
     pub fn signed_in(&self) -> bool {
         self.lock().account.is_some()
+    }
+
+    /// A profile, or what is left of one the server signed out: the way back into it.
+    pub fn has_profile(&self) -> bool {
+        let i = self.lock();
+        i.account.is_some() || i.back.is_some()
     }
 
     pub fn recovery(&self) -> Option<String> {

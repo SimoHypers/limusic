@@ -388,9 +388,7 @@ impl Settings {
             lines.push(line(t("settings.data.auto_backup_pending"), muted));
         }
         let retained = status.retained_backups.to_string();
-        // Signed out by the server, the recovery code is still here, and in the file.
-        let friends = &self.state.friends;
-        let friends = friends.signed_in() || friends.recovery().is_some();
+        let friends = self.state.friends.has_profile();
         div()
             .mt_3()
             .flex()

@@ -201,7 +201,7 @@ impl BackupDialog {
     /// Everything the file or this install has, less credentials, which are only ever opted into,
     /// and a file's Friends profile where there is one here already: that key may be the only one.
     fn show(&mut self, m: Manifest, path: Option<PathBuf>, cx: &mut Context<Self>) {
-        let keep = self.mode == Mode::Restore && nav::state(cx).friends.signed_in();
+        let keep = self.mode == Mode::Restore && nav::state(cx).friends.has_profile();
         self.picked = KINDS
             .into_iter()
             .filter(|k| m.present.contains(k) && *k != "credentials" && !(keep && *k == "friends"))
@@ -756,7 +756,7 @@ impl Render for BackupDialog {
             // An export has nothing to say about Friends to someone without a profile.
             let friends = match &self.manifest {
                 Some(m) => m.present.contains(&"friends"),
-                None => nav::state(cx).friends.signed_in(),
+                None => nav::state(cx).friends.has_profile(),
             };
             let cards: Vec<AnyElement> = KINDS[..5]
                 .iter()
