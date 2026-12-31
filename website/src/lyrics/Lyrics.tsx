@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   ArrowLeft01Icon,
   ArrowUpRight01Icon,
+  Mic01Icon,
   MusicNote01Icon,
+  PencilEdit02Icon,
   Refresh01Icon,
   Search01Icon,
   TouchInteraction01Icon,
@@ -13,7 +15,7 @@ import {
 import DriftWall, { type Tile } from '@/components/DriftWall'
 import { Big, Button, Dot, Footer, Nav, Rise } from '@/components/Site'
 import { useSeen } from '@/lib/seen'
-import { HANDLE, songsOf, useApi, type Entry, type Period, type Profile, type Work } from './api'
+import { HANDLE, songsOf, useApi, type Entry, type Period, type Profile, type Song, type Work } from './api'
 
 const count = (n: number, one: string, many: string) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`
 const ordinal = (n: number) => {
@@ -24,12 +26,14 @@ const month = (unix: number) =>
   new Date(unix * 1000).toLocaleDateString('en', { month: 'long', year: 'numeric' })
 const day = (unix: number) => new Date(unix * 1000).toLocaleDateString('en', { month: 'short', day: 'numeric' })
 
-/* A headline word. `glue` sits it against the word before (punctuation), `href` makes it a link. */
-type Word = { text: string; href?: string; glue?: boolean; tone?: string }
+/* A headline word. `glue` sits it against the word before (punctuation), `href` makes it a link,
+   `dot` is the headline's full stop. */
+type Word = { text: string; href?: string; glue?: boolean; tone?: string; dot?: boolean }
 
 const words = (s: string): Word[] => s.split(' ').map(text => ({ text }))
 /* For an empty board, or a server that didn't answer. */
-const SLOGAN = 'Synced by the people who listen.'
+const SLOGAN = 'Synced by the people who listen'
+const DOT: Word = { text: '.', glue: true, dot: true }
 
 /* First, second and third in the headline: the two greens of the slice, then the page's own pale. */
 const TONES = ['var(--color-lime)', 'var(--color-pale)', 'var(--color-pulp)']
@@ -44,7 +48,7 @@ function credit(entries: Entry[]): Word[] {
     if (p.type === 'element') out.push({ text: p.value, href: `?u=${encodeURIComponent(p.value)}`, tone: TONES[n++] })
     else for (const tok of p.value.split(/(,)|\s+/).filter(Boolean)) out.push({ text: tok, glue: tok === ',' })
   }
-  out.push({ text: '.', glue: true, tone: 'var(--pop)' })
+  out.push(DOT)
   return out
 }
 
@@ -54,6 +58,7 @@ function credit(entries: Entry[]): Word[] {
    its pace instead of pausing for the network. */
 function SweepWord({ word, at, d, born }: { word: Word; at: number; d: number; born: number }) {
   const [inserted] = useState(() => performance.now())
+  if (word.dot) return <Dot glide="sans" />
   const style = {
     '--t': `${Math.max(0, at - (inserted - born))}ms`,
     '--d': `${d}ms`,
@@ -201,44 +206,92 @@ const Points = ({ n }: { n: number }) => (
   </span>
 )
 
-/* First, second and third: how tall the step is and its colour. */
-const STEP = [
-  'bg-lime h-44 sm:h-72 lg:h-80',
-  'bg-pale h-32 sm:h-52 lg:h-60',
-  'bg-pulp h-24 sm:h-36 lg:h-44',
-]
+/* How many covers a card shows: eight on the first, six on the others. */
+const SHELF = [8, 6, 6]
 
-/* The top three on steps, first in the middle. A place nobody holds yet stays open and points at how
-   to take it. */
-function Podium({ entries }: { entries: Entry[] }) {
+/* The top three, each on a card of the songs they worked on. A place nobody holds yet stays open and
+   points at how to take it. Fewer songs than places go round again. `songs` is null until they are
+   read. */
+function Podium({ entries, songs }: { entries: Entry[]; songs: Song[] | null }) {
   return (
-    <ol className="grid grid-cols-3 items-end">
-      {[0, 1, 2].map(i => {
+    <ol className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-[1.3fr_1fr_1fr]">
+      {SHELF.map((n, i) => {
         const e = entries[i]
-        return (
-          <li key={i} className={`min-w-0 ${['order-2', 'order-1', 'order-3'][i]}`}>
-            <a
-              href={e ? `?u=${encodeURIComponent(e.handle)}` : '#sync'}
-              className="group block outline-offset-[-3px]"
-            >
-              <span className="flex flex-col items-start gap-3 px-2 pb-5 sm:flex-row sm:items-center sm:gap-5 sm:px-5 sm:pb-7">
-                {e ? (
-                  <Avatar url={e.avatar_url} handle={e.handle} px={96} className="size-14 text-2xl sm:size-20 sm:text-4xl" />
-                ) : (
-                  <span className="flex size-14 shrink-0 items-center justify-center rounded-full border-2 border-dashed border-line sm:size-20">
-                    <HugeiconsIcon icon={UserAdd01Icon} size={26} strokeWidth={1.8} />
-                  </span>
-                )}
-                <span className="w-full min-w-0">
-                  <span className="block truncate font-semibold decoration-pop decoration-2 underline-offset-4 group-hover:underline sm:text-2xl">
-                    {e ? e.handle : 'Still open'}
-                  </span>
-                  {e && <Points n={e.score} />}
+        const lead = i === 0
+        if (!e)
+          return (
+            <li key={i}>
+              <a
+                href="#sync"
+                className="flex h-full min-h-64 flex-col items-center justify-center gap-4 rounded-3xl border-2 border-dashed border-line p-5 text-center text-dim transition-colors hover:border-pop hover:text-text"
+              >
+                <HugeiconsIcon icon={UserAdd01Icon} size={34} strokeWidth={1.8} />
+                <span>
+                  <span className="block text-xl font-semibold text-text">{ordinal(i + 1)} is still open</span>
+                  Take it
                 </span>
+              </a>
+            </li>
+          )
+        const covers = (songs ?? []).filter(s => s.handle === e.handle).flatMap(s => coverOf(s.video_id) ?? [])
+        return (
+          <li key={e.handle} className={lead ? 'max-lg:col-span-2' : ''}>
+            <a
+              href={`?u=${encodeURIComponent(e.handle)}`}
+              className={`field ${lead ? 'crimson' : 'plum'} group flex h-full flex-col overflow-clip rounded-3xl`}
+            >
+              <span
+                aria-hidden
+                className={`grid shrink-0 grid-rows-2 overflow-clip lg:h-64 ${
+                  lead ? 'h-44 grid-cols-4 sm:h-80 md:h-56 md:max-lg:grid-cols-8 md:max-lg:grid-rows-1' : 'h-28 grid-cols-3 sm:h-52'
+                }`}
+              >
+                {Array.from({ length: n }, (_, c) => (
+                  <span key={c} className="overflow-hidden bg-text/8">
+                    {covers.length > 0 && (
+                      <img
+                        src={covers[c % covers.length]}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        className="size-full object-cover transition-[scale] duration-[1200ms] ease-out group-hover:scale-110"
+                      />
+                    )}
+                  </span>
+                ))}
               </span>
-              <span aria-hidden className={`block overflow-clip text-ink ${STEP[i]}`}>
-                <span className="display block pt-[0.08em] pl-[0.06em] text-[clamp(7rem,27vw,26rem)] leading-[0.82] transition-[translate] duration-500 ease-out group-hover:-translate-y-[4%]">
-                  {e?.rank ?? i + 1}
+              <span className={`relative flex flex-1 flex-col ${lead ? 'px-5 pb-6 sm:px-8 sm:pb-8' : 'px-4 pb-5 sm:px-6 sm:pb-7'}`}>
+                <span className="flex items-end justify-between">
+                  <Avatar
+                    url={e.avatar_url}
+                    handle={e.handle}
+                    px={112}
+                    className={`shadow-[0_0_0_6px_var(--ground)] ${
+                      lead ? '-mt-10 size-22 text-4xl sm:-mt-12 sm:size-28 sm:text-6xl' : '-mt-7 size-14 text-2xl sm:-mt-10 sm:size-22 sm:text-5xl'
+                    }`}
+                  />
+                  <span className={`display text-pop ${lead ? 'text-5xl sm:text-7xl' : 'text-3xl sm:text-5xl'}`}>{ordinal(e.rank)}</span>
+                </span>
+                <span
+                  className={`display mt-5 block truncate pb-[0.14em] decoration-pop decoration-[0.06em] underline-offset-[0.1em] group-hover:underline ${
+                    lead ? 'text-[clamp(2.25rem,4vw,3.75rem)]' : 'text-[clamp(1.5rem,2.8vw,2.5rem)]'
+                  }`}
+                >
+                  {e.handle}
+                </span>
+                <span className="mt-auto flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-3 sm:text-lg">
+                  <Points n={e.score} />
+                  {e.songs > 0 && (
+                    <span className="flex items-center gap-1.5 text-dim">
+                      <HugeiconsIcon icon={MusicNote01Icon} size={18} strokeWidth={2} />
+                      {count(e.songs, 'song', 'songs')}
+                    </span>
+                  )}
+                  {e.edits > 0 && (
+                    <span className="flex items-center gap-1.5 text-dim">
+                      <HugeiconsIcon icon={PencilEdit02Icon} size={18} strokeWidth={2} />
+                      {count(e.edits, 'edit', 'edits')}
+                    </span>
+                  )}
                 </span>
               </span>
             </a>
@@ -406,24 +459,32 @@ function Board() {
   if (!top && period === 'all' && load.state === 'ok') setTop(load.data.entries)
   const waiting = !top && period === 'all' && load.state === 'loading'
   const line = useMemo(
-    () => (top?.length ? credit(top) : words(waiting ? 'Synced by' : SLOGAN)),
+    () => (top?.length ? credit(top) : waiting ? words('Synced by') : [...words(SLOGAN), DOT]),
     [top, waiting],
   )
-  const [tiles, setTiles] = useState<Tile[] | null>(null)
+  // The songs of everybody the page shows covers of: the wall's five and whoever is on the podium.
+  // Each is read once, however often the period changes.
+  const [songs, setSongs] = useState<Song[] | null>(null)
+  const asked = useRef(new Set<string>())
+  const podium = load.state === 'ok' ? load.data.entries.slice(0, 3) : []
+  const want = [...(top ?? []).slice(0, 5), ...podium].map(e => e.handle).join(' ')
   useEffect(() => {
-    if (!top) return
-    const ctl = new AbortController()
-    songsOf(top.slice(0, 5).map(e => e.handle), ctl.signal).then(songs => {
-      if (ctl.signal.aborted) return
-      const out: Tile[] = []
-      for (const s of songs) {
-        const image = coverOf(s.video_id)
-        if (image) out.push({ image, href: `?u=${encodeURIComponent(s.handle)}`, label: `Synced by ${s.handle}` })
-      }
-      setTiles(out.slice(0, 40))
-    })
-    return () => ctl.abort()
-  }, [top])
+    const fresh = [...new Set(want.split(' '))].filter(h => h && !asked.current.has(h))
+    if (!fresh.length) return
+    for (const h of fresh) asked.current.add(h)
+    songsOf(fresh).then(more => setSongs(had => [...(had ?? []), ...more]))
+  }, [want])
+  const tiles = useMemo(() => {
+    if (!top || !songs) return null
+    const wall = new Set(top.slice(0, 5).map(e => e.handle))
+    const out: Tile[] = []
+    for (const s of songs) {
+      const image = coverOf(s.video_id)
+      if (image && wall.has(s.handle))
+        out.push({ image, href: `?u=${encodeURIComponent(s.handle)}`, label: `Synced by ${s.handle}` })
+    }
+    return out.slice(0, 40)
+  }, [top, songs])
 
   return (
     <>
@@ -436,6 +497,7 @@ function Board() {
           gets approved, and every vote it earns, counts here.
         </p>
         <Button href="#sync" className="mt-8">
+          <HugeiconsIcon icon={Mic01Icon} size={22} strokeWidth={2.2} />
           Get on the board
         </Button>
       </Hero>
@@ -504,9 +566,9 @@ function Board() {
             </p>
           ) : (
             <>
-              <Podium entries={load.data.entries} />
+              <Podium entries={load.data.entries} songs={songs} />
               {load.data.entries.length > 3 && (
-                <ol>
+                <ol className="mt-6 lg:mt-10">
                   {load.data.entries.slice(3, shown).map(e => (
                     <Row key={e.handle} e={e} />
                   ))}
@@ -690,7 +752,7 @@ function ProfilePage({ handle }: { handle: string }) {
             <Avatar url={found.avatar_url} handle={found.handle} className="size-24 text-5xl sm:size-32 sm:text-7xl" px={128} />
             <h1 className="display mt-7 text-[clamp(3rem,6.8vw,7.5rem)] [overflow-wrap:anywhere]">
               {found.handle}
-              <Dot />
+              <Dot glide="sans" />
             </h1>
           </header>
           <Summary p={found} />

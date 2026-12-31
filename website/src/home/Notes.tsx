@@ -1,8 +1,11 @@
+import { HugeiconsIcon } from '@hugeicons/react'
+import { ComputerIcon, LibraryIcon, Link04Icon, VolumeHighIcon } from '@hugeicons/core-free-icons'
 import { Big, Rise } from '@/components/Site'
 import { WEBLATE_URL } from '@/lib/links'
 
-const NOTES: { title: string; lines: string[] }[] = [
+const NOTES: { icon: typeof LibraryIcon; title: string; lines: string[] }[] = [
   {
+    icon: VolumeHighIcon,
     title: 'Sound',
     lines: [
       'No ad breaks: the audio stream plays directly',
@@ -14,6 +17,7 @@ const NOTES: { title: string; lines: string[] }[] = [
     ],
   },
   {
+    icon: LibraryIcon,
     title: 'Library',
     lines: [
       'Playlists, likes, albums, uploads and history, written back to YouTube Music',
@@ -25,6 +29,7 @@ const NOTES: { title: string; lines: string[] }[] = [
     ],
   },
   {
+    icon: ComputerIcon,
     title: 'Desktop',
     lines: [
       'Media keys and now playing on every system',
@@ -35,6 +40,7 @@ const NOTES: { title: string; lines: string[] }[] = [
     ],
   },
   {
+    icon: Link04Icon,
     title: 'Connected',
     lines: [
       'Last.fm and ListenBrainz scrobbling',
@@ -60,7 +66,10 @@ export default function Notes() {
         <div className="mt-20 grid gap-x-10 gap-y-14 sm:grid-cols-2 lg:mt-28 lg:grid-cols-4">
           {NOTES.map((n, i) => (
             <Rise key={n.title} at={i * 80}>
-              <h3 className="display text-4xl text-pop">{n.title}</h3>
+              <h3 className="display flex items-center gap-3 text-4xl text-pop">
+                <HugeiconsIcon icon={n.icon} size={32} strokeWidth={2} />
+                {n.title}
+              </h3>
               <ul className="mt-5 text-lg leading-snug">
                 {n.lines.map(l => (
                   <li key={l} className="border-t border-line py-3">

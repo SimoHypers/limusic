@@ -39,7 +39,7 @@ export default function Colors() {
     <section
       ref={ref}
       className="field pulp py-24 transition-colors duration-700 ease-out lg:py-36"
-      style={{ '--ground': look.page, '--text': look.ink, '--dim': look.ink, '--pop': look.ink } as CSSProperties}
+      style={{ '--ground': look.page, '--text': look.ink, '--dim': look.ink, '--pop': look.ink, '--on-pop': look.page } as CSSProperties}
     >
       <div className="wrap">
         <div className="grid items-end gap-x-16 gap-y-8 lg:grid-cols-[minmax(0,1fr)_24rem]">

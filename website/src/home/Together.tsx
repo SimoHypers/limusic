@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
-import { NextIcon, PauseIcon, PlayIcon, PreviousIcon } from '@hugeicons/core-free-icons'
+import { NextIcon, PauseIcon, PlayIcon, PreviousIcon, UserMultipleIcon } from '@hugeicons/core-free-icons'
 import { Big, Rise } from '@/components/Site'
 import { still, useOnScreen } from '@/lib/seen'
 import slowBurn from '@/assets/cover-golden-hour.webp'
@@ -119,14 +119,17 @@ export default function Together() {
     <section className="field lime overflow-clip py-24 lg:py-36">
       <div className="wrap grid items-center gap-x-16 gap-y-14 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)]">
         <div>
-          <Big lines={['Press play', 'with friends']} className="text-[clamp(3rem,8.2vw,8.25rem)]" />
+          <Big lines={['Press play', 'with friends']} className="text-[clamp(3rem,7.4vw,7rem)]" />
           <Rise className="mt-8 max-w-[34rem] text-xl leading-relaxed text-dim">
             <p>
               Start a Listen Together room and send the link. Every play, skip and queue change lands for everyone at
               the same moment, on computers and on phones. Each of you streams your own audio, so it sounds as good as
               it does alone.
             </p>
-            <h3 className="mt-10 text-2xl font-semibold text-text">Or keep them around</h3>
+            <h3 className="mt-10 flex items-center gap-3 text-2xl font-semibold text-text">
+              <HugeiconsIcon icon={UserMultipleIcon} size={26} strokeWidth={2} className="shrink-0" />
+              Or keep them around
+            </h3>
             <p className="mt-2">
               Add friends to see what they have on, send them a song, and listen along with one click. It is optional,
               and you choose who sees what you play.

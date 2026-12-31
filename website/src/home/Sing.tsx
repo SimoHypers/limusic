@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
-import { ArrowRight01Icon, PauseIcon, PlayIcon } from '@hugeicons/core-free-icons'
+import { ArrowRight01Icon, PauseIcon, PlayIcon, Search01Icon, Timer02Icon, TranslateIcon } from '@hugeicons/core-free-icons'
 import { Big, Rise } from '@/components/Site'
 import { still, useOnScreen } from '@/lib/seen'
 
@@ -117,14 +117,18 @@ export default function Sing({ under }: { under: boolean }) {
           <Stage tongue={tongue} />
           <div className="space-y-10 text-lg leading-relaxed text-dim lg:pt-[7.2rem]">
             <Rise>
-              <h3 className="text-2xl font-semibold text-white">It keeps time</h3>
+              <h3 className="flex items-center gap-3 text-2xl font-semibold text-white">
+                <HugeiconsIcon icon={Timer02Icon} size={26} strokeWidth={2} className="shrink-0 text-lime" />
+                It keeps time
+              </h3>
               <p className="mt-2">
                 Each word lights up as it is sung, where the source has the timing. Click a line to jump to it, here
                 and in the app.
               </p>
             </Rise>
             <Rise>
-              <h3 className="text-2xl font-semibold text-white" id="tongue">
+              <h3 className="flex items-center gap-3 text-2xl font-semibold text-white" id="tongue">
+                <HugeiconsIcon icon={TranslateIcon} size={26} strokeWidth={2} className="shrink-0 text-lime" />
                 It translates
               </h3>
               <div className="mt-3 flex flex-wrap gap-2" role="group" aria-labelledby="tongue">
@@ -145,7 +149,10 @@ export default function Sing({ under }: { under: boolean }) {
               </div>
             </Rise>
             <Rise>
-              <h3 className="text-2xl font-semibold text-white">It rarely comes up empty</h3>
+              <h3 className="flex items-center gap-3 text-2xl font-semibold text-white">
+                <HugeiconsIcon icon={Search01Icon} size={26} strokeWidth={2} className="shrink-0 text-lime" />
+                It rarely comes up empty
+              </h3>
               <p className="mt-2">
                 Nine sources are asked in order, and matched by the song’s exact length. The first is Limusic Lyrics,
                 synced by the people who listen.

@@ -1,6 +1,5 @@
-import { HugeiconsIcon } from '@hugeicons/react'
-import { DiscordIcon } from '@hugeicons/core-free-icons'
 import { Big, Button, Footer, Nav, Rise } from '@/components/Site'
+import DiscordMark from '@/components/DiscordMark'
 import Slice from '@/components/Slice'
 import Android from '@/home/Android'
 import Colors from '@/home/Colors'
@@ -17,13 +16,13 @@ const LABEL: Record<OS, string> = { windows: 'Windows', mac: 'macOS', linux: 'Li
 
 function Community() {
   return (
-    <section className="field ink relative overflow-clip pt-[62vw] pb-10 sm:pt-24 lg:pt-36 lg:pb-16">
+    <section className="field crimson relative overflow-clip pt-[62vw] pb-20 sm:pt-24 lg:py-36">
       <div className="wrap relative z-10">
         <Big lines={['Come and', 'say hi']} />
         <Rise className="mt-8 max-w-lg sm:max-lg:max-w-[50%] text-xl leading-relaxed text-dim">
           <p>Get help, share ideas, and hear about new versions and betas before anyone else.</p>
           <Button href={DISCORD_URL} external className="mt-8">
-            <HugeiconsIcon icon={DiscordIcon} size={24} strokeWidth={2} />
+            <DiscordMark size={26} />
             Join the Discord
           </Button>
         </Rise>

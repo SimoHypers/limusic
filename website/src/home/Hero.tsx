@@ -36,7 +36,7 @@ export default function Hero({ href, label, note, android }: { href: string; lab
         </div>
 
         <div className={android ? 'relative mt-28' : 'relative mt-24 mb-[calc(var(--over)*-1)] sm:mt-14'}>
-          <div className="unsleeve absolute right-[-26%] bottom-full mb-[-46vw] w-[72vw] sm:right-[-12%] sm:mb-[-21vw] sm:w-[44vw] lg:max-w-[46rem]">
+          <div className="unsleeve absolute right-[-26%] bottom-full mb-[-46vw] w-[72vw] sm:right-[-12%] sm:mb-[calc(min(23vw,17rem)-min(44vw,46rem))] sm:w-[min(44vw,46rem)]">
             <Slice className="w-full" />
           </div>
           {android ? (

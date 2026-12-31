@@ -1,14 +1,14 @@
 import { HugeiconsIcon } from '@hugeicons/react'
-import { AndroidIcon, GithubIcon } from '@hugeicons/core-free-icons'
+import { AndroidIcon, Car01Icon, DownloadCircle01Icon, GithubIcon, LaptopPhoneSyncIcon, PaintBoardIcon } from '@hugeicons/core-free-icons'
 import { Big, Button, Rise } from '@/components/Site'
 import { ANDROID_RELEASES_URL, ANDROID_REPO_URL, type RepoInfo } from '@/lib/github'
 import { PHONES } from './phones'
 
 const FEATURES = [
-  { title: 'Downloads', body: 'Tap a playlist or album and it is on the phone. Or keep the whole library downloaded as it grows, on Wi-Fi only if you like.' },
-  { title: 'Play anywhere', body: 'Link the phone to Limusic on your computer, control either one from the other and move the music between them.' },
-  { title: 'Three player styles', body: 'Classic, Material 3 Expressive or Immersive, all tinted by the cover that is playing.' },
-  { title: 'In the car', body: 'Android Auto, lock screen and notification controls, and playback that keeps going in the background.' },
+  { icon: DownloadCircle01Icon, title: 'Downloads', body: 'Tap a playlist or album and it is on the phone. Or keep the whole library downloaded as it grows, on Wi-Fi only if you like.' },
+  { icon: LaptopPhoneSyncIcon, title: 'Play anywhere', body: 'Link the phone to Limusic on your computer, control either one from the other and move the music between them.' },
+  { icon: PaintBoardIcon, title: 'Three player styles', body: 'Classic, Material 3 Expressive or Immersive, all tinted by the cover that is playing.' },
+  { icon: Car01Icon, title: 'In the car', body: 'Android Auto, lock screen and notification controls, and playback that keeps going in the background.' },
 ]
 
 /* `lead` is on a phone, right under the hero that already shows the three screens. */
@@ -26,7 +26,10 @@ export default function Android({ info, lead }: { info: RepoInfo; lead: boolean 
             <dl className="mt-10 grid gap-x-10 gap-y-7 sm:grid-cols-2">
               {FEATURES.map(f => (
                 <div key={f.title}>
-                  <dt className="text-xl font-semibold">{f.title}</dt>
+                  <dt className="flex items-center gap-2.5 text-xl font-semibold">
+                    <HugeiconsIcon icon={f.icon} size={24} strokeWidth={2} className="shrink-0 text-pop" />
+                    {f.title}
+                  </dt>
                   <dd className="mt-1 leading-relaxed text-dim">{f.body}</dd>
                 </div>
               ))}

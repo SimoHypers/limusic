@@ -16,5 +16,7 @@ The project's banner grown into a site: full-width fields of one flat color, lar
 
 - A section is a `.field` with one of `.crimson`, `.ink`, `.lime` or `.pulp` (`src/index.css`). Everything on it uses the names those set (`text-text`, `text-dim`, `border-line`, `bg-pop`), so a part can move to another color as it is.
 - Headlines go through `Big` in `src/components/Site.tsx`, which also holds the bar, the footer and the buttons.
+- The headline's full stop travels (`src/components/Glide.tsx`): it leaves the headline, waits in the corner as the way back to the top, and ends in the footer's wordmark. A page's `h1` gets it through `Big` or `<Dot glide="sans" />`.
+- Icons are HugeIcons, outline. Only Discord has a mark of its own, the app's.
 - Motion is CSS and the browser's own animations, no library, and all of it stops under reduced motion.
 - The wall of covers on the lyrics page is ported from React Bits.

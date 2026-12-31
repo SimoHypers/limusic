@@ -55,6 +55,15 @@
   --pop: #8ae500;
   --on-pop: #16060c;
 }
+/* A card that stands out from the ink it lies on. */
+.plum {
+  --ground: #2b121c;
+  --text: #fff;
+  --dim: #d3bac2;
+  --line: rgb(255 255 255 / 0.16);
+  --pop: #8ae500;
+  --on-pop: #16060c;
+}
 .lime {
   --ground: #8ae500;
   --text: #16060c;

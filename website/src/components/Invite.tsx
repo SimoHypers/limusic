@@ -1,6 +1,8 @@
 // The page behind a link out of the app: a room (../listen) or a friend (../friend). It hands the
 // code on to `limusic://`, and shows it for whoever that did not open.
 import type { ReactNode } from 'react'
+import { HugeiconsIcon } from '@hugeicons/react'
+import { ArrowUpRight01Icon, Download04Icon } from '@hugeicons/core-free-icons'
 import { Big, Button, Copy, Footer, Nav } from './Site'
 import Slice from './Slice'
 
@@ -37,8 +39,12 @@ export default function Invite({
           <p className="mt-6 max-w-[30rem] text-xl leading-snug text-dim">{body}</p>
           {link && (
             <div className="mt-8 flex flex-wrap gap-3">
-              <Button href={link}>Open in Limusic</Button>
+              <Button href={link}>
+                Open in Limusic
+                <HugeiconsIcon icon={ArrowUpRight01Icon} size={22} strokeWidth={2.2} />
+              </Button>
               <Button href="../#download" kind="line">
+                <HugeiconsIcon icon={Download04Icon} size={22} strokeWidth={2.2} />
                 Get Limusic
               </Button>
             </div>
