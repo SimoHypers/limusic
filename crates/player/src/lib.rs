@@ -1867,7 +1867,14 @@ fn event_loop(mut ev: EventContext, deck: usize, decks: Arc<Decks>) {
                                 decks.preloaded.store(true, Ordering::Release);
                             }
                         }
-                        None
+                        // mpv only reports a property that changed, so a song exactly as long as
+                        // the one before it (or the same one again) never says its length, which
+                        // the app forgot when the queue moved on.
+                        (live() && !on_air)
+                            .then(|| decks.mpv(deck)?.get_property::<f64>("duration").ok())
+                            .flatten()
+                            .filter(|d| *d == duration)
+                            .map(PlayerEvent::Duration)
                     }
                     Event::EndFile(reason) => match reason as i32 {
                         // A manual change is under way and the app already moved on: advancing
