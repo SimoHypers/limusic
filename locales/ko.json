@@ -1357,8 +1357,6 @@
 			"join_requests": "참여 대기 목록",
 			"in_room": "참여 인원 ({count})",
 			"you": "(나)",
-			"connected": "연결됨",
-			"disconnected": "연결 끊김",
 			"make_host": "호스트로 지정",
 			"remove": "내보내기",
 			"suggestions": "추천",

@@ -798,8 +798,6 @@
 			"join_requests": "Заявки за присъединяване",
 			"in_room": "В стаята ({count})",
 			"you": "(вие)",
-			"connected": "Свързан",
-			"disconnected": "Прекъсната връзка",
 			"make_host": "Направи домакин",
 			"remove": "Премахни",
 			"suggestions": "Предложения",

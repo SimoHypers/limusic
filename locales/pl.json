@@ -1078,8 +1078,6 @@
 			"join_requests": "Prośby o dołączenie",
 			"in_room": "W pokoju ({count})",
 			"you": "(Ty)",
-			"connected": "Połączono",
-			"disconnected": "Rozłączono",
 			"make_host": "Uczyń gospodarzem",
 			"remove": "Usuń",
 			"suggestions": "Propozycje",

@@ -1321,8 +1321,6 @@
 			"join_requests": "Solicitudes de unión",
 			"in_room": "En la sala ({count})",
 			"you": "(tú)",
-			"connected": "Conectado",
-			"disconnected": "Desconectado",
 			"make_host": "Poner como anfitrión",
 			"remove": "Quitar",
 			"suggestions": "Sugerencias",

@@ -1321,8 +1321,6 @@
 			"join_requests": "Demandes d'accès",
 			"in_room": "Dans le salon ({count})",
 			"you": "(vous)",
-			"connected": "Connecté",
-			"disconnected": "Déconnecté",
 			"make_host": "Désigner hôte",
 			"remove": "Exclure",
 			"suggestions": "Suggestions",
