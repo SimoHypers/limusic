@@ -145,9 +145,11 @@ Discord.
 | Platform | File | Notes |
 |---|---|---|
 | Windows | `-setup.exe` | Self-updating |
+| Windows, portable | `-portable.zip` | No self-update. Unzip it anywhere and run `limusic-native.exe`: your data stays in that folder |
 | Linux | `.AppImage` | Self-updating. Needs glibc 2.39+ (Ubuntu 24.04+, Debian 13+, Fedora 40+), libmpv 2 and WebKitGTK 4.1 from your distribution; without libmpv it says which package to install |
 | Linux (Ubuntu/Debian) | `.deb` | No self-update. Needs Ubuntu 24.04+ / Debian 13+; apt pulls the rest in for you |
 | Linux (Fedora) | `.rpm` | No self-update. Needs Fedora 40+; dnf pulls the rest in for you |
+| Linux on ARM (64-bit) | `_aarch64.AppImage`, `_arm64.deb`, `.aarch64.rpm` | The same three, for a Raspberry Pi or an ARM laptop |
 | macOS 15+ (Apple Silicon) | `.dmg` | Self-updating. Unsigned, so the first launch needs `xattr -dr com.apple.quarantine /Applications/Limusic.app` |
 | macOS (Intel) | none | Build from source, see [native/README.md](native/README.md#macos-apple-silicon). Untested |
 

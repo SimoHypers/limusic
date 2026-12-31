@@ -998,8 +998,6 @@
 			"join_requests": "Запити на вхід",
 			"in_room": "У кімнаті ({count})",
 			"you": "(ви)",
-			"connected": "Підключено",
-			"disconnected": "Відключено",
 			"make_host": "Зробити організатором",
 			"remove": "Вилучити",
 			"suggestions": "Пропозиції",

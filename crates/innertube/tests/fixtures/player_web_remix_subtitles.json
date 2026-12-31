@@ -1,0 +1,134 @@
+{
+ "playabilityStatus": {
+  "status": "OK"
+ },
+ "captions": {
+  "playerCaptionsTracklistRenderer": {
+   "captionTracks": [
+    {
+     "baseUrl": "https://www.youtube.com/api/timedtext?v=OHAjc-ayhus&expire=0&ip=0.0.0.0&signature=X&lang=zh-Hans&name=Official",
+     "name": {
+      "runs": [
+       {
+        "text": "Chinese (Simplified) - Official"
+       }
+      ]
+     },
+     "vssId": ".zh-Hans.AAj-uoGhMZA",
+     "languageCode": "zh-Hans",
+     "isTranslatable": true,
+     "trackName": "Official"
+    },
+    {
+     "baseUrl": "https://www.youtube.com/api/timedtext?v=OHAjc-ayhus&expire=0&ip=0.0.0.0&signature=X&lang=zh-Hant&name=Official",
+     "name": {
+      "runs": [
+       {
+        "text": "Chinese (Traditional) - Official"
+       }
+      ]
+     },
+     "vssId": ".zh-Hant.AAj-uoGhMZA",
+     "languageCode": "zh-Hant",
+     "isTranslatable": true,
+     "trackName": "Official"
+    },
+    {
+     "baseUrl": "https://www.youtube.com/api/timedtext?v=OHAjc-ayhus&expire=0&ip=0.0.0.0&signature=X&lang=en&name=Official",
+     "name": {
+      "runs": [
+       {
+        "text": "English - Official"
+       }
+      ]
+     },
+     "vssId": ".en.AAj-uoGhMZA",
+     "languageCode": "en",
+     "isTranslatable": true,
+     "trackName": "Official"
+    },
+    {
+     "baseUrl": "https://www.youtube.com/api/timedtext?v=OHAjc-ayhus&expire=0&ip=0.0.0.0&signature=X&lang=ja&kind=asr",
+     "name": {
+      "runs": [
+       {
+        "text": "Japanese (auto-generated)"
+       }
+      ]
+     },
+     "vssId": "a.ja",
+     "languageCode": "ja",
+     "kind": "asr",
+     "isTranslatable": true,
+     "trackName": ""
+    },
+    {
+     "baseUrl": "https://www.youtube.com/api/timedtext?v=OHAjc-ayhus&expire=0&ip=0.0.0.0&signature=X&lang=ja&name=Official",
+     "name": {
+      "runs": [
+       {
+        "text": "Japanese - Official"
+       }
+      ]
+     },
+     "vssId": ".ja.AAj-uoGhMZA",
+     "languageCode": "ja",
+     "isTranslatable": true,
+     "trackName": "Official"
+    },
+    {
+     "baseUrl": "https://www.youtube.com/api/timedtext?v=OHAjc-ayhus&expire=0&ip=0.0.0.0&signature=X&lang=ko&name=Official",
+     "name": {
+      "runs": [
+       {
+        "text": "Korean - Official"
+       }
+      ]
+     },
+     "vssId": ".ko.AAj-uoGhMZA",
+     "languageCode": "ko",
+     "isTranslatable": true,
+     "trackName": "Official"
+    }
+   ],
+   "audioTracks": [
+    {
+     "captionTrackIndices": [
+      0,
+      1,
+      2,
+      4,
+      5,
+      3
+     ],
+     "defaultCaptionTrackIndex": 2,
+     "hasDefaultTrack": true,
+     "captionsInitialState": "CAPTIONS_INITIAL_STATE_ON_RECOMMENDED"
+    }
+   ],
+   "translationLanguages": [
+    {
+     "languageCode": "ab",
+     "languageName": {
+      "runs": [
+       {
+        "text": "Abkhazian"
+       }
+      ]
+     }
+    },
+    {
+     "languageCode": "aa",
+     "languageName": {
+      "runs": [
+       {
+        "text": "Afar"
+       }
+      ]
+     }
+    }
+   ],
+   "defaultAudioTrackIndex": 0
+  }
+ }
+}

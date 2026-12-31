@@ -1,0 +1,10 @@
+Limusic, portable
+
+Run limusic-native.exe. Everything Limusic keeps goes in the folder "data" beside
+this file: your settings, your library, your history and your sign-in. Move or copy
+the whole folder and it comes along. Don't give it to anyone while you are signed in.
+
+To update: quit Limusic, then unzip the new version over this folder. "data" stays.
+
+This file is what makes the copy portable. Without it, Limusic uses the same data as
+an installed one.

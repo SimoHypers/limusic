@@ -128,12 +128,17 @@ fn picks(hows: &[How], own: usize, items: usize, queries: usize, searchable: boo
 pub(super) enum Link {
     Yt(LinkTarget),
     Room(String),
+    /// The code of a friend's link.
+    Friend(String),
     Spotify(String, spotify::LinkKind),
 }
 
 pub(super) fn link_of(text: &str) -> Option<Link> {
     if invite::parse_link(text).is_some() {
         return Some(Link::Room(text.trim().to_owned()));
+    }
+    if let Some(code) = super::friends::add::code_in(text) {
+        return Some(Link::Friend(code));
     }
     if let Some((kind, _)) = spotify::parse_link(text) {
         return Some(Link::Spotify(text.trim().to_owned(), kind));
@@ -281,8 +286,9 @@ pub(super) fn launch(args: &[String]) -> Launch {
     }
     let rank = |link: &Link| match link {
         Link::Room(_) => 0,
-        Link::Spotify(..) => 1,
-        Link::Yt(_) => 2,
+        Link::Friend(_) => 1,
+        Link::Spotify(..) => 2,
+        Link::Yt(_) => 3,
     };
     match given.iter().filter_map(|a| Some((a, link_of(a)?))).min_by_key(|(_, link)| rank(link)) {
         Some((text, link)) => Launch::Open(text.to_string(), link),
@@ -296,6 +302,7 @@ pub(super) fn launch(args: &[String]) -> Launch {
 pub(super) fn open_link(link: Link, how: How, window: &mut Window, cx: &mut App) {
     let target = match link {
         Link::Room(text) => return together::open_invite(text, window, cx),
+        Link::Friend(code) => return super::friends::add::confirm(code, window, cx),
         Link::Spotify(text, _) => return super::import::open_link(text, how, window, cx),
         Link::Yt(target) => target,
     };
@@ -346,6 +353,7 @@ pub(super) fn open_song(
 fn link_kind(link: &Link) -> String {
     match link {
         Link::Room(_) => t("dialogs.link.room"),
+        Link::Friend(_) => t("dialogs.link.friend"),
         Link::Spotify(_, kind) => t(match kind {
             spotify::LinkKind::Track => "common.song_singular",
             spotify::LinkKind::Album => "common.album_singular",
@@ -982,6 +990,10 @@ mod tests {
         assert!(matches!(
             link_of("https://limusic.app/listen/#ABC123"),
             Some(super::Link::Room(_))
+        ));
+        assert!(matches!(
+            link_of("https://limusic.app/friend/#K7QM2XPT9A"),
+            Some(super::Link::Friend(_))
         ));
         assert!(matches!(link_of("youtu.be/dQw4w9WgXcQ"), Some(super::Link::Yt(_))));
         assert!(matches!(

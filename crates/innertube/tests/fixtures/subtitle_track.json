@@ -1,0 +1,284 @@
+{
+ "wireMagic": "pb3",
+ "events": [
+  {
+   "tStartMs": 11774,
+   "dDurationMs": 5539,
+   "segs": [
+    {
+     "utf8": "made up line 1\nmade up line 2"
+    }
+   ]
+  },
+  {
+   "tStartMs": 18258,
+   "dDurationMs": 6850,
+   "segs": [
+    {
+     "utf8": "made up line 3"
+    }
+   ]
+  },
+  {
+   "tStartMs": 29329,
+   "dDurationMs": 5673,
+   "segs": [
+    {
+     "utf8": "made up line 4\nmade up line 5"
+    }
+   ]
+  },
+  {
+   "tStartMs": 36000,
+   "dDurationMs": 3252,
+   "segs": [
+    {
+     "utf8": "made up line 6"
+    }
+   ]
+  },
+  {
+   "tStartMs": 40583,
+   "dDurationMs": 5883,
+   "segs": [
+    {
+     "utf8": "made up line 7\nmade up line 8"
+    }
+   ]
+  },
+  {
+   "tStartMs": 46466,
+   "dDurationMs": 5827,
+   "segs": [
+    {
+     "utf8": "made up line 9\nmade up line 10"
+    }
+   ]
+  },
+  {
+   "tStartMs": 53409,
+   "dDurationMs": 6363,
+   "segs": [
+    {
+     "utf8": "made up line 11\nmade up line 12"
+    }
+   ]
+  },
+  {
+   "tStartMs": 59772,
+   "dDurationMs": 5410,
+   "segs": [
+    {
+     "utf8": "made up line 13"
+    }
+   ]
+  },
+  {
+   "tStartMs": 65182,
+   "dDurationMs": 6304,
+   "segs": [
+    {
+     "utf8": "made up line 14\nmade up line 15"
+    }
+   ]
+  },
+  {
+   "tStartMs": 71486,
+   "dDurationMs": 4321,
+   "segs": [
+    {
+     "utf8": "made up line 16"
+    }
+   ]
+  },
+  {
+   "tStartMs": 76579,
+   "dDurationMs": 1812,
+   "segs": [
+    {
+     "utf8": "made up line 17"
+    }
+   ]
+  },
+  {
+   "tStartMs": 89309,
+   "dDurationMs": 6032,
+   "segs": [
+    {
+     "utf8": "made up line 18\nmade up line 19"
+    }
+   ]
+  },
+  {
+   "tStartMs": 96000,
+   "dDurationMs": 3745,
+   "segs": [
+    {
+     "utf8": "made up line 20"
+    }
+   ]
+  },
+  {
+   "tStartMs": 101043,
+   "dDurationMs": 5823,
+   "segs": [
+    {
+     "utf8": "made up line 21\nmade up line 22"
+    }
+   ]
+  },
+  {
+   "tStartMs": 108166,
+   "dDurationMs": 3039,
+   "segs": [
+    {
+     "utf8": "made up line 23"
+    }
+   ]
+  },
+  {
+   "tStartMs": 112446,
+   "dDurationMs": 5660,
+   "segs": [
+    {
+     "utf8": "made up line 24\nmade up line 25"
+    }
+   ]
+  },
+  {
+   "tStartMs": 118106,
+   "dDurationMs": 5567,
+   "segs": [
+    {
+     "utf8": "made up line 26\nmade up line 27"
+    }
+   ]
+  },
+  {
+   "tStartMs": 125181,
+   "dDurationMs": 6324,
+   "segs": [
+    {
+     "utf8": "made up line 28\nmade up line 29"
+    }
+   ]
+  },
+  {
+   "tStartMs": 131505,
+   "dDurationMs": 5194,
+   "segs": [
+    {
+     "utf8": "made up line 30"
+    }
+   ]
+  },
+  {
+   "tStartMs": 136699,
+   "dDurationMs": 3611,
+   "segs": [
+    {
+     "utf8": "made up line 31\nmade up line 32"
+    }
+   ]
+  },
+  {
+   "tStartMs": 140310,
+   "dDurationMs": 7271,
+   "segs": [
+    {
+     "utf8": "made up line 33"
+    }
+   ]
+  },
+  {
+   "tStartMs": 148427,
+   "dDurationMs": 1573,
+   "segs": [
+    {
+     "utf8": "made up line 34"
+    }
+   ]
+  },
+  {
+   "tStartMs": 161434,
+   "dDurationMs": 4878,
+   "segs": [
+    {
+     "utf8": "made up line 35\nmade up line 36"
+    }
+   ]
+  },
+  {
+   "tStartMs": 166716,
+   "dDurationMs": 4229,
+   "segs": [
+    {
+     "utf8": "made up line 37\nmade up line 38"
+    }
+   ]
+  },
+  {
+   "tStartMs": 173201,
+   "dDurationMs": 5234,
+   "segs": [
+    {
+     "utf8": "made up line 39"
+    }
+   ]
+  },
+  {
+   "tStartMs": 178888,
+   "dDurationMs": 6135,
+   "segs": [
+    {
+     "utf8": "made up line 40\nmade up line 41"
+    }
+   ]
+  },
+  {
+   "tStartMs": 195456,
+   "dDurationMs": 6453,
+   "segs": [
+    {
+     "utf8": "made up line 42\nmade up line 43"
+    }
+   ]
+  },
+  {
+   "tStartMs": 201909,
+   "dDurationMs": 5091,
+   "segs": [
+    {
+     "utf8": "made up line 44"
+    }
+   ]
+  },
+  {
+   "tStartMs": 207000,
+   "dDurationMs": 6534,
+   "segs": [
+    {
+     "utf8": "made up line 45\nmade up line 46"
+    }
+   ]
+  },
+  {
+   "tStartMs": 213534,
+   "dDurationMs": 4123,
+   "segs": [
+    {
+     "utf8": "made up line 47"
+    }
+   ]
+  },
+  {
+   "tStartMs": 218541,
+   "dDurationMs": 1816,
+   "segs": [
+    {
+     "utf8": "made up line 48"
+    }
+   ]
+  }
+ ]
+}

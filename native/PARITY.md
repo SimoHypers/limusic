@@ -289,6 +289,11 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
 - [x] Remove from library: the card menu's library row, Save, Remove or In library, on every
       album, artist and playlist card (d77aadd6)
 - [x] Remove from library on Songs rows: the row's library token, or an unlike (c95feab5)
+- [x] Save to library and Remove from library in every song's menu, the player's and the queue's
+      (f5295ee1e, #1098); past the Tauri app: a search row's token is asked for on the click, not
+      each time its menu opens, a stale one is replaced, and Library's Songs shows the change at once
+- [ ] A like or unlike from another list shows in Library's Songs without a refresh: a liked song
+      is in that list too
 - [x] Filter on every list of cards (c95feab5)
 - [x] Local folders: add, remove, rescan (1ae2be02)
 - [x] New in the native app (c95feab5): All is an overview (Liked Music, On Repeat, the most
@@ -328,6 +333,8 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
       artist cards with their photograph clear at rest and the name on a shadow (45309b72, 5f21d47d)
 - [x] Plays column (96c13f38)
 - [x] Play, shuffle, radio
+- [x] The header's Play is Pause while the queue plays the page, On Repeat's too, and resumes it
+      (ccd35ea93, #1096)
 - [x] Header menus: Save to library (playlist), Save to playlist (album and list), Share,
       Subscribe (artist)
 - [x] Song filter (cc98e0f8)
@@ -480,6 +487,8 @@ Theater mode opens from the titlebar, as in the Tauri app.
 - [x] Translated into the listener's language, past the Tauri app (D185, #849, #1031): by Google or the
       listener's own AI, off until switched on, lit along with the words sung, in the side panel, the now
       playing view, theater and the mini player
+- [x] A video's own subtitles as its translation, before any translator, and as its lyrics when no source
+      has them, past the Tauri app (D219)
 - [x] Word animations, glow, intensity, colours and a Crisp highlight, with a sample line, in the
       footer's popover and in Settings › Playback; the Tauri app's own picks come over (D151)
 - [x] Changing the Highlight or guessed word timing turns the line being sung from one look into the
@@ -604,6 +613,12 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Room links from outside (`limusic://listen/...`), an invite page's Open in Limusic: the Windows
       setup and the .deb and .rpm register them, as the macOS bundle did; an AppImage has them once a
       launcher tool adds it to the menu, as in the Tauri app
+- [x] Who added each song in the room's queue, with the names of the Tauri app's pills and, past it,
+      a face for everyone: bundled pictures, their own covers or a colour (D213)
+- [x] The list of people is who is here: closing the app leaves the room, and the server says when a
+      dropped connection's place is given up
+- [x] A guest is kept in step with the host all the time, a friend is called into the room from the title
+      bar, the Friends panel and their menu (D216)
 
 ### Spotify import
 
@@ -779,6 +794,9 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] New in the native app (D129, e981ee19): a .deb and an .rpm in every release beside the AppImage,
       their dependencies read from the binaries; installed and started from bare Ubuntu 24.04,
       Debian 13 and Fedora 44
+- [x] New in the native app (D218): the AppImage, .deb and .rpm for ARM too, and a portable .zip for
+      Windows with the profile beside the exe
+- [ ] The portable .zip and the ARM builds tried by someone who has the machine
 - [ ] The updater checked on Windows and macOS (an update from one preview to the next)
 - [x] New in the native app (D119, 6615a1f1): Settings › About's Back to the classic app, which
       opens a classic install found beside this one or puts the classic app's newest release in

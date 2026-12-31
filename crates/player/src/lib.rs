@@ -531,7 +531,7 @@ fn spawn_deck_events(mpv: &Arc<Mpv>, deck: usize, decks: Arc<Decks>) -> Result<(
     let ev = EventContext::new(mpv.ctx);
     ev.disable_deprecated_events().ok();
     ev.observe_property("time-pos", Format::Double, 0)?;
-    ev.observe_property("duration", Format::Double, 1)?;
+    ev.observe_property("duration", Format::Double, DURATION_REPLY)?;
     ev.observe_property("pause", Format::Flag, 2)?;
     ev.observe_property("idle-active", Format::Flag, 3)?;
     ev.observe_property("path", Format::String, 4)?;
@@ -1348,6 +1348,30 @@ impl Player {
         self.decks.speed()
     }
 
+    /// How far the audio that has come in goes, in seconds.
+    pub fn buffered_to(&self) -> Option<f64> {
+        self.mpv().get_property::<f64>("demuxer-cache-time").ok()
+    }
+
+    /// Play at `rate` times the user's tempo, for a Listen Together guest catching up with the
+    /// room. Meant for a percent: the pitch goes along, so mpv only resamples and there is no cut.
+    /// [`Self::speed`] stays the user's.
+    pub fn nudge(&self, rate: f64) {
+        let speed = self.speed() * rate;
+        let mpv = self.mpv();
+        if mpv.get_property::<f64>("speed").is_ok_and(|s| (s - speed).abs() < 1e-6) {
+            return;
+        }
+        // Off before the speed leaves 1 and on after it is back, or mpv puts in a time stretch.
+        if rate != 1.0 {
+            let _ = mpv.set_property("audio-pitch-correction", false);
+        }
+        let _ = mpv.set_property("speed", speed);
+        if rate == 1.0 {
+            let _ = mpv.set_property("audio-pitch-correction", true);
+        }
+    }
+
     /// Where the audio being heard is right now, in seconds, for a caller that has to stamp an
     /// instant (the lyric editor's taps). `None` with nothing loaded.
     ///
@@ -1843,6 +1867,12 @@ fn event_loop(mut ev: EventContext, deck: usize, decks: Arc<Decks>) {
                                 decks.preloaded.store(true, Ordering::Release);
                             }
                         }
+                        // mpv only reports a property that changed, so a song exactly as long as
+                        // the one before it (or the same one again) never says its length, which
+                        // the app forgot when the queue moved on. Watched anew, it is said once
+                        // more, as an event: asking for it here could stall this loop (above).
+                        ev.unobserve_property(DURATION_REPLY).ok();
+                        ev.observe_property("duration", Format::Double, DURATION_REPLY).ok();
                         None
                     }
                     Event::EndFile(reason) => match reason as i32 {
@@ -1945,6 +1975,9 @@ const MIN_MANUAL_FADE: f64 = 0.2;
 /// with no loudness gain and no pitch shift.
 /// The observer id of deck a's `audio-device-list` (the deck's own are 0 to 5).
 const DEVICES_REPLY: u64 = 6;
+
+/// The observer id of a deck's `duration`, which every new file watches anew.
+const DURATION_REPLY: u64 = 1;
 
 /// mpv's `audio-device-list`, every driver's outputs; `None` when it could not be read.
 fn device_list(mpv: &Mpv) -> Option<Vec<AudioDevice>> {

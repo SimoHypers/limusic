@@ -1,10 +1,11 @@
 //! Likes (`ratingOf` / `toggleRating` in `player.svelte.ts`): what a song's rating is as far as
 //! this window knows, and the optimistic write behind the menu's like and dislike and the bar's heart.
+//! Library ▸ Songs too (`toggleSongLibrary`): another list, and another write.
 
 use std::collections::{HashMap, HashSet};
 
 use gpui::{App, Global};
-use innertube::{BrowseItem, Rating, SongItem};
+use innertube::{BrowseItem, LibraryToggle, Rating, SongItem};
 use limusic_core::writes::{self, LIKED_MUSIC_ID};
 
 use super::{nav, toast};
@@ -17,6 +18,10 @@ pub struct Ratings {
     overrides: HashMap<String, Rating>,
     liked: HashSet<String>,
     saved: HashMap<String, Vec<String>>,
+    /// Songs saved to the library or taken out here, over what their rows came with.
+    library: HashMap<String, LibraryToggle>,
+    /// Songs whose save or removal YouTube has not answered yet.
+    saving: HashSet<String>,
     /// Times the playing song turned liked here: the bar's heart pops on each.
     pub pops: u32,
 }
@@ -181,6 +186,81 @@ pub fn rate(song: &SongItem, next: Rating, done: impl FnOnce(&mut App) + 'static
             Err(e) => {
                 set(&id, prev, cx);
                 toast::error(cx, e);
+            }
+        });
+    })
+    .detach();
+}
+
+/// Whether `song` can be saved to the library: signed in, and a song of YouTube's, which gives a
+/// video, an upload and an episode no way in unless the row came with one.
+pub fn savable(song: &SongItem, cx: &App) -> bool {
+    let song_row = !(song.is_video || song.is_upload || song.is_episode);
+    !limusic_core::local::is_local_song(&song.video_id)
+        && nav::state(cx).it.is_logged_in()
+        && (song_row || song.library.is_some())
+}
+
+/// The library toggle `song` has: what this window did, else what its row came with.
+fn toggle_of(song: &SongItem, cx: &App) -> Option<LibraryToggle> {
+    cx.global::<Ratings>().library.get(&song.video_id).or(song.library.as_ref()).cloned()
+}
+
+/// In Library ▸ Songs, as far as this window knows. A row that never said reads as not.
+pub fn in_library(song: &SongItem, cx: &App) -> bool {
+    toggle_of(song, cx).is_some_and(|t| t.in_library)
+}
+
+/// Save `song` to the library or take it out, shown at once and put back if YouTube refuses.
+pub fn set_in_library(song: &SongItem, save: bool, cx: &mut App) {
+    let (st, id) = (nav::state(cx), song.video_id.clone());
+    // One at a time for a song: undoing the second would put back what the first only hoped for.
+    if !cx.global_mut::<Ratings>().saving.insert(id.clone()) {
+        return;
+    }
+    let known = toggle_of(song, cx);
+    let shown = LibraryToggle {
+        in_library: save,
+        ..known.clone().unwrap_or(LibraryToggle {
+            in_library: save,
+            add_token: None,
+            remove_token: None,
+        })
+    };
+    let before = cx.global_mut::<Ratings>().library.insert(id.clone(), shown);
+    let account = st.it.data_sync_id();
+    let job = {
+        let (st, id) = (st.clone(), id.clone());
+        limusic_core::rt::spawn(async move { writes::save_song(&st, &id, known, save).await })
+    };
+    let song = song.clone();
+    cx.spawn(async move |cx| {
+        let answer = job.await.unwrap_or_else(|e| Err(e.to_string()));
+        let _ = cx.update(|cx| {
+            cx.global_mut::<Ratings>().saving.remove(&id);
+            match answer {
+                // Another account's by now: its library is not this one's to show.
+                _ if st.it.data_sync_id() != account => {}
+                Ok((toggle, changed)) => {
+                    let toggle = LibraryToggle { in_library: save, ..toggle };
+                    cx.global_mut::<Ratings>().library.insert(id, toggle.clone());
+                    let word = match (save, changed) {
+                        (true, true) => "library.saved_to_library",
+                        (true, false) => "toasts.already_in_library",
+                        (false, _) => "toasts.removed_from_library",
+                    };
+                    toast::success(cx, t(word));
+                    let song = SongItem { library: Some(toggle), ..writes::playlist_row(song) };
+                    nav::song_saved(song, cx);
+                }
+                Err(e) => {
+                    let library = &mut cx.global_mut::<Ratings>().library;
+                    match before {
+                        Some(toggle) => library.insert(id, toggle),
+                        None => library.remove(&id),
+                    };
+                    toast::error(cx, e);
+                }
             }
         });
     })

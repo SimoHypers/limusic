@@ -18,6 +18,8 @@ it for us: each system's build runs on that system.
 - **The build host's glibc is the floor.** CI builds on `ubuntu-24.04` (glibc 2.39), so the AppImage,
   the `.deb` and the `.rpm` need 2.39 or newer. One built on a rolling distribution starts on almost
   nothing else: never hand one out.
+- **ARM (aarch64) is built on an ARM runner** (`ubuntu-24.04-arm`), not cross-compiled: the scripts
+  in `packaging/linux` pack for the machine they run on. Karaoke runs on the processor there.
 - The `.deb` and `.rpm` take their dependencies from the binaries (`dpkg-shlibdeps`, `rpmbuild`), so a
   new library needs no line anywhere.
 - Media keys use **MPRIS** over D-Bus and need a session bus.
@@ -37,6 +39,9 @@ it for us: each system's build runs on that system.
   `powershell -ExecutionPolicy Bypass -File scripts\check-windows-imports.ps1 -Exe target\release\limusic-native.exe`.
 - **Karaoke** loads its runtime (ONNX Runtime with DirectML) from the app's data folder, where it is
   downloaded on first use together with the model. It needs the Visual C++ runtime 14.44 or newer.
+- **The portable `.zip`** is the setup's files plus `portable.txt`, which moves the profile to `data`
+  beside the exe (`portable_dir` in `native/src/main.rs`).
+- **No ARM build:** V8 has no ready-made library for it. The x64 one runs under Windows 11's emulation.
 - Media keys use **SMTC**, bound to the main window's handle.
 
 ---
@@ -47,6 +52,9 @@ Apple Silicon, macOS 15 or newer: Homebrew's libraries are built per macOS versi
 is the floor. `native/packaging/macos/bundle.sh` does the steps below. They are written out because each
 one, left out, looks the same from the Finder: the icon bounces once and goes away. Run the binary
 inside the bundle from a terminal, where dyld says what it could not load.
+
+There is no Intel build. Homebrew stopped making Intel libraries in 2026 (55 of the 80 packages libmpv
+needs have none), so libmpv and FFmpeg would have to be built from source for it.
 
 1. **Bundle the dylibs, all of them.** What cargo builds runs on *your* machine
    only: the binary links `libmpv.2.dylib` by its absolute Homebrew path, and libmpv in turn links

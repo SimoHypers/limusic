@@ -14,7 +14,8 @@
 //!    a cache, and refused 7 of 16 less-known songs, 5 of which Lrc.Red has word-timed.
 //! 4. **LRCLIB**: `/api/get` (exact), then `/api/search` (fuzzy, ±5s). Free, no key, best coverage.
 //! 5. **YouTube Music**: `next(videoId)` → lyrics browseId → mobile-client browse
-//!    (`timedLyricsData`), else the plain text with YouTube's attribution.
+//!    (`timedLyricsData`), else the subtitles the video's uploader wrote in the language sung
+//!    (`subtitles_get`), else the plain text with YouTube's attribution.
 //! 6. **Netease / QQ / Kugou**: synced LRC, plus translations from Netease. Search hits are matched
 //!    on length (`best_by_duration`); these catalogues rank remixes next to originals.
 //!
@@ -580,10 +581,16 @@ async fn cached_or_fetched(state: &AppState, req: LyricsRequest) -> Option<Lyric
             return cached.map(decode_cached).map(unsync_flat);
         }
     }
-    let (lyrics, cacheable) = match twin {
+    let (mut lyrics, mut cacheable) = match twin {
         Some((song, segments)) => on_video(state, &req, song, &segments).await,
         None => fetch(state, req).await,
     };
+    // The video's own subtitles when its song has none, or it was resolved after YouTube's turn.
+    if lyrics.is_none() && source_on(state, "youtube") {
+        if let Some(l) = subtitles_get(state, &video_id).await {
+            (lyrics, cacheable) = (Some(Lyrics { provider: "youtube".into(), ..l }), true);
+        }
+    }
     // Picked by hand or loaded from a file while the sources were asked: that stands.
     let picked = state.db.get_lyrics(&video_id, now, MISS_TTL_SECS).flatten();
     let picked = picked.and_then(|json| serde_json::from_str::<Lyrics>(&json).ok());
@@ -788,7 +795,13 @@ async fn ask(
         "lyricsplus" => lyricsplus_get(req).await.map_err(e),
         "lrcred" => lrcred_get(req).await.map_err(e),
         "lrclib" => lrclib(req).await.map_err(e),
-        "youtube" => youtube_get(state, next).await,
+        "youtube" => match youtube_get(state, next).await {
+            Ok(Some(l)) if l.synced && !is_flat(&l) => Ok(Some(l)),
+            other => match subtitles_get(state, &req.video_id).await {
+                Some(l) => Ok(Some(l)),
+                None => other,
+            },
+        },
         "netease" => netease_get(req).await.map_err(e),
         "qq" => qqmusic_get(req).await.map_err(e),
         "kugou" => kugou_get(req).await.map_err(e),
@@ -875,10 +888,11 @@ async fn video_own(req: &LyricsRequest) -> Option<Lyrics> {
     }
 }
 
-/// What a music video's cache row may hold and still be shown: its own Limusic lyric, or a source
-/// picked or nudged for it. Anything else was found for the video alone, before its song was known.
+/// What a music video's cache row may hold and still be shown: its own Limusic lyric, its own
+/// subtitles, or a source picked or nudged for it. Anything else was found for the video alone,
+/// before its song was known.
 fn kept_on_video(l: &Lyrics) -> bool {
-    l.pinned || l.limusic_id.is_some()
+    l.pinned || l.limusic_id.is_some() || l.source == SUBTITLED
 }
 
 /// The song a queued music video is the other version of, asked for by the video's name with its
@@ -1048,6 +1062,39 @@ async fn youtube_get(
         let source = p.footer.unwrap_or_else(|| "YouTube Music".into());
         plain_from_text(Some(&p.text), &source)
     }))
+}
+
+/// The attribution of lyrics that are a video's subtitles.
+const SUBTITLED: &str = "YouTube";
+
+/// The words of a video as its uploader subtitled them, timed to it. Only in the language sung, by
+/// what YouTube's speech recognition heard: any other track is a translation, and without it
+/// nothing says which is which.
+async fn subtitles_get(state: &AppState, video_id: &str) -> Option<Lyrics> {
+    let get = async {
+        let subs = state.subtitles(video_id).await?;
+        let track = subs.track(subs.sung.as_deref()?)?;
+        let client = state.clients.get(innertube::METADATA_CLIENT)?;
+        match state.it.subtitle_cues(client, &track.url).await {
+            Ok(cues) => subtitle_lyrics(cues),
+            Err(e) => {
+                tracing::debug!(video_id, error = %e, "lyrics: no subtitles");
+                None
+            }
+        }
+    };
+    // Well inside `PROVIDER_BUDGET`: YouTube's plain lyrics are in hand, and must not be lost to it.
+    tokio::time::timeout(Duration::from_secs(4), get).await.ok().flatten()
+}
+
+/// `None` for the handful that is a greeting or the credits, and for the hundreds of a talk.
+fn subtitle_lyrics(cues: Vec<innertube::Cue>) -> Option<Lyrics> {
+    let lines = cues.into_iter().map(|c| LyricLine::simple(Some(c.start_ms), c.rows.join(" ")));
+    let lines: Vec<LyricLine> = lines.collect();
+    if !(8..=400).contains(&lines.len()) {
+        return None;
+    }
+    from_parsed(SUBTITLED, lines)
 }
 
 // --- LRCLIB (https://lrclib.net/docs) -------------------------------------------------------
@@ -1547,8 +1594,12 @@ pub(crate) fn limusic_to_lyrics(a: LimusicAnswer) -> Option<Lyrics> {
 
 /// The Limusic source is switched on in Settings.
 fn limusic_on(state: &AppState) -> bool {
+    source_on(state, "limusic")
+}
+
+fn source_on(state: &AppState, id: &str) -> bool {
     let order = provider_order(state.db.get_setting("lyrics_providers").as_deref());
-    order.iter().any(|(id, on)| *id == "limusic" && *on)
+    order.iter().any(|(p, on)| *p == id && *on)
 }
 
 /// Whether to tell Limusic about lyrics we just got from a provider it mirrors. Word-timed only,
@@ -2505,6 +2556,23 @@ fn decode_xml_entities(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_videos_subtitles_are_its_lyrics_when_there_are_enough_of_them() {
+        let cues = |n: u64| {
+            (1..=n)
+                .map(|i| innertube::Cue {
+                    start_ms: i * 1000,
+                    end_ms: i * 1000 + 900,
+                    rows: vec![format!("lamp {i}"), "hums".into()],
+                })
+                .collect::<Vec<_>>()
+        };
+        let l = subtitle_lyrics(cues(8)).unwrap();
+        assert!(l.synced && kept_on_video(&l));
+        assert_eq!((l.lines[0].time_ms, l.lines[0].text.as_str()), (Some(1000), "lamp 1 hums"));
+        assert!(subtitle_lyrics(cues(3)).is_none() && subtitle_lyrics(cues(900)).is_none());
+    }
 
     #[test]
     fn ttml_decodes_entities() {

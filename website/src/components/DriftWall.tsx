@@ -15,7 +15,7 @@ const factor = (c: number, variance: number) => 1 + variance * ((((c * 0.618034 
 
 export default function DriftWall({
   items,
-  columns = 6,
+  columns = 8,
   tile = 132,
   gap = 16,
   tilt = 14,

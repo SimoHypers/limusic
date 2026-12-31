@@ -2709,6 +2709,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "friends-protocol"
+version = "2.1.0-beta.4"
+dependencies = [
+ "listen-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "fsevent-sys"
 version = "4.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4366,7 +4375,7 @@ dependencies = [
 
 [[package]]
 name = "innertube"
-version = "2.1.0-beta.2"
+version = "2.1.0-beta.4"
 dependencies = [
  "base64",
  "futures-util",
@@ -4615,7 +4624,7 @@ dependencies = [
 
 [[package]]
 name = "karaoke"
-version = "2.1.0-beta.2"
+version = "2.1.0-beta.4"
 dependencies = [
  "anyhow",
  "flacenc",
@@ -4841,7 +4850,7 @@ dependencies = [
 
 [[package]]
 name = "limusic-core"
-version = "2.1.0-beta.2"
+version = "2.1.0-beta.4"
 dependencies = [
  "any_ascii",
  "base64",
@@ -4849,6 +4858,7 @@ dependencies = [
  "deno_core",
  "discord-rich-presence",
  "flate2",
+ "friends-protocol",
  "futures-util",
  "gethostname",
  "http-body-util",
@@ -4888,7 +4898,7 @@ dependencies = [
 
 [[package]]
 name = "limusic-native"
-version = "2.1.0-beta.2"
+version = "2.1.0-beta.4"
 dependencies = [
  "anyhow",
  "ashpd",
@@ -5219,7 +5229,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "listen-protocol"
-version = "2.1.0-beta.2"
+version = "2.1.0-beta.4"
 dependencies = [
  "serde",
  "serde_json",
@@ -6768,7 +6778,7 @@ checksum = "19f132c84eca552bf34cab8ec81f1c1dcc229b811638f9d283dceabe58c5569e"
 
 [[package]]
 name = "player"
-version = "2.1.0-beta.2"
+version = "2.1.0-beta.4"
 dependencies = [
  "anyhow",
  "libc",

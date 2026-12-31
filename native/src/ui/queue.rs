@@ -874,8 +874,11 @@ impl QueueList {
                 let from = |n: &str| tf("player.from_source", &[("name", n)]);
                 let (title, sub, name) = match block(&q.items[i]) {
                     Block::Added(Some(n)) => (t("player.up_next"), Some(from(n)), Some(n)),
+                    // In a room each row says who added it.
                     Block::Added(None) => {
-                        (t("player.up_next"), Some(t("player.added_by_you")), None)
+                        let room = super::together::model(cx).read(cx).in_room();
+                        let by = if room { "player.added_by_room" } else { "player.added_by_you" };
+                        (t("player.up_next"), Some(t(by)), None)
                     }
                     Block::Own => {
                         let n = q.source_name.as_deref();
@@ -1312,7 +1315,7 @@ impl QueueList {
         // The modes light up when on, as in the player bar.
         let lit = |on: bool| if on { primary } else { muted };
         let (shuffle, dynamic, autoplay) = (q.shuffle, q.dynamic, q.autoplay);
-        let (repeat_icon, next_mode, repeat_label) = super::bar::repeat_step(&q.repeat);
+        let (repeat_icon, repeat_label) = super::bar::repeat_face(&q.repeat);
         let (st, queue, save) = (self.state.clone(), self.queue.clone(), self.queue.clone());
         let clear = self.queue.clone();
         let st_repeat = st.clone();
@@ -1335,9 +1338,7 @@ impl QueueList {
                 lit(repeating),
                 cx,
                 move |_, _, _| {
-                    engine(&st_repeat, move |st| {
-                        Box::pin(async move { st.set_repeat(next_mode).await })
-                    })
+                    engine(&st_repeat, |st| Box::pin(async move { st.cycle_repeat().await }))
                 },
             ))
             .child(icon_button(

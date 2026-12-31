@@ -1,6 +1,6 @@
 [package]
 name = "limusic-native"
-version = "2.1.0-beta.2"
+version = "2.1.0-beta.4"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Limusic: the app's window, on GPUI, over the engine in crates/core"
@@ -141,6 +141,8 @@ gpui_apple = { package = "gpui-fast-apple", version = "=0.1.15", features = ["fo
 # GPUI unoptimized is too slow to judge by hand; the app's own code stays quick to rebuild.
 [profile.dev]
 opt-level = 1
+# Lines in a backtrace, not every variable's type: the binary was 2.3 GB with those.
+debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 3
 

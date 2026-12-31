@@ -723,14 +723,20 @@ impl Settings {
             }
         };
         let mut dots = vec![
-            swatch(
-                "accent-theme",
-                28.,
-                Face::Colour(base.primary),
-                now.is_none(),
-                Some(choose("")),
-            )
-            .into_any_element(),
+            div()
+                .id("accent-theme-tip")
+                .tooltip(|window, cx| {
+                    gpui_component::tooltip::Tooltip::new(t("settings.themes.accent_theme"))
+                        .build(window, cx)
+                })
+                .child(swatch(
+                    "accent-theme",
+                    28.,
+                    Face::Colour(base.primary),
+                    now.is_none(),
+                    Some(choose("")),
+                ))
+                .into_any_element(),
             div().mx(px(2.)).h_5().w(px(1.)).bg(border).into_any_element(),
         ];
         for (i, hex) in ACCENTS.iter().enumerate() {

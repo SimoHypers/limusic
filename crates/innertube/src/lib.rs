@@ -37,12 +37,14 @@ pub use models::comments::{
 pub use models::context::Locale;
 pub use models::lyrics::{PlainLyrics, TimedLyricLine};
 pub use models::metadata::{
-    AccountIdentity, AccountInfo, NextResult, Rating, SearchResult, Segment, SongItem,
+    AccountIdentity, AccountInfo, LibraryToggle, NextResult, Rating, SearchResult, Segment,
+    SongItem,
 };
 pub use models::player::{
     find_format, find_video_format, hls_audio_rendition, pick_hls_variant, AudioQuality, Format,
     Live, PlaybackTracking, PlayerResponse, StreamingData,
 };
+pub use models::subtitles::{Cue, SubtitleTrack, Subtitles};
 pub use rustypipe_fallback::{FallbackError, StreamCandidate};
 pub use transport::{
     cookie_sapisid, generate_cpn, same_jar, without_healing, youtube_cookie_header, Error, Healing,

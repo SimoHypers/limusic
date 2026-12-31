@@ -100,6 +100,9 @@ pub struct CachedStream {
     /// `videoDetails.author`, cached for the same reason as the verdicts: it repairs a queue row
     /// that arrived with no artist, and a replay inside the cache window left it blank (#779).
     pub artists: Option<String>,
+    /// The video's subtitles as JSON, for [`Db::get_subtitles`]: a hit skips `/player`, which is
+    /// what lists them, and they expire along with the URL.
+    pub subtitles: Option<String>,
 }
 
 impl Db {
@@ -318,6 +321,8 @@ impl Db {
         let _ = conn.execute("ALTER TABLE stream_url_cache ADD COLUMN watchtime_url TEXT", []);
         // The track's artist (#779). No wipe: a NULL leaves the queue row's artist as it was.
         let _ = conn.execute("ALTER TABLE stream_url_cache ADD COLUMN artists TEXT", []);
+        // The video's subtitles. No wipe: a NULL means that play goes without them.
+        let _ = conn.execute("ALTER TABLE stream_url_cache ADD COLUMN subtitles TEXT", []);
         // Sweep dead stream URLs here as well as on write. `put_stream` only runs on a cache miss,
         // so a session spent replaying cached tracks never triggers one, and the backlog that
         // built up before anything pruned at all (1803 rows, 1772 of them expired, on a real
@@ -870,7 +875,7 @@ impl Db {
     pub fn get_stream(&self, video_id: &str, now: i64) -> Option<CachedStream> {
         let conn = self.0.lock().unwrap();
         conn.query_row(
-            "SELECT url, itag, expires_at, loudness_db, is_video, ping_url, ping_client, client, is_episode, watchtime_url, artists FROM stream_url_cache WHERE video_id = ?1 AND expires_at > ?2",
+            "SELECT url, itag, expires_at, loudness_db, is_video, ping_url, ping_client, client, is_episode, watchtime_url, artists, subtitles FROM stream_url_cache WHERE video_id = ?1 AND expires_at > ?2",
             rusqlite::params![video_id, now],
             |r| {
                 Ok(CachedStream {
@@ -885,6 +890,7 @@ impl Db {
                     is_episode: r.get(8)?,
                     watchtime_url: r.get(9)?,
                     artists: r.get(10)?,
+                    subtitles: r.get(11)?,
                 })
             },
         )
@@ -898,6 +904,19 @@ impl Db {
             "UPDATE stream_url_cache SET ping_url = NULL, ping_client = NULL, watchtime_url = NULL WHERE video_id = ?1",
             [video_id],
         );
+    }
+
+    /// The subtitles listed for `video_id`, while their addresses last.
+    pub fn get_subtitles(&self, video_id: &str, now: i64) -> Option<innertube::Subtitles> {
+        let conn = self.0.lock().unwrap();
+        let json: Option<String> = conn
+            .query_row(
+                "SELECT subtitles FROM stream_url_cache WHERE video_id = ?1 AND expires_at > ?2",
+                rusqlite::params![video_id, now],
+                |r| r.get(0),
+            )
+            .ok()?;
+        serde_json::from_str(&json?).ok()
     }
 
     /// Drop a cached URL (e.g. it 403'd on the real GET). context/06 §2.
@@ -915,8 +934,8 @@ impl Db {
     pub fn put_stream(&self, video_id: &str, row: &CachedStream, now: i64) {
         let conn = self.0.lock().unwrap();
         let _ = conn.execute(
-            "INSERT INTO stream_url_cache(video_id, url, itag, expires_at, loudness_db, is_video, ping_url, ping_client, client, is_episode, watchtime_url, artists) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
-             ON CONFLICT(video_id) DO UPDATE SET url = excluded.url, itag = excluded.itag, expires_at = excluded.expires_at, loudness_db = excluded.loudness_db, is_video = excluded.is_video, ping_url = excluded.ping_url, ping_client = excluded.ping_client, client = excluded.client, is_episode = excluded.is_episode, watchtime_url = excluded.watchtime_url, artists = excluded.artists",
+            "INSERT INTO stream_url_cache(video_id, url, itag, expires_at, loudness_db, is_video, ping_url, ping_client, client, is_episode, watchtime_url, artists, subtitles) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+             ON CONFLICT(video_id) DO UPDATE SET url = excluded.url, itag = excluded.itag, expires_at = excluded.expires_at, loudness_db = excluded.loudness_db, is_video = excluded.is_video, ping_url = excluded.ping_url, ping_client = excluded.ping_client, client = excluded.client, is_episode = excluded.is_episode, watchtime_url = excluded.watchtime_url, artists = excluded.artists, subtitles = excluded.subtitles",
             rusqlite::params![
                 video_id,
                 row.url,
@@ -929,7 +948,8 @@ impl Db {
                 row.client,
                 row.is_episode,
                 row.watchtime_url,
-                row.artists
+                row.artists,
+                row.subtitles
             ],
         );
         let _ = conn.execute("DELETE FROM stream_url_cache WHERE expires_at <= ?1", [now]);
@@ -998,6 +1018,13 @@ impl Db {
     pub fn delete_lyrics(&self, video_id: &str) {
         let conn = self.0.lock().unwrap();
         let _ = conn.execute("DELETE FROM lyrics_cache WHERE video_id = ?1", [video_id]);
+    }
+
+    /// Drop a cached "no lyrics" verdict, and only that.
+    pub fn forget_missed_lyrics(&self, video_id: &str) {
+        let conn = self.0.lock().unwrap();
+        let _ = conn
+            .execute("DELETE FROM lyrics_cache WHERE video_id = ?1 AND lyrics IS NULL", [video_id]);
     }
 
     // --- lyrics cache -----------------------------------------------------------------------
@@ -1812,6 +1839,29 @@ impl Db {
         let _ = tx.commit();
     }
 
+    /// Duration in seconds for one scanned local track, if stored and positive.
+    pub fn local_track_duration(&self, path: &str) -> Option<i64> {
+        let conn = self.0.lock().unwrap();
+        conn.query_row("SELECT duration_secs FROM local_tracks WHERE path = ?1", [path], |r| {
+            r.get::<_, i64>(0)
+        })
+        .ok()
+        .filter(|&secs| secs > 0)
+    }
+
+    /// Write a fetched `duration` into every saved local playlist row for `video_id` whose JSON
+    /// still has no length.
+    pub fn set_local_track_duration(&self, video_id: &str, duration: &str) {
+        let conn = self.0.lock().unwrap();
+        let _ = conn.execute(
+            "UPDATE local_playlist_tracks
+             SET song_json = json_set(song_json, '$.duration', ?1)
+             WHERE video_id = ?2
+               AND COALESCE(json_extract(song_json, '$.duration'), '') = ''",
+            rusqlite::params![duration, video_id],
+        );
+    }
+
     /// All tracks, or one album's, in album order. ponytail: loads the whole table — a personal
     /// collection is thousands of rows, so paging it would buy nothing.
     pub fn local_tracks(&self, album_key: Option<&str>) -> Vec<LocalTrack> {
@@ -2506,6 +2556,11 @@ mod tests {
         d.put_lyrics("auto", Some("{\"source\":\"LRCLIB\"}"), 2);
         d.put_lyrics("picked", Some("{\"source\":\"Kugou\",\"pinned\":true}"), 2);
         d.put_lyrics("miss", None, 2);
+        d.forget_missed_lyrics("auto");
+        d.forget_missed_lyrics("miss");
+        assert!(d.get_lyrics("auto", 2, 10).is_some_and(|l| l.is_some()), "only a miss goes");
+        assert_eq!(d.get_lyrics("miss", 2, 10), None);
+        d.put_lyrics("miss", None, 2);
         d.clear_lyrics_cache();
         assert_eq!(d.get_lyrics("auto", 2, 10), None);
         assert_eq!(d.get_lyrics("miss", 2, 10), None);
@@ -2574,6 +2629,7 @@ mod tests {
             watchtime_url: None,
             client: None,
             artists: None,
+            subtitles: None,
         }
     }
 
@@ -3378,6 +3434,7 @@ mod tests {
             watchtime_url: Some("https://s.youtube.com/api/stats/watchtime".into()),
             client: Some("VISIONOS".into()),
             artists: Some("Oricade".into()),
+            subtitles: Some(r#"{"sung":"ja","tracks":[]}"#.into()),
         };
         d.put_stream("fresh", &fresh, now);
         let got = d.get_stream("fresh", now).unwrap_or_else(|| {
@@ -3391,6 +3448,8 @@ mod tests {
         assert_eq!(got.ping_client.as_deref(), Some("WEB_REMIX"), "{tag}");
         assert_eq!(got.artists.as_deref(), Some("Oricade"), "{tag}: #779");
         assert!(got.watchtime_url.is_some(), "{tag}");
+        let sung = d.get_subtitles("fresh", now).and_then(|s| s.sung);
+        assert_eq!(sung.as_deref(), Some("ja"), "{tag}: subtitles");
         assert_eq!(got.is_episode, Some(true), "{tag}");
         // Every one of these releases predates `client`, so the pre-column row has to be gone:
         // its headers cannot be rebuilt. Checked after the round trip above, which is what

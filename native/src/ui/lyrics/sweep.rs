@@ -42,6 +42,8 @@ const CREST: f32 = 0.12;
 const HALO_IN_MS: f64 = 300.;
 const HALO_OUT_MS: f64 = 1200.;
 const HALO_HOLD_MS: f64 = 150.;
+/// How long after its word a halo is gone.
+pub const HALO_MS: f64 = HALO_HOLD_MS + HALO_OUT_MS;
 /// The size every halo is made at, whatever size it is drawn at: a blur scales without showing it,
 /// and one picture serves the lines, the readings, the cover line and any screen.
 const HALO_EM: f32 = 20.;
@@ -123,7 +125,7 @@ impl Ink {
         let sung = length(w);
         let held = self.held && self.fade.is_none() && letters(w).is_some();
         let lit = self.fade.unwrap_or(sung) + 50.;
-        let glows = if held || self.glow > 0. { sung + HALO_HOLD_MS + HALO_OUT_MS } else { 0. };
+        let glows = if held || self.glow > 0. { sung + HALO_MS } else { 0. };
         let moves = if held || self.still { 0. } else { self.anim.lasts(sung) };
         lit.max(glows).max(moves)
     }

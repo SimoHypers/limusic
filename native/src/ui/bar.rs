@@ -17,7 +17,7 @@ use gpui_component::slider::{SliderEvent, SliderState};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
 use limusic_core::rt;
-use limusic_core::state::{AppState, RepeatMode};
+use limusic_core::state::AppState;
 
 use super::nav::{self, Page};
 use super::tracks::{self, Hi};
@@ -260,13 +260,13 @@ pub(super) fn coasted(pb: &Playback) -> f64 {
     pb.position + pb.position_at.elapsed().min(HOLD).as_secs_f64() * pb.speed
 }
 
-/// The repeat button for the mode `repeat` names: its icon, the mode a click moves to (off, all,
-/// one, off), and what it says on hover. The bar, theater and the queue draw the same one.
-pub(super) fn repeat_step(repeat: &str) -> (&'static str, RepeatMode, String) {
+/// The repeat button for the mode `repeat` names: its icon, and what it says on hover. The bar,
+/// theater and the queue draw the same one.
+pub(super) fn repeat_face(repeat: &str) -> (&'static str, String) {
     match repeat {
-        "all" => ("RepeatIcon", RepeatMode::One, t("player.repeat_all")),
-        "one" => ("RepeatOne01Icon", RepeatMode::Off, t("player.repeat_one")),
-        _ => ("RepeatIcon", RepeatMode::All, t("player.repeat_off")),
+        "all" => ("RepeatIcon", t("player.repeat_all")),
+        "one" => ("RepeatOne01Icon", t("player.repeat_one")),
+        _ => ("RepeatIcon", t("player.repeat_off")),
     }
 }
 
@@ -450,9 +450,12 @@ impl PlayerBar {
     /// Change the panels from a button.
     fn panels(&self, f: fn(&mut Panels)) -> impl Fn(&ClickEvent, &mut Window, &mut gpui::App) {
         let panels = self.panels.clone();
-        move |_, _, cx| {
+        move |_, window, cx| {
+            let narrow = super::now::narrow(window);
             panels.update(cx, |p, cx| {
                 f(p);
+                // One at a time where each covers the page.
+                p.friends &= !(narrow && (p.show_queue() || p.show_lyrics()));
                 cx.notify();
             })
         }
@@ -1099,7 +1102,7 @@ impl Render for PlayerBar {
             let st = st.clone();
             move |_: &ClickEvent, _: &mut Window, _: &mut gpui::App| engine(&st, f)
         };
-        let (repeat_icon, next_mode, repeat_label) = repeat_step(&repeat);
+        let (repeat_icon, repeat_label) = repeat_face(&repeat);
         let st = self.state.clone();
         let play = call(|st| Box::pin(async move { st.resume_or_toggle().await }));
         // Play and pause cross over each other rather than swap.
@@ -1207,9 +1210,7 @@ impl Render for PlayerBar {
             muted,
             window,
             cx,
-            move |_, _, _| {
-                engine(&st, move |st| Box::pin(async move { st.set_repeat(next_mode).await }))
-            },
+            move |_, _, _| engine(&st, |st| Box::pin(async move { st.cycle_repeat().await })),
         );
         let transport = div()
             .flex()

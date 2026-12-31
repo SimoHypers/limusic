@@ -132,6 +132,9 @@ async fn run(
     if let Some(proxy) = limusic_core::http::proxy() {
         cmd.env("LIMUSIC_LOGIN_PROXY", proxy);
     }
+    if let Some(dir) = crate::portable_dir() {
+        cmd.env("LIMUSIC_LOGIN_PROFILE", dir);
+    }
     // CREATE_NO_WINDOW: a debug helper is a console program.
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);

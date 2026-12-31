@@ -18,8 +18,8 @@ use crate::orchestrator::Orchestrator;
 use crate::potoken::PoTokenGenerator;
 use crate::state::{self, AppState};
 use crate::{
-    audioproxy, autopause, blocked, devicelink, discord, http, karaoke, karaoke_model, lastfm,
-    listentogether, local, media, rt, videoproxy,
+    audioproxy, autopause, blocked, devicelink, discord, friends, http, karaoke, karaoke_model,
+    lastfm, listentogether, local, media, rt, videoproxy,
 };
 
 /// Startup failed in a way the app cannot run without: what failed, and the detail for the log.
@@ -199,11 +199,19 @@ pub fn build(
     // live here so that nothing ever has to hand it to the UI.
     let lt_url = db.get_setting("lt_server_url").unwrap_or_default();
     let lt_auto_admit = db.get_setting("lt_auto_admit").as_deref() == Some("1");
-    let lt_allow_guests = db.get_setting("lt_guest_control").as_deref() == Some("1");
-    let (lt, lt_sync_rx) =
-        listentogether::LtSession::new(front.clone(), lt_url, lt_auto_admit, lt_allow_guests);
+    let lt_allow_guests = db.get_setting(listentogether::CONTROL_KEY).as_deref() == Some("1");
+    let lt_face = db.get_setting(listentogether::FACE_KEY).unwrap_or_default();
+    let (lt, lt_sync_rx) = listentogether::LtSession::new(
+        front.clone(),
+        lt_url,
+        lt_auto_admit,
+        lt_allow_guests,
+        serde_json::from_str(&lt_face).unwrap_or_default(),
+    );
     // Device link: opens a socket only once the user has linked a device.
     let (link, link_rx) = devicelink::LinkSession::new(front.clone(), db.clone());
+    // Friends: the same, once there is a profile.
+    let friends = friends::FriendsSession::new(front.clone(), db.clone(), data_dir);
 
     let state = Arc::new(AppState::new(
         it,
@@ -214,6 +222,7 @@ pub fn build(
         orchestrator,
         lt,
         link,
+        friends,
         cache_dir,
         data_dir.to_path_buf(),
         media,
@@ -460,7 +469,7 @@ impl PositionThrottle {
     }
 }
 
-fn spawn_event_pump(state: Arc<AppState>, mut events: UnboundedReceiver<PlayerEvent>) {
+pub(crate) fn spawn_event_pump(state: Arc<AppState>, mut events: UnboundedReceiver<PlayerEvent>) {
     rt::spawn(async move {
         let app = state.app.clone();
         let mut throttle = PositionThrottle::new();
@@ -634,8 +643,16 @@ pub(crate) mod tests {
             db.clone(),
             app.clone(),
             Arc::new(crate::orchestrator::tests::orchestrator()),
-            listentogether::LtSession::new(app.clone(), String::new(), false, false).0,
-            devicelink::LinkSession::new(app.clone(), db).0,
+            listentogether::LtSession::new(
+                app.clone(),
+                String::new(),
+                false,
+                false,
+                Default::default(),
+            )
+            .0,
+            devicelink::LinkSession::new(app.clone(), db.clone()).0,
+            friends::FriendsSession::new(app.clone(), db, &dir),
             dir.clone(),
             dir,
             None,

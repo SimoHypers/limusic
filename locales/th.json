@@ -801,8 +801,6 @@
 			"join_requests": "คำขอเข้าร่วม",
 			"in_room": "ในห้อง ({count})",
 			"you": "(คุณ)",
-			"connected": "เชื่อมต่อแล้ว",
-			"disconnected": "ตัดการเชื่อมต่อ",
 			"make_host": "ตั้งเป็นโฮสต์",
 			"remove": "นำออก",
 			"suggestions": "คำแนะนำ",

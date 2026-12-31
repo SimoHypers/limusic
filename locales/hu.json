@@ -1162,8 +1162,6 @@
 			"join_requests": "Csatlakozási kérések",
 			"in_room": "A szobában ({count})",
 			"you": "(te)",
-			"connected": "Csatlakozva",
-			"disconnected": "Leválasztva",
 			"make_host": "Házigazdává tétel",
 			"remove": "Eltávolítás",
 			"suggestions": "Javaslatok",

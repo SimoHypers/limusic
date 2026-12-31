@@ -51,6 +51,10 @@ pub struct PlaybackData {
     pub is_video: Option<bool>,
     /// The same field read as "a podcast episode" (#500), `None` on the same terms.
     pub is_episode: Option<bool>,
+    /// The subtitles the video's uploader wrote, for its lyrics and their translation. Their
+    /// addresses name this connection, so they stay in the engine.
+    #[serde(skip)]
+    pub subtitles: Option<innertube::Subtitles>,
     /// A broadcast on air (#424): `stream_url` is an HLS playlist (one rendition, or the master),
     /// not a file. mpv reads the playlist itself, so it bypasses the chunking proxy, is never
     /// cached (the playlist outlives nothing), and `duration` is `None`, not YouTube's `"0"`.
@@ -801,6 +805,7 @@ impl Orchestrator {
                 // rustypipe answers without a `musicVideoType`, so the queue row's flag stands.
                 is_video: None,
                 is_episode: None,
+                subtitles: None,
                 live: false,
                 stream_client: "rustypipe".to_owned(),
             }),
@@ -1215,6 +1220,7 @@ impl Orchestrator {
             thumbnail: main_resp.as_ref().and_then(best_thumbnail),
             is_video: vd.and_then(|v| v.is_music_video()),
             is_episode: vd.and_then(|v| v.is_podcast_episode()),
+            subtitles: main_resp.as_ref().and_then(PlayerResponse::subtitles),
             live,
             stream_client: client.to_owned(),
         }

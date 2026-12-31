@@ -457,8 +457,8 @@ async fn before_youtube(state: &AppState, gen: Option<u64>, ask: Ask) -> Result<
     Ok(())
 }
 
-/// The gate for account writes outside an import that go out several in a row
-/// (`writes::unlike_many`): the same pace, breaks and cooldown. The error is the code the UI words.
+/// The gate for requests outside an import that go out several in a row (`writes::unlike_many`, a
+/// playlist's missing lengths): the same pace, breaks and cooldown. The error is the code the UI words.
 pub(crate) async fn paced_write(state: &AppState) -> Result<(), String> {
     before_youtube(state, None, Ask::Write).await.map_err(Halt::code)
 }

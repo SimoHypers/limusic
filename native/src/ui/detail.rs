@@ -21,6 +21,7 @@ use gpui_component::{ActiveTheme as _, Disableable as _, Icon, Side, Sizable as 
 use innertube::{
     AlbumPage, ArtistCarousel, ArtistPage, BrowseItem, PlaylistPage, Rating, SongItem,
 };
+use limusic_core::folders::bare;
 use limusic_core::state::{is_local_playlist, is_mix, AppState, Rest, Shuffle, ON_REPEAT_ID};
 use limusic_core::writes::{self, LIKED_MUSIC_ID};
 
@@ -35,7 +36,7 @@ use super::tracks::{self, Hi, RowOpts};
 use super::widgets::*;
 use super::{cards, hover, motion, room};
 use crate::i18n::{t, tf};
-use crate::model::{rest, Playback, Queue};
+use crate::model::{clock_secs, rest, Playback, Queue};
 use crate::theme;
 
 mod cursor;
@@ -107,13 +108,12 @@ pub struct DetailPage {
     /// Each shelf's sideways scroll, by its place in the page's shelves.
     shelf_scroll: Vec<ScrollHandle>,
     now: Option<String>,
-    playing: bool,
     /// The mode the queue plays this page in, for the header's shuffle control: none while it plays
     /// another page, or autoplay has moved past this page's end (`shuffle_now`).
     shuffle: Option<Shuffle>,
-    /// Whether the queue plays this page right now, including local albums and On Repeat which
-    /// have no YouTube `source_id` to seed shuffle from.
-    from_here: bool,
+    /// The queue plays this page (`plays`), and the player is playing: the header's Play is Pause.
+    here: bool,
+    playing: bool,
     /// The header's shuffle menu is open, so its chevron points back up and the click that closes
     /// it reads as the same control.
     shuffle_open: bool,
@@ -233,20 +233,19 @@ impl DetailPage {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(playback, |this, pb, cx| {
-            let p = pb.read(cx);
-            let now = p.now.as_ref().map(|s| s.video_id.clone());
-            let playing = p.playing;
-            if now != this.now || playing != this.playing {
-                this.now = now;
-                this.playing = playing;
+            let now = pb.read(cx).now.as_ref().map(|s| s.video_id.clone());
+            let playing = pb.read(cx).playing;
+            if now != this.now || (playing != this.playing && this.here) {
                 cx.notify();
             }
+            (this.now, this.playing) = (now, playing);
         })
         .detach();
         // A like or a dislike anywhere shows on its row.
         cx.observe_global::<super::rating::Ratings>(|_, cx| cx.notify()).detach();
-        // Only a change of shuffle mode redraws the header, not every track start or append.
-        cx.observe(queue, |this, _, cx| this.read_shuffle(cx)).detach();
+        // Only a change of shuffle mode, or of whether the queue plays this page, redraws the header,
+        // not every track start or append.
+        cx.observe(queue, |this, _, cx| this.read_queue(cx)).detach();
         // The header's wash is GPUI's to keep in its atlas until dropped: the page going takes it.
         cx.on_release(|this, cx| {
             for art in this.wash.take().map(|(_, art)| art).into_iter().chain(this.spent.take()) {
@@ -295,9 +294,9 @@ impl DetailPage {
             more_failed: false,
             shelf_scroll: Vec::new(),
             now: playback.read(cx).now.as_ref().map(|s| s.video_id.clone()),
-            playing: playback.read(cx).playing,
             shuffle: None,
-            from_here: false,
+            here: false,
+            playing: playback.read(cx).playing,
             shuffle_open: false,
             queue: queue.clone(),
             expanded: false,
@@ -420,9 +419,9 @@ impl DetailPage {
                             this.subscribed = Some(a.subscribed);
                         }
                         this.data = Some(data);
-                        // The queue may already play this page: the header's shuffle control
-                        // needs its mode now, not at the next queue event.
-                        this.read_shuffle(cx);
+                        // The queue may already play this page: the header's Play and shuffle
+                        // need to know now, not at the next queue event.
+                        this.read_queue(cx);
                         this.load_appears(cx);
                     }
                     Err(e) => this.error = Some(e),
@@ -784,25 +783,36 @@ impl DetailPage {
         }
     }
 
-    /// The page's title as stored in `queue.source_name`, for sources without a `source_id`.
-    fn queue_name(&self) -> Option<&str> {
-        match &self.data {
-            Some(Data::Album(a)) => a.title.as_deref(),
-            Some(Data::Playlist(p)) => p.title.as_deref(),
-            _ => None,
+    /// Take whether the queue plays this page, and in which mode, from the mirror, redrawing only
+    /// when either moved.
+    fn read_queue(&mut self, cx: &mut Context<Self>) {
+        let (queue, source) = (self.queue.read(cx), self.queue_source());
+        let here = match &self.page {
+            Page::Playlist(id) if id == ON_REPEAT_ID => plays_on_repeat(queue),
+            _ => plays(queue, source.as_deref()),
+        };
+        let now = shuffle_now(queue, source.as_deref());
+        if (here, now) != (self.here, self.shuffle) {
+            (self.here, self.shuffle) = (here, now);
+            cx.notify();
         }
     }
 
-    /// Take the mode the queue plays this page in from the mirror, redrawing only when it moved.
-    fn read_shuffle(&mut self, cx: &mut Context<Self>) {
-        let source = self.queue_source();
-        let queue = self.queue.read(cx);
-        let now = shuffle_now(queue, source.as_deref());
-        let from_here = playing_page(queue, source.as_deref(), self.queue_name());
-        if now != self.shuffle || from_here != self.from_here {
-            self.shuffle = now;
-            self.from_here = from_here;
-            cx.notify();
+    /// The header's Play: pauses and resumes while the queue plays this page, as the sidebar's
+    /// covers do. A list that has run out starts over, as does any page the queue is not playing.
+    fn press_play(&mut self, cx: &mut Context<Self>) {
+        let ui = cx.global::<nav::Ui>();
+        if self.here && !ran_out(self.queue.read(cx), ui.playback.read(cx)) {
+            return nav::run(cx, |st| Box::pin(async move { st.resume_or_toggle().await }));
+        }
+        self.play(None, false, None, cx)
+    }
+
+    /// The header's Play as it reads now: its icon and its word.
+    fn play_face(&self) -> (&'static str, &'static str) {
+        match self.here && self.playing {
+            true => ("PauseIcon", "player.pause"),
+            false => ("PlayIcon", "player.play"),
         }
     }
 
@@ -1200,9 +1210,6 @@ impl DetailPage {
             super::home::note_recent(&nav::state(cx), &item);
         }
         let (src, start) = self.in_order(start, !shuffle && self.sorting());
-        if let Page::Album(id) = &self.page {
-            super::cards::remember_album(id, src.1.as_deref());
-        }
         super::queue::remember_art(&src.2, self.art(), cx);
         play_source(src, start, shuffle, dynamic, cx)
     }
@@ -1737,10 +1744,7 @@ impl DetailPage {
         let description = a.description.clone();
         let songs = a.items.clone();
         let partial = a.continuation.is_some();
-        let from_here = self.from_here;
-        let active_playing = from_here && self.playing;
-        let play_glyph = if active_playing { "PauseIcon" } else { "PlayIcon" };
-        let play_label = t(if active_playing { "player.pause" } else { "player.play" });
+        let (play_icon, play_word) = self.play_face();
         let controls = div()
             .flex()
             .flex_wrap()
@@ -1748,18 +1752,9 @@ impl DetailPage {
             .gap_3()
             .child(
                 // The web writes foreground on primary, dark on red in light themes: the theme's pair reads.
-                solid("play", play_glyph, play_label, primary, on_primary, 24., cx)
-                    .disabled(none && !from_here)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if from_here {
-                            if this.pending.take().is_some() {
-                                cx.notify();
-                            }
-                            nav::run(cx, |st| Box::pin(async move { st.resume_or_toggle().await }));
-                        } else {
-                            this.play(None, false, None, cx);
-                        }
-                    })),
+                solid("play", play_icon, t(play_word), primary, on_primary, 24., cx)
+                    .disabled(none)
+                    .on_click(cx.listener(|this, _, _, cx| this.press_play(cx))),
             )
             .child(shuffle_control(
                 self.queue_source(),
@@ -1967,6 +1962,9 @@ impl DetailPage {
             };
             badge(icon_name, part, cx)
         }));
+        if local {
+            badges.extend(local_duration(&p.items).map(|d| badge("Clock01Icon", d, cx)));
+        }
         // The newest song's day, once every row is in (a page not yet fetched may hold a newer one).
         let newest = p.items.iter().filter_map(|s| s.added_at).max();
         let updated = newest.filter(|_| p.continuation.is_none()).and_then(|at| {
@@ -2000,36 +1998,21 @@ impl DetailPage {
         let partial = p.continuation.is_some();
         // Walking the rest in for a sorted play, or waiting on YouTube's sort.
         let preparing = self.pending.is_some() || self.resorting;
-        let from_here = self.from_here;
-        let active_playing = from_here && self.playing;
-        let play_off = !from_here && (none || preparing);
-        let play_glyph = if active_playing { "PauseIcon" } else { "PlayIcon" };
-        let label = t(if active_playing {
-            "player.pause"
-        } else if !from_here && preparing {
-            "common.sorting"
-        } else {
-            "player.play"
-        });
+        let play_off = none || preparing;
+        let (play_icon, play_word) = match preparing {
+            true => ("PlayIcon", "common.sorting"),
+            false => self.play_face(),
+        };
         let controls = div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap_3()
             .child(
-                solid("play", play_glyph, label, primary, on_primary, 24., cx)
+                solid("play", play_icon, t(play_word), primary, on_primary, 24., cx)
                     .disabled(play_off)
                     .when(play_off, |b| b.cursor_default())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if from_here {
-                            if this.pending.take().is_some() {
-                                cx.notify();
-                            }
-                            nav::run(cx, |st| Box::pin(async move { st.resume_or_toggle().await }));
-                        } else {
-                            this.play(None, false, None, cx);
-                        }
-                    })),
+                    .on_click(cx.listener(|this, _, _, cx| this.press_play(cx))),
             )
             .child(shuffle_control(
                 self.queue_source(),
@@ -3114,7 +3097,7 @@ const MIN_PAGE: f32 = 440.;
 pub(super) fn page_width(window: &Window, cx: &App) -> f32 {
     let w = f32::from(super::page_size(window).width);
     let p = cx.global::<nav::Ui>().panels.read(cx);
-    let open = p.show_queue() as u8 + p.show_lyrics() as u8;
+    let open = p.show_queue() as u8 + p.show_lyrics() as u8 + p.friends as u8;
     let room = w - super::sidebar::width_in(w);
     if w < 1024. || open == 0 {
         room
@@ -3516,6 +3499,18 @@ fn is_year(s: &str) -> bool {
     s.len() == 4 && s.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// Total length of a local playlist's tracks, formatted like the queue's time left; `None` when
+/// no track has a length, any track lacks one (to avoid showing a misleading partial sum), or the
+/// total rounds to under a minute.
+fn local_duration(items: &[SongItem]) -> Option<String> {
+    let mut secs = 0.;
+    for song in items {
+        secs += song.duration.as_deref().and_then(clock_secs)?;
+    }
+    let label = super::queue::format_left(secs);
+    (!label.is_empty()).then_some(label)
+}
+
 /// "Played 34 times": this device's plays of the page's songs.
 fn played(n: i64) -> String {
     match n {
@@ -3740,30 +3735,37 @@ pub(super) fn play_source(
     });
 }
 
-fn bare_id(id: &str) -> &str {
-    id.strip_prefix("VL").unwrap_or(id)
+/// The queue plays the page `source` names (`playingFrom` in `player.svelte.ts`).
+fn plays(queue: &Queue, source: Option<&str>) -> bool {
+    source.is_some_and(|id| queue.source_id.as_deref().map(bare) == Some(bare(id))) && within(queue)
 }
 
-/// Whether the queue plays this page right now, even when it has no YouTube radio seed
-/// (local albums and On Repeat match `queue.source_name` while `queue.source_id` is absent).
-fn playing_page(queue: &Queue, source: Option<&str>, name: Option<&str>) -> bool {
-    if queue.items.get(queue.current).is_none_or(|row| row.autoplay) {
-        return false;
-    }
-    match source {
-        Some(source) => queue.source_id.as_deref().map(bare_id) == Some(bare_id(source)),
-        None => queue.source_id.is_none() && name.is_some() && queue.source_name.as_deref() == name,
-    }
+/// The queue plays On Repeat, which has no id to give it: only its name, in English from its page
+/// and in the window's language from a card.
+fn plays_on_repeat(queue: &Queue) -> bool {
+    let named = |name: &str| name == "On Repeat" || name == t("library.on_repeat");
+    queue.source_id.is_none() && queue.source_name.as_deref().is_some_and(named) && within(queue)
+}
+
+/// The queue is still in the page it was started from. The first row autoplay added ends that page:
+/// the queue still names it, but plays another.
+fn within(queue: &Queue) -> bool {
+    queue.items.get(queue.current).is_some_and(|row| !row.autoplay)
+}
+
+/// The queue's last song played to its end and nothing followed. Resuming would only play that one
+/// song again.
+fn ran_out(queue: &Queue, playback: &Playback) -> bool {
+    !playback.playing
+        && queue.current + 1 >= queue.items.len()
+        && playback.duration > 0.
+        && playback.position + 1. >= playback.duration
 }
 
 /// The mode the queue plays `source` in, or none when it plays another page, or autoplay has moved
-/// past this page's end (`shuffleModeFor` and `playingFrom` in `player.svelte.ts`).
+/// past this page's end (`shuffleModeFor` in `player.svelte.ts`).
 fn shuffle_now(queue: &Queue, source: Option<&str>) -> Option<Shuffle> {
-    if source.is_none() || queue.source_id.as_deref().map(bare_id) != source.map(bare_id) {
-        return None;
-    }
-    // The first row autoplay added ends this page: the queue still names it, but plays another.
-    if queue.items.get(queue.current).is_none_or(|row| row.autoplay) {
+    if !plays(queue, source) {
         return None;
     }
     Some(match (queue.shuffle, queue.dynamic) {
@@ -4177,26 +4179,6 @@ mod tests {
     }
 
     #[test]
-    fn shuffle_now_matches_vl_prefix_and_stops_on_autoplay() {
-        let q = queue(Some("PL123"), false, false, vec![row("a", false), row("b", true)]);
-        assert_eq!(shuffle_now(&q, Some("VLPL123")), Some(Shuffle::Off));
-        assert_eq!(shuffle_now(&q, Some("PL123")), Some(Shuffle::Off));
-        assert_eq!(shuffle_now(&q, Some("PL999")), None);
-        assert_eq!(shuffle_now(&at(q, 1), Some("VLPL123")), None);
-    }
-
-    #[test]
-    fn playing_page_covers_local_albums_and_on_repeat_without_shuffle_source() {
-        let mut q = queue(None, false, false, vec![row("a", false), row("b", true)]);
-        q.source_name = Some("On Repeat".into());
-
-        assert!(playing_page(&q, None, Some("On Repeat")));
-        assert!(!playing_page(&q, None, Some("Other Album")));
-        assert_eq!(shuffle_now(&q, None), None);
-        assert!(!playing_page(&at(q, 1), None, Some("On Repeat")));
-    }
-
-    #[test]
     fn shuffle_snapshot_names_the_mode_playing_the_page() {
         let rows = || vec![row("a", false), row("b", false)];
         let playing = |shuffle, dynamic| queue(Some("PL1"), shuffle, dynamic, rows());
@@ -4211,6 +4193,41 @@ mod tests {
         assert_eq!(shuffle_now(&at(past, 1), Some("PL1")), None);
         // An empty queue names a page but has no row to stand on.
         assert_eq!(shuffle_now(&queue(Some("PL1"), true, false, Vec::new()), Some("PL1")), None);
+    }
+
+    #[test]
+    fn a_page_knows_the_queue_plays_it() {
+        let rows = || vec![row("a", false), row("b", true)];
+        let from = |source| queue(source, false, false, rows());
+        assert!(plays(&from(Some("PL1")), Some("PL1")));
+        assert!(plays(&from(Some("PL1")), Some("VLPL1")), "the library lists it with a VL");
+        assert!(!plays(&from(Some("PL1")), Some("PL2")));
+        assert!(!plays(&from(None), None), "an artist's page has no source to match");
+        assert!(!plays(&at(from(Some("PL1")), 1), Some("PL1")), "autoplay took over");
+        // On Repeat has only its name, and a playlist called the same has an id.
+        let named = |source| Queue { source_name: Some("On Repeat".into()), ..from(source) };
+        assert!(plays_on_repeat(&named(None)));
+        assert!(!plays_on_repeat(&named(Some("PL1"))));
+        assert!(!plays_on_repeat(&from(None)));
+        assert!(!plays_on_repeat(&at(named(None), 1)));
+    }
+
+    #[test]
+    fn a_list_that_ran_out_starts_over() {
+        let q = |current| {
+            at(queue(None, false, false, vec![row("a", false), row("b", false)]), current)
+        };
+        let pb = |playing, position| Playback {
+            playing,
+            position,
+            duration: 200.,
+            ..Default::default()
+        };
+        assert!(ran_out(&q(1), &pb(false, 199.8)));
+        assert!(!ran_out(&q(1), &pb(false, 120.)), "paused in the last song");
+        assert!(!ran_out(&q(1), &pb(true, 199.8)), "still playing");
+        assert!(!ran_out(&q(0), &pb(false, 199.8)), "another song follows");
+        assert!(!ran_out(&q(1), &Playback::default()), "nothing loaded yet: a restored queue");
     }
 
     #[test]
@@ -4300,5 +4317,29 @@ mod tests {
         assert!(is_collage("https://yt3.googleusercontent.com/x/y=s1200-c-k"));
         assert!(!is_collage("https://yt3.ggpht.com/abc=w544-h544-l90-rj"));
         assert!(!is_collage("https://i.ytimg.com/vi/abc/hqdefault.jpg"));
+    }
+
+    #[test]
+    fn a_local_playlist_sums_its_track_lengths() {
+        let song = |duration: Option<&str>| SongItem {
+            duration: duration.map(str::to_owned),
+            ..Default::default()
+        };
+        assert_eq!(local_duration(&[]), None);
+        assert_eq!(local_duration(&[song(Some("0:20"))]), None);
+        assert_eq!(
+            local_duration(&[song(Some("3:30")), song(Some("1:02:30"))]),
+            Some("1 hr 6 min".into())
+        );
+        assert_eq!(
+            local_duration(&[song(Some("2:00")), song(None), song(Some("4:00"))]),
+            None,
+            "missing duration hides partial total"
+        );
+        assert_eq!(
+            local_duration(&[song(Some("2:00")), song(Some("bad"))]),
+            None,
+            "invalid duration hides partial total"
+        );
     }
 }

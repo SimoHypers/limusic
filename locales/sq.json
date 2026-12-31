@@ -962,8 +962,6 @@
 			"join_requests": "Kërkesat për pjesëmarrje",
 			"in_room": "Në dhomë ({count})",
 			"you": "(ti)",
-			"connected": "I lidhur",
-			"disconnected": "I shkëputur",
 			"make_host": "Bëje organizator",
 			"remove": "Hiq",
 			"suggestions": "Sugjerimet",

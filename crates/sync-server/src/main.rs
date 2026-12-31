@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::{SinkExt, StreamExt};
 use listen_protocol::{
-    ClientMessage, Playback, PlaybackKind, RoomState, ServerMessage, Suggestion, Track, User,
+    ClientMessage, Face, Playback, PlaybackKind, RoomState, ServerMessage, Suggestion, Track, User,
 };
 use rand::Rng;
 use tokio::net::{TcpListener, TcpStream};
@@ -140,6 +140,7 @@ struct Waiting {
 
 struct Peer {
     username: String,
+    face: Face,
     tx: Tx,
     connected: bool,
     session_token: String,
@@ -149,6 +150,7 @@ struct Peer {
 /// A joiner awaiting host approval (not yet a room member).
 struct Pending {
     username: String,
+    face: Face,
     tx: Tx,
 }
 
@@ -211,6 +213,7 @@ impl Room {
                 username: p.username.clone(),
                 is_host: *id == self.host_id,
                 is_connected: p.connected,
+                face: p.face.clone(),
             })
             .collect()
     }
@@ -282,7 +285,11 @@ impl Room {
         for (id, p) in &self.pending {
             self.send_to(
                 &self.host_id,
-                ServerMessage::JoinRequest { user_id: id.clone(), username: p.username.clone() },
+                ServerMessage::JoinRequest {
+                    user_id: id.clone(),
+                    username: p.username.clone(),
+                    face: p.face.clone(),
+                },
             );
         }
         if let Some(host) = self.peers.get(&self.host_id) {
@@ -300,6 +307,19 @@ impl Room {
         }
         self.send_to(&self.host_id, ServerMessage::UserLeft { user_id: id.to_string() });
         true
+    }
+
+    /// `name`, or `name 2` when somebody here goes by it: songs say who added them by name. Someone
+    /// whose socket is down doesn't count, since that is mostly the same person coming back.
+    fn free_name(&self, name: String) -> String {
+        let taken = |n: &str| {
+            self.peers.values().any(|p| p.connected && p.username == n)
+                || self.pending.values().any(|p| p.username == n)
+        };
+        if !taken(&name) {
+            return name;
+        }
+        (2..).map(|i| format!("{name} {i}")).find(|n| !taken(n)).unwrap()
     }
 
     /// Is there a host who can actually answer a join request right now?
@@ -402,10 +422,10 @@ impl Server {
         }
         match cm {
             ClientMessage::Ping => {
-                tx.send(ServerMessage::Pong);
+                tx.send(ServerMessage::Pong { server_time_ms: now_ms() });
             }
 
-            ClientMessage::CreateRoom { username } => {
+            ClientMessage::CreateRoom { username, face } => {
                 let mut rooms = self.rooms.lock().await;
                 if rooms.values().filter(|r| !r.link).count() >= MAX_ROOMS {
                     tx.send(err("server_full", "The server is full, try again later."));
@@ -424,6 +444,7 @@ impl Server {
                     user_id.clone(),
                     Peer {
                         username: sanitize(&username),
+                        face,
                         tx: tx.clone(),
                         connected: true,
                         session_token: token.clone(),
@@ -443,7 +464,7 @@ impl Server {
                 });
             }
 
-            ClientMessage::JoinRoom { room_code: code, username } => {
+            ClientMessage::JoinRoom { room_code: code, username, face } => {
                 let code = code.trim().to_uppercase();
                 let mut rooms = self.rooms.lock().await;
                 let Some(room) = rooms.get_mut(&code).filter(|r| !r.link) else {
@@ -461,16 +482,16 @@ impl Server {
                     return;
                 }
                 let user_id = gen_user_id();
-                room.pending.insert(
-                    user_id.clone(),
-                    Pending { username: sanitize(&username), tx: tx.clone() },
-                );
-                let host_id = room.host_id.clone();
-                let uname = room.pending[&user_id].username.clone();
+                let username = room.free_name(sanitize(&username));
                 room.send_to(
-                    &host_id,
-                    ServerMessage::JoinRequest { user_id: user_id.clone(), username: uname },
+                    &room.host_id,
+                    ServerMessage::JoinRequest {
+                        user_id: user_id.clone(),
+                        username: username.clone(),
+                        face: face.clone(),
+                    },
                 );
+                room.pending.insert(user_id.clone(), Pending { username, face, tx: tx.clone() });
                 *uid = Some(user_id);
                 *room_code = Some(code);
             }
@@ -489,6 +510,7 @@ impl Server {
                     joiner.clone(),
                     Peer {
                         username: p.username.clone(),
+                        face: p.face.clone(),
                         tx: p.tx.clone(),
                         connected: true,
                         session_token: token.clone(),
@@ -506,6 +528,7 @@ impl Server {
                     username: p.username,
                     is_host: false,
                     is_connected: true,
+                    face: p.face,
                 };
                 // The joiner gets the full state (their client resolves current_track + seeks to the
                 // live position); everyone else just sees a new participant.
@@ -564,28 +587,34 @@ impl Server {
                 if let Some(repeat) = &p.repeat {
                     room.repeat = repeat.clone();
                 }
+                // The host says when it was there: one message slower than the rest does not put the
+                // room behind. An app that says nothing, or nonsense, was there just now.
                 let now = now_ms();
+                let at = Some(p.server_time_ms).filter(|t| (now - 3000..=now + 500).contains(t));
+                let at = at.unwrap_or(now);
+                if !matches!(p.kind, PlaybackKind::SyncQueue | PlaybackKind::SetVolume) {
+                    p.server_time_ms = at;
+                }
                 match p.kind {
                     PlaybackKind::Play => {
                         room.is_playing = true;
                         room.position_ms = p.position_ms;
-                        room.last_update_ms = now;
-                        p.server_time_ms = now; // clients offset their start by this
+                        room.last_update_ms = at;
                     }
                     PlaybackKind::Pause => {
                         room.is_playing = false;
                         room.position_ms = p.position_ms;
-                        room.last_update_ms = now;
+                        room.last_update_ms = at;
                     }
                     PlaybackKind::Seek => {
                         room.position_ms = p.position_ms;
-                        room.last_update_ms = now;
+                        room.last_update_ms = at;
                     }
                     PlaybackKind::ChangeTrack => {
                         room.current_track = p.track.clone();
                         room.position_ms = p.position_ms;
                         room.is_playing = p.playing;
-                        room.last_update_ms = now;
+                        room.last_update_ms = at;
                         if let Some(q) = &p.queue {
                             room.queue = q.clone();
                         }
@@ -757,7 +786,7 @@ impl Server {
             ClientMessage::LeaveRoom => {
                 if let (Some(me), Some(code)) = (uid.take(), room_code.take()) {
                     let mut rooms = self.rooms.lock().await;
-                    self.remove_member(&mut rooms, &code, &me, /*graceful=*/ true);
+                    self.remove_member(&mut rooms, &code, &me);
                 }
             }
 
@@ -798,6 +827,7 @@ impl Server {
                         device_id.clone(),
                         Peer {
                             username: name.clone(),
+                            face: Face::default(),
                             tx: tx.clone(),
                             connected: true,
                             // Never sent, and `Reconnect` skips link rooms; an empty token here
@@ -811,6 +841,7 @@ impl Server {
                         username: name,
                         is_host: room.is_host(&device_id),
                         is_connected: true,
+                        face: Face::default(),
                     };
                     room.broadcast(&ServerMessage::UserJoined { user }, Some(&device_id));
                 }
@@ -866,6 +897,15 @@ impl Server {
                 }
                 room.guest_control = on;
                 room.broadcast(&ServerMessage::GuestControl { on }, Some(&me));
+            }
+
+            ClientMessage::SetFace { face } => {
+                let (Some(me), Some(code)) = (uid.clone(), room_code.clone()) else { return };
+                let mut rooms = self.rooms.lock().await;
+                let Some(room) = rooms.get_mut(&code).filter(|r| !r.link) else { return };
+                let Some(peer) = room.peers.get_mut(&me).filter(|p| p.face != face) else { return };
+                peer.face = face.clone();
+                room.broadcast(&ServerMessage::UserFace { user_id: me.clone(), face }, Some(&me));
             }
 
             ClientMessage::LinkStatus { status } => {
@@ -928,16 +968,11 @@ impl Server {
         }
     }
 
-    /// Remove a member entirely (explicit leave, or reconnect grace expired). Handles host handoff
-    /// and empty-room bookkeeping. `graceful` distinguishes an explicit leave (broadcast UserLeft)
-    /// from a grace-expiry sweep (already announced as disconnected).
-    fn remove_member(
-        &self,
-        rooms: &mut HashMap<String, Room>,
-        code: &str,
-        me: &str,
-        graceful: bool,
-    ) {
+    /// Remove a member entirely (explicit leave, or reconnect grace expired) and tell the room.
+    /// Handles host handoff and empty-room bookkeeping. An expired one was announced as
+    /// disconnected before, but the apps keep that row for them to come back to: without
+    /// `user_left` it stayed for as long as the room did, beside the same person's new one.
+    fn remove_member(&self, rooms: &mut HashMap<String, Room>, code: &str, me: &str) {
         let Some(room) = rooms.get_mut(code) else { return };
         // Link rooms: no host handoff (the other devices aren't playing), and the room goes once
         // no device is left in it.
@@ -954,7 +989,7 @@ impl Server {
             return;
         }
         room.drop_pending(me);
-        if room.peers.remove(me).is_some() && graceful {
+        if room.peers.remove(me).is_some() {
             room.broadcast(&ServerMessage::UserLeft { user_id: me.to_string() }, None);
         }
         // Host left → hand off to any connected peer.
@@ -1056,7 +1091,7 @@ impl Server {
             };
             for id in expired {
                 // Drops the room too once the last slot expires (see `remove_member`).
-                self.remove_member(&mut rooms, &code, &id, /*graceful=*/ false);
+                self.remove_member(&mut rooms, &code, &id);
             }
         }
     }
@@ -1211,10 +1246,23 @@ mod tests {
     /// A room with an approved guest. Returns (host, guest, guest's session token).
     async fn room_with_guest(server: &Server) -> (Conn, Conn, String) {
         let mut host = Conn::new();
-        host.send(server, ClientMessage::CreateRoom { username: "host".into() }).await;
+        host.send(
+            server,
+            ClientMessage::CreateRoom { username: "host".into(), face: Face::default() },
+        )
+        .await;
         let mut guest = Conn::new();
         let room_code = host.code.clone().unwrap();
-        guest.send(server, ClientMessage::JoinRoom { room_code, username: "guest".into() }).await;
+        guest
+            .send(
+                server,
+                ClientMessage::JoinRoom {
+                    room_code,
+                    username: "guest".into(),
+                    face: Face::default(),
+                },
+            )
+            .await;
         host.send(server, ClientMessage::ApproveJoin { user_id: guest.id() }).await;
         let token = guest
             .drain()
@@ -1327,8 +1375,15 @@ mod tests {
 
         // Someone let in later reads it from the room state.
         let mut late = Conn::new();
-        late.send(&server, ClientMessage::JoinRoom { room_code: code, username: "late".into() })
-            .await;
+        late.send(
+            &server,
+            ClientMessage::JoinRoom {
+                room_code: code,
+                username: "late".into(),
+                face: Face::default(),
+            },
+        )
+        .await;
         host.send(&server, ClientMessage::ApproveJoin { user_id: late.id() }).await;
         let got = late.drain();
         assert!(
@@ -1386,7 +1441,12 @@ mod tests {
         let (mut host, mut guest, _) = room_with_guest(&server).await;
         let mut joiner = Conn::new();
         let room_code = host.code.clone().unwrap();
-        joiner.send(&server, ClientMessage::JoinRoom { room_code, username: "j".into() }).await;
+        joiner
+            .send(
+                &server,
+                ClientMessage::JoinRoom { room_code, username: "j".into(), face: Face::default() },
+            )
+            .await;
         host.send(&server, ClientMessage::TransferHost { user_id: guest.id() }).await;
         let got = guest.drain();
         assert!(got.iter().any(|m| matches!(m, ServerMessage::JoinRequest { user_id, .. } if *user_id == joiner.id())), "{got:?}");
@@ -1429,8 +1489,10 @@ mod tests {
     async fn one_room_per_connection() {
         let server = Server::default();
         let mut c = Conn::new();
-        c.send(&server, ClientMessage::CreateRoom { username: "a".into() }).await;
-        c.send(&server, ClientMessage::CreateRoom { username: "a".into() }).await;
+        c.send(&server, ClientMessage::CreateRoom { username: "a".into(), face: Face::default() })
+            .await;
+        c.send(&server, ClientMessage::CreateRoom { username: "a".into(), face: Face::default() })
+            .await;
         assert_eq!(server.rooms.lock().await.len(), 1);
         let got = c.drain();
         assert!(
@@ -1454,6 +1516,73 @@ mod tests {
         assert!(rooms[&guest.code.unwrap()].peers[&guest.uid.unwrap()].connected);
     }
 
+    /// Someone whose app closed without leaving is out of everybody's list once their slot expires,
+    /// and coming back before that takes their own name again, not a numbered one.
+    #[tokio::test]
+    async fn an_expired_slot_is_told_to_the_room() {
+        let server = Server::default();
+        let (mut host, guest, _) = room_with_guest(&server).await;
+        let code = host.code.clone().unwrap();
+        server.handle_disconnect(guest.uid.clone(), guest.code.clone(), &guest.tx).await;
+        host.drain();
+
+        let mut names = Vec::new();
+        for _ in 0..2 {
+            let mut c = Conn::new();
+            let join = ClientMessage::JoinRoom {
+                room_code: code.clone(),
+                username: "guest".into(),
+                face: Face::default(),
+            };
+            c.send(&server, join).await;
+            host.send(&server, ClientMessage::ApproveJoin { user_id: c.id() }).await;
+            names.push(server.rooms.lock().await[&code].peers[&c.id()].username.clone());
+        }
+        assert_eq!(names, ["guest", "guest 2"]);
+        host.drain();
+
+        server.cleanup(Instant::now() + RECONNECT_GRACE + Duration::from_secs(1)).await;
+        let got = host.drain();
+        assert!(
+            matches!(&got[..], [ServerMessage::UserLeft { user_id }] if *user_id == guest.id()),
+            "{got:?}"
+        );
+    }
+
+    /// The host sees who is asking, everyone sees a change, and whoever comes later reads it from
+    /// the room.
+    #[tokio::test]
+    async fn faces_reach_the_room() {
+        let server = Server::default();
+        let (mut host, mut guest, _) = room_with_guest(&server).await;
+        let code = host.code.clone().unwrap();
+        let pic = |p: &str| Face { pic: Some(p.into()), ..Face::default() };
+
+        guest.send(&server, ClientMessage::SetFace { face: pic("fox") }).await;
+        guest.send(&server, ClientMessage::SetFace { face: pic("fox") }).await;
+        let got = host.drain();
+        assert!(
+            matches!(&got[..], [ServerMessage::UserFace { user_id, face }]
+                if *user_id == guest.id() && *face == pic("fox")),
+            "{got:?}"
+        );
+
+        let mut late = Conn::new();
+        let join =
+            ClientMessage::JoinRoom { room_code: code, username: "late".into(), face: pic("owl") };
+        late.send(&server, join).await;
+        let got = host.drain();
+        assert!(
+            matches!(&got[..], [ServerMessage::JoinRequest { face, .. }] if *face == pic("owl")),
+            "{got:?}"
+        );
+        host.send(&server, ClientMessage::ApproveJoin { user_id: late.id() }).await;
+        let got = late.drain();
+        let [ServerMessage::JoinApproved { state, .. }] = &got[..] else { panic!("{got:?}") };
+        let face = |id: String| &state.users.iter().find(|u| u.user_id == id).unwrap().face;
+        assert_eq!((face(guest.id()), face(late.id())), (&pic("fox"), &pic("owl")));
+    }
+
     #[tokio::test]
     async fn host_handoff_on_disconnect() {
         let server = Server::default();
@@ -1464,7 +1593,7 @@ mod tests {
         let (mut huid, mut hcode) = (None, None);
         server
             .dispatch(
-                ClientMessage::CreateRoom { username: "host".into() },
+                ClientMessage::CreateRoom { username: "host".into(), face: Face::default() },
                 &htx,
                 &mut huid,
                 &mut hcode,
@@ -1478,7 +1607,11 @@ mod tests {
         let (mut guid, mut gcode) = (None, None);
         server
             .dispatch(
-                ClientMessage::JoinRoom { room_code: code.clone(), username: "guest".into() },
+                ClientMessage::JoinRoom {
+                    room_code: code.clone(),
+                    username: "guest".into(),
+                    face: Face::default(),
+                },
                 &gtx,
                 &mut guid,
                 &mut gcode,
@@ -1539,8 +1672,10 @@ mod tests {
         let (mut host, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
         let mut p = Playback::new(PlaybackKind::ChangeTrack);
         p.track = Some(song(&"t".repeat(MAX_TRACK - 100)));
-        for m in [ClientMessage::CreateRoom { username: "host".into() }, ClientMessage::Playback(p)]
-        {
+        for m in [
+            ClientMessage::CreateRoom { username: "host".into(), face: Face::default() },
+            ClientMessage::Playback(p),
+        ] {
             host.send(Message::Text(m.to_json())).await.unwrap();
         }
         // Several times what the cap and the system's own socket buffers hold.
@@ -1586,15 +1721,26 @@ mod tests {
         let (_server, url) = serve().await;
 
         let (mut host, _) = connect_async(&url).await.unwrap();
-        send(&mut host, ClientMessage::CreateRoom { username: "host".into() }).await;
+        send(
+            &mut host,
+            ClientMessage::CreateRoom { username: "host".into(), face: Face::default() },
+        )
+        .await;
         let code = match recv(&mut host).await {
             ServerMessage::RoomCreated { room_code, .. } => room_code,
             m => panic!("expected RoomCreated, got {m:?}"),
         };
 
         let (mut guest, _) = connect_async(&url).await.unwrap();
-        send(&mut guest, ClientMessage::JoinRoom { room_code: code, username: "guest".into() })
-            .await;
+        send(
+            &mut guest,
+            ClientMessage::JoinRoom {
+                room_code: code,
+                username: "guest".into(),
+                face: Face::default(),
+            },
+        )
+        .await;
         let guest_id = match recv(&mut host).await {
             ServerMessage::JoinRequest { user_id, .. } => user_id,
             m => panic!("expected JoinRequest, got {m:?}"),
@@ -1628,7 +1774,7 @@ mod tests {
         let (mut huid, mut hcode) = (None, None);
         server
             .dispatch(
-                ClientMessage::CreateRoom { username: "host".into() },
+                ClientMessage::CreateRoom { username: "host".into(), face: Face::default() },
                 &htx,
                 &mut huid,
                 &mut hcode,
@@ -1639,7 +1785,11 @@ mod tests {
         let (mut guid, mut gcode) = (None, None);
         server
             .dispatch(
-                ClientMessage::JoinRoom { room_code: code.clone(), username: "g".into() },
+                ClientMessage::JoinRoom {
+                    room_code: code.clone(),
+                    username: "g".into(),
+                    face: Face::default(),
+                },
                 &gtx,
                 &mut guid,
                 &mut gcode,
@@ -1680,7 +1830,7 @@ mod tests {
         let (mut huid, mut hcode) = (None, None);
         server
             .dispatch(
-                ClientMessage::CreateRoom { username: "host".into() },
+                ClientMessage::CreateRoom { username: "host".into(), face: Face::default() },
                 &htx,
                 &mut huid,
                 &mut hcode,
@@ -1695,7 +1845,11 @@ mod tests {
         let (mut juid, mut jcode) = (None, None);
         server
             .dispatch(
-                ClientMessage::JoinRoom { room_code: code, username: "joiner".into() },
+                ClientMessage::JoinRoom {
+                    room_code: code,
+                    username: "joiner".into(),
+                    face: Face::default(),
+                },
                 &jtx,
                 &mut juid,
                 &mut jcode,
@@ -1715,7 +1869,7 @@ mod tests {
         let (mut huid, mut hcode) = (None, None);
         server
             .dispatch(
-                ClientMessage::CreateRoom { username: "host".into() },
+                ClientMessage::CreateRoom { username: "host".into(), face: Face::default() },
                 &htx,
                 &mut huid,
                 &mut hcode,
@@ -1729,7 +1883,11 @@ mod tests {
         let (mut juid, mut jcode) = (None, None);
         server
             .dispatch(
-                ClientMessage::JoinRoom { room_code: code, username: "joiner".into() },
+                ClientMessage::JoinRoom {
+                    room_code: code,
+                    username: "joiner".into(),
+                    face: Face::default(),
+                },
                 &jtx,
                 &mut juid,
                 &mut jcode,
@@ -1748,7 +1906,7 @@ mod tests {
         let (mut huid, mut hcode) = (None, None);
         server
             .dispatch(
-                ClientMessage::CreateRoom { username: "host".into() },
+                ClientMessage::CreateRoom { username: "host".into(), face: Face::default() },
                 &htx,
                 &mut huid,
                 &mut hcode,
@@ -1761,7 +1919,11 @@ mod tests {
         let (mut juid, mut jcode) = (None, None);
         server
             .dispatch(
-                ClientMessage::JoinRoom { room_code: code.clone(), username: "joiner".into() },
+                ClientMessage::JoinRoom {
+                    room_code: code.clone(),
+                    username: "joiner".into(),
+                    face: Face::default(),
+                },
                 &jtx,
                 &mut juid,
                 &mut jcode,
@@ -1853,7 +2015,11 @@ mod tests {
         // A link room can't be entered as a Listen Together room.
         let mut lt = Conn::new();
         let room_code = KEY.to_string();
-        lt.send(&server, ClientMessage::JoinRoom { room_code, username: "x".into() }).await;
+        lt.send(
+            &server,
+            ClientMessage::JoinRoom { room_code, username: "x".into(), face: Face::default() },
+        )
+        .await;
         assert_eq!(error_code(&lt.drain()), Some("room_not_found"));
     }
 
@@ -2096,6 +2262,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_position_holds_for_when_the_player_says_it_was() {
+        let server = Server::default();
+        let (mut a, mut b) = two_devices(&server).await;
+        a.send(&server, play("one")).await;
+        b.drain();
+        let now = now_ms();
+        for (said, near) in [(now - 700, now - 700), (0, now), (now + 60_000, now), (5, now)] {
+            let mut p = Playback::at(PlaybackKind::Seek, 42_000);
+            p.server_time_ms = said;
+            a.send(&server, ClientMessage::Playback(p)).await;
+            let got = b.drain();
+            let [ServerMessage::SyncPlayback(p)] = &got[..] else { panic!("{got:?}") };
+            assert!((near..near + 500).contains(&p.server_time_ms), "{said}: {}", p.server_time_ms);
+            assert_eq!(server.rooms.lock().await[KEY].last_update_ms, p.server_time_ms);
+        }
+    }
+
+    #[tokio::test]
     async fn a_player_that_drops_freezes_the_position() {
         let server = Server::default();
         let (mut a, mut b) = two_devices(&server).await;
@@ -2169,7 +2353,11 @@ mod tests {
         }
         // MAX_ROOMS ignores link rooms.
         let mut host = Conn::new();
-        host.send(&server, ClientMessage::CreateRoom { username: "h".into() }).await;
+        host.send(
+            &server,
+            ClientMessage::CreateRoom { username: "h".into(), face: Face::default() },
+        )
+        .await;
         assert!(matches!(host.drain()[..], [ServerMessage::RoomCreated { .. }]));
         // ...and a new link room is refused at its own cap.
         let mut c = link(&server, "a").await;
