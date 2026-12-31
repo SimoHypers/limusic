@@ -4103,3 +4103,25 @@ second came in, unless the overlap was written as background vocals.
 - **The service needed no change:** it asks that lines start in order and says nothing about where they end.
 **Layouts:** all that `LyricsView` draws (D186). The line under the cover has room for one line and shows the newest.
 **Binds:** what is sung now is `voices::sung_at`, a list. Nothing new asks for "the" line being sung, except to place the view.
+
+### D216. A guest is kept in step all the time, and a friend is called in from anywhere they are shown (2026-12-31, maintainer's ask)
+**Decision:** a room is heard at the same moment by everyone in it, not started at about the same moment. `listentogether/follow.rs`, and the phone
+has the same two parts (`RoomFollow.kt`, `ServerClock.kt`): a change goes in both.
+- **Where the room is goes by the server's clock** (`RoomClock`): the server stamps its answer to a ping, the quickest of the last six says how far it
+  is, and nobody's own wall clock is asked. A host's word carries the time it gets there.
+- **A guest's player is looked at four times a second** (`Follow`): 60 ms off or more, one jump, aimed past the room by what the last ones took to be
+  heard; from 15 ms, 1% faster or slower until it is there, which nobody hears. It is judged after three exact reads in a row: a player just started
+  is wrong about where it is for up to a second.
+- **A jump that keeps being needed waits longer each time**, up to a minute, until the player stayed in step for 5 s. Skipping all the time is worse
+  than being late.
+- **The host's player leads.** A song takes a moment to be heard, so the host says where it really is once that settles, and only then. Nobody
+  arriving makes it send the song again.
+- **In a room everyone plays at the song's own speed.** The listener's own speed comes back after it.
+- **Calling a friend in** is `friends::invite`, and `friends::call` says whether it can be offered: on their card, their row and their menu, and in
+  the Listen Together window. It opens a room when there is none. "Invited" stands for ten minutes, until they come in or the room ends, everywhere
+  at once. In a room it takes the place of Listen along, which would mean leaving it.
+**Why:** a joiner worked out where to start before the song had loaded, up to 2 s off was let be, and only a pause and a play put it right.
+**Measured:** two real players in one room, on made-up networks: within 10 ms on a usual one, 25 ms on a very poor one, a second or two after a join,
+a pause, a seek or a song change. A server from before this one does not stamp its answers: 25 ms and 90 ms, 150 ms at worst.
+**Binds:** whatever moves a guest's player goes through `Follow`, so it learns what that cost. Bluetooth adds its own delay after all of this, and no
+app is told how much.
