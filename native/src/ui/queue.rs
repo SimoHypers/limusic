@@ -1315,7 +1315,7 @@ impl QueueList {
         // The modes light up when on, as in the player bar.
         let lit = |on: bool| if on { primary } else { muted };
         let (shuffle, dynamic, autoplay) = (q.shuffle, q.dynamic, q.autoplay);
-        let (repeat_icon, next_mode, repeat_label) = super::bar::repeat_step(&q.repeat);
+        let (repeat_icon, repeat_label) = super::bar::repeat_face(&q.repeat);
         let (st, queue, save) = (self.state.clone(), self.queue.clone(), self.queue.clone());
         let clear = self.queue.clone();
         let st_repeat = st.clone();
@@ -1338,9 +1338,7 @@ impl QueueList {
                 lit(repeating),
                 cx,
                 move |_, _, _| {
-                    engine(&st_repeat, move |st| {
-                        Box::pin(async move { st.set_repeat(next_mode).await })
-                    })
+                    engine(&st_repeat, |st| Box::pin(async move { st.cycle_repeat().await }))
                 },
             ))
             .child(icon_button(

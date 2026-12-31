@@ -1190,7 +1190,7 @@ impl Render for Chrome {
             },
         );
 
-        let (repeat_icon, next_mode, repeat_label) = bar::repeat_step(&repeat);
+        let (repeat_icon, repeat_label) = bar::repeat_face(&repeat);
         let (step, step_icon) = if g.short { (40., 20.) } else { (48., 24.) };
         let st = self.state.clone();
         // A podcast episode: its speed in shuffle's place, the skips round play (#500).
@@ -1283,9 +1283,7 @@ impl Render for Chrome {
                 repeat_label,
                 if repeat == "off" || repeat.is_empty() { muted } else { primary },
                 cx,
-                move |_, _, _| {
-                    engine(&st, move |st| Box::pin(async move { st.set_repeat(next_mode).await }))
-                },
+                move |_, _, _| engine(&st, |st| Box::pin(async move { st.cycle_repeat().await })),
             ));
 
         // What the stage shows (one pill, so it reads as a view switch), the volume, cinema.
