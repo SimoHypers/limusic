@@ -1812,6 +1812,29 @@ impl Db {
         let _ = tx.commit();
     }
 
+    /// Duration in seconds for one scanned local track, if stored and positive.
+    pub fn local_track_duration(&self, path: &str) -> Option<i64> {
+        let conn = self.0.lock().unwrap();
+        conn.query_row("SELECT duration_secs FROM local_tracks WHERE path = ?1", [path], |r| {
+            r.get::<_, i64>(0)
+        })
+        .ok()
+        .filter(|&secs| secs > 0)
+    }
+
+    /// Write a fetched `duration` into every saved local playlist row for `video_id` whose JSON
+    /// still has no length.
+    pub fn set_local_track_duration(&self, video_id: &str, duration: &str) {
+        let conn = self.0.lock().unwrap();
+        let _ = conn.execute(
+            "UPDATE local_playlist_tracks
+             SET song_json = json_set(song_json, '$.duration', ?1)
+             WHERE video_id = ?2
+               AND COALESCE(json_extract(song_json, '$.duration'), '') = ''",
+            rusqlite::params![duration, video_id],
+        );
+    }
+
     /// All tracks, or one album's, in album order. ponytail: loads the whole table — a personal
     /// collection is thousands of rows, so paging it would buy nothing.
     pub fn local_tracks(&self, album_key: Option<&str>) -> Vec<LocalTrack> {

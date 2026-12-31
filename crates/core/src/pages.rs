@@ -411,6 +411,7 @@ pub fn local_playlist_page(state: &Arc<AppState>, id: &str) -> Result<PlaylistPa
         .into_iter()
         .filter_map(|(row, json, added_at)| {
             let song: SongItem = serde_json::from_str(&json).ok()?;
+            let song = with_heard_duration(&state.db, song);
             Some(SongItem { set_video_id: Some(row.to_string()), added_at: Some(added_at), ..song })
         })
         .collect();
@@ -432,6 +433,23 @@ pub fn local_playlist_page(state: &Arc<AppState>, id: &str) -> Result<PlaylistPa
         owner_thumbnail: None,
     })
 }
+
+/// Fill a missing track duration from `local_tracks` or `listen_songs` when opening a saved local
+/// playlist. Only the database: a page must not open every audio file it lists.
+fn with_heard_duration(db: &Db, mut song: SongItem) -> SongItem {
+    if song.duration.as_deref().is_none_or(str::is_empty) {
+        song.duration = if crate::local::is_local_song(&song.video_id) {
+            crate::local::song_duration(db, &song.video_id)
+        } else {
+            db.heard_song(&song.video_id)
+                .and_then(|j| serde_json::from_str::<SongItem>(&j).ok())
+                .and_then(|h| h.duration)
+                .filter(|d| !d.is_empty())
+        };
+    }
+    song
+}
+
 /// Lowercase, accents off, apostrophes gone ("don't" is "dont"), `&` as "and", anything else that
 /// isn't a letter or digit as a space. Letters of every script survive.
 pub fn norm(s: &str) -> String {
@@ -595,5 +613,27 @@ mod tests {
         assert_eq!(ids, [("o1", "n1"), ("o2", "n2")]);
         let json: SongItem = serde_json::from_str(&moves[0].2).unwrap();
         assert_eq!(json, tracks[0], "the new track is what the history shows from now on");
+    }
+
+    #[test]
+    fn a_playlist_track_without_duration_borrows_the_heard_one() {
+        let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+        let heard_json = serde_json::to_string(&SongItem {
+            video_id: "v1".into(),
+            duration: Some("3:30".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        db.record_listen("v1", &heard_json, 100, 210);
+
+        let missing = SongItem { video_id: "v1".into(), duration: None, ..Default::default() };
+        assert_eq!(with_heard_duration(&db, missing).duration.as_deref(), Some("3:30"));
+
+        let keep =
+            SongItem { video_id: "v1".into(), duration: Some("4:00".into()), ..Default::default() };
+        assert_eq!(with_heard_duration(&db, keep).duration.as_deref(), Some("4:00"));
+
+        let unknown = SongItem { video_id: "v2".into(), duration: None, ..Default::default() };
+        assert_eq!(with_heard_duration(&db, unknown).duration, None);
     }
 }
