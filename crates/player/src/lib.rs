@@ -531,7 +531,7 @@ fn spawn_deck_events(mpv: &Arc<Mpv>, deck: usize, decks: Arc<Decks>) -> Result<(
     let ev = EventContext::new(mpv.ctx);
     ev.disable_deprecated_events().ok();
     ev.observe_property("time-pos", Format::Double, 0)?;
-    ev.observe_property("duration", Format::Double, 1)?;
+    ev.observe_property("duration", Format::Double, DURATION_REPLY)?;
     ev.observe_property("pause", Format::Flag, 2)?;
     ev.observe_property("idle-active", Format::Flag, 3)?;
     ev.observe_property("path", Format::String, 4)?;
@@ -1869,12 +1869,11 @@ fn event_loop(mut ev: EventContext, deck: usize, decks: Arc<Decks>) {
                         }
                         // mpv only reports a property that changed, so a song exactly as long as
                         // the one before it (or the same one again) never says its length, which
-                        // the app forgot when the queue moved on.
-                        (live() && !on_air)
-                            .then(|| decks.mpv(deck)?.get_property::<f64>("duration").ok())
-                            .flatten()
-                            .filter(|d| *d == duration)
-                            .map(PlayerEvent::Duration)
+                        // the app forgot when the queue moved on. Watched anew, it is said once
+                        // more, as an event: asking for it here could stall this loop (above).
+                        ev.unobserve_property(DURATION_REPLY).ok();
+                        ev.observe_property("duration", Format::Double, DURATION_REPLY).ok();
+                        None
                     }
                     Event::EndFile(reason) => match reason as i32 {
                         // A manual change is under way and the app already moved on: advancing
@@ -1976,6 +1975,9 @@ const MIN_MANUAL_FADE: f64 = 0.2;
 /// with no loudness gain and no pitch shift.
 /// The observer id of deck a's `audio-device-list` (the deck's own are 0 to 5).
 const DEVICES_REPLY: u64 = 6;
+
+/// The observer id of a deck's `duration`, which every new file watches anew.
+const DURATION_REPLY: u64 = 1;
 
 /// mpv's `audio-device-list`, every driver's outputs; `None` when it could not be read.
 fn device_list(mpv: &Mpv) -> Option<Vec<AudioDevice>> {
