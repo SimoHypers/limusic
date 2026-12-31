@@ -469,7 +469,7 @@ impl PositionThrottle {
     }
 }
 
-fn spawn_event_pump(state: Arc<AppState>, mut events: UnboundedReceiver<PlayerEvent>) {
+pub(crate) fn spawn_event_pump(state: Arc<AppState>, mut events: UnboundedReceiver<PlayerEvent>) {
     rt::spawn(async move {
         let app = state.app.clone();
         let mut throttle = PositionThrottle::new();

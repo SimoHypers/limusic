@@ -24,6 +24,7 @@ use crate::discord::DiscordHandle;
 use crate::equalizer::Equalizer;
 use crate::friends::FriendsSession;
 use crate::host::App;
+use crate::listentogether::follow::{Act, Follow, Move, JUMP};
 use crate::listentogether::{LtSession, SyncCommand};
 use crate::media::MediaHandle;
 use crate::orchestrator::{Orchestrator, PlaybackData, PlaybackPing, ResolveError};
@@ -206,6 +207,12 @@ pub struct AppState {
     /// A file opened and its sound hasn't started yet. Its track was published to the linked
     /// devices before that, so they are checked against the first moving position (`on_position`).
     link_unheard: AtomicBool,
+    /// Listen Together guest: how this player keeps to the room.
+    lt_follow: std::sync::Mutex<Follow>,
+    /// The room's song this player has open, `None` while another one loads.
+    lt_loaded: std::sync::Mutex<Option<String>>,
+    /// [`Self::lt_keep_step`] runs.
+    lt_stepping: AtomicBool,
     /// Latest mpv position (f64 bits) + wall-clock secs of the last DB write, for throttled
     /// resume-position persistence.
     latest_position: AtomicU64,
@@ -1124,6 +1131,9 @@ impl AppState {
             remote_sent: std::sync::Mutex::default(),
             remote_hold: std::sync::Mutex::default(),
             link_unheard: AtomicBool::new(false),
+            lt_follow: Default::default(),
+            lt_loaded: Default::default(),
+            lt_stepping: AtomicBool::new(false),
             generation: AtomicU64::new(0),
             rate_epoch: AtomicU64::new(0),
             comments: std::sync::Mutex::new(innertube::CommentsSession::default()),
@@ -6145,7 +6155,8 @@ impl AppState {
         match cmd {
             SyncCommand::HostSeed => {
                 self.apply_crossfade().await;
-                self.lt_host_seed().await
+                self.lt_host_seed().await;
+                self.lt_sync_soon();
             }
             // Role already flipped; nothing to undo. Not always a *leave*: a promotion to host
             // sends one too, which is why `apply_crossfade` re-reads the role instead of
@@ -6179,29 +6190,22 @@ impl AppState {
                 self.apply_crossfade().await;
                 self.lt_apply_state(state).await
             }
-            SyncCommand::ChangeTrack { track: Some(track), position_ms, playing, queue } => {
-                self.lt_apply_change_track(track, position_ms, playing, queue).await
+            SyncCommand::ChangeTrack { track: Some(track), queue } => {
+                self.lt_open(track, queue).await
             }
             // The host moved to something we can't play (a local file). Carrying on with the last
             // song would put us out of step with the room, so wait for the next one.
-            SyncCommand::ChangeTrack { track: None, queue, .. } => {
+            SyncCommand::ChangeTrack { track: None, queue } => {
                 let _ = self.player.pause();
                 self.lt_mirror_queue(queue).await;
             }
-            SyncCommand::Play { position_ms } => self.lt_apply_play(position_ms).await,
-            SyncCommand::Pause { position_ms } => self.lt_apply_pause(position_ms).await,
-            SyncCommand::Seek { position_ms } => {
-                let target = position_ms as f64 / 1000.0;
-                // Already there when this guest's own seek started it (`user_seek`).
-                if (self.current_position() - target).abs() > 0.35 {
-                    let _ = self.player.seek(target);
-                }
-            }
+            SyncCommand::Align => self.lt_align(),
             SyncCommand::SyncQueue { queue } => self.lt_mirror_queue(queue).await,
             SyncCommand::Modes { shuffle, repeat } => self.lt_apply_modes(shuffle, &repeat).await,
             SyncCommand::GuestAdd { track } => self.lt_enqueue_track(track).await,
             SyncCommand::GuestControl(action) => self.lt_guest_control(action).await,
         }
+        self.lt_keep_step().await;
     }
 
     /// Guest: apply a full room-state snapshot (join / reconnect / re-sync). If the current track is
@@ -6214,56 +6218,167 @@ impl AppState {
             let _ = self.player.pause();
             return;
         };
-        let already_loaded = {
-            let q = self.queue.lock().await;
-            q.items.get(q.current).map(|i| i.video_id == track.id).unwrap_or(false)
+        self.lt_open(track, state.queue).await;
+    }
+
+    /// Guest: be on the room's song where the room is. One already open stays open, as when
+    /// somebody comes in and the host says again what it plays.
+    async fn lt_open(&self, track: Track, upcoming: Vec<Track>) {
+        let open = {
+            let mut q = self.queue.lock().await;
+            let open = q.items.get(q.current).is_some_and(|i| i.video_id == track.id)
+                && !self.current_loading()
+                && !self.player.is_idle();
+            if open && !std::mem::replace(&mut q.room_rows, true) {
+                let own = q.current;
+                q.items.drain(..own);
+                q.current = 0;
+                q.prev_context = None;
+                q.epoch += 1;
+            }
+            open
         };
-        if already_loaded && !self.player.is_idle() {
-            {
-                let mut q = self.queue.lock().await;
-                if !std::mem::replace(&mut q.room_rows, true) {
-                    let own = q.current;
-                    q.items.drain(..own);
-                    q.current = 0;
-                    q.prev_context = None;
-                    q.epoch += 1;
-                }
-            }
-            let target = state.position_ms as f64 / 1000.0;
-            if state.is_playing {
-                // Only correct meaningful drift — avoid a re-buffer glitch when we're already synced
-                // (e.g. the post-join auto re-sync after the initial compensation nailed it).
-                if (self.current_position() - target).abs() > 0.35 {
-                    let _ = self.player.seek(target);
-                }
-                let _ = self.player.play();
-            } else {
-                if target > 0.5 {
-                    let _ = self.player.seek(target);
-                }
-                let _ = self.player.pause();
-            }
-            // A re-sync/reconnect snapshot also carries the queue — mirror it so guest adds that
-            // happened while we were away aren't missing until the next track change.
-            self.lt_mirror_queue(state.queue).await;
+        if open {
+            *self.lt_loaded.lock().unwrap() = Some(track.id);
+            self.lt_align();
+            self.lt_mirror_queue(upcoming).await;
         } else {
-            self.lt_apply_change_track(track, state.position_ms, state.is_playing, state.queue)
-                .await;
+            self.lt_load(track, upcoming).await;
         }
     }
 
-    /// Guest: load a host-chosen track, seek to its live position, set play/pause, mirror the queue.
-    async fn lt_apply_change_track(
-        &self,
-        track: Track,
-        position_ms: i64,
-        playing: bool,
-        upcoming: Vec<Track>,
-    ) {
-        // Timestamp entry: resolving + loading the stream takes ~1–2s, during which the host keeps
-        // playing. We add that elapsed wall-time to the seek target so the guest lands on the host's
-        // *live* position, not the stale one captured at join. context/19 §6.5.
-        let t0 = std::time::Instant::now();
+    /// Ask where the room is once more, in a moment: the clock is only as good as the message that
+    /// got here fastest, and by then the first few pings have timed the way.
+    fn lt_sync_soon(&self) {
+        let lt = self.lt.clone();
+        crate::rt::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            lt.request_sync().await;
+        });
+    }
+
+    /// Guest: go where the room is, now.
+    fn lt_align(&self) {
+        let Some((room, playing)) = self.lt.room_at() else { return };
+        let off = (room - self.heard_ms()).abs();
+        let to = {
+            let mut follow = self.lt_follow.lock().unwrap();
+            follow.moved();
+            if !playing {
+                follow.rest();
+                // Nobody hears a jump while it is paused.
+                (off > 30.0).then_some(room)
+            } else {
+                let there = self.player.buffered_to().is_some_and(|to| room < to * 1000.0);
+                let how = if there { Move::Seek } else { Move::Load };
+                (off >= JUMP).then(|| follow.aim(how, room))
+            }
+        };
+        self.player.nudge(1.0);
+        if !playing {
+            let _ = self.player.pause();
+        }
+        if let Some(to) = to {
+            let _ = self.player.seek(to / 1000.0);
+        }
+        if playing {
+            let _ = self.player.play();
+        }
+    }
+
+    /// The position being heard, in ms.
+    fn heard_ms(&self) -> f64 {
+        self.player.clock().unwrap_or_else(|| self.current_position()).max(0.0) * 1000.0
+    }
+
+    /// While in a room: a guest's player stays with it, and a host's room stays with the host's
+    /// player. Runs from the first sync to the end of the room.
+    async fn lt_keep_step(self: &Arc<Self>) {
+        if !self.lt.in_room().await || self.lt_stepping.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let me = self.clone();
+        crate::rt::spawn(async move {
+            loop {
+                let mut host = None;
+                while me.lt.in_room().await {
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                    if me.lt.is_host().await {
+                        me.player.nudge(1.0);
+                        host = me.lt_lead(host).await;
+                    } else {
+                        me.lt_step().await;
+                    }
+                }
+                me.lt_follow.lock().unwrap().rest();
+                me.player.nudge(1.0);
+                me.lt_stepping.store(false, Ordering::SeqCst);
+                // Out of one room and into the next in between: this one goes on.
+                if !me.lt.in_room().await || me.lt_stepping.swap(true, Ordering::SeqCst) {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// Guest: one look at how far off the room this player is ([`Follow`]).
+    async fn lt_step(&self) {
+        let room = self.lt.room_at().filter(|(_, playing)| *playing).map(|(at, _)| at);
+        let song = self.lt.room_track().await;
+        let end = {
+            let q = self.queue.lock().await;
+            // A broadcast has no place of its own to be at.
+            if q.live || q.duration <= 0.0 {
+                0.0
+            } else {
+                q.duration * 1000.0
+            }
+        };
+        // The host is about to say what comes next, or that it goes round again.
+        let room = room.filter(|at| at + 500.0 < end).filter(|_| {
+            song.is_some()
+                && song == *self.lt_loaded.lock().unwrap()
+                && self.is_playing.load(Ordering::Relaxed)
+        });
+        let (act, rate) = {
+            let mut follow = self.lt_follow.lock().unwrap();
+            let act = match (room, self.player.clock()) {
+                (Some(room), Some(here)) => {
+                    let ready = self.player.buffered_to().unwrap_or(f64::INFINITY);
+                    follow.tick(std::time::Instant::now(), here * 1000.0, ready * 1000.0, room)
+                }
+                _ => {
+                    follow.rest();
+                    Act::Stay
+                }
+            };
+            (act, follow.rate())
+        };
+        self.player.nudge(rate);
+        if let Act::Seek(to) = act {
+            let _ = self.player.seek(to / 1000.0);
+        }
+    }
+
+    /// Host: a song takes a moment to be heard and a connection can stall, so the room is told
+    /// where this player really is once that settles. `last`: how far off it was a look ago.
+    async fn lt_lead(&self, last: Option<f64>) -> Option<f64> {
+        let (room, playing) = self.lt.room_at()?;
+        if !playing || !self.is_playing.load(Ordering::Relaxed) {
+            return None;
+        }
+        let here = self.player.clock()? * 1000.0;
+        let off = here - room;
+        if off.abs() > 12.0 && last.is_some_and(|l| (l - off).abs() < 5.0) {
+            self.lt.broadcast_playback(Playback::at(PlaybackKind::Seek, here as i64)).await;
+            return None;
+        }
+        Some(off)
+    }
+
+    /// Guest: load a host-chosen track where the room is, and mirror the queue.
+    async fn lt_load(&self, track: Track, upcoming: Vec<Track>) {
+        *self.lt_loaded.lock().unwrap() = None;
         // Bump the generation so any in-flight local resolve discards itself.
         let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         {
@@ -6308,23 +6423,36 @@ impl AppState {
         if self.generation.load(Ordering::SeqCst) != gen {
             return; // superseded by a newer sync
         }
-        // The load lands on the live position directly (`start=`), so there is no blip of audio at
-        // 0 and no lost post-load seek (see `Player::load`).
-        let target_ms =
-            if playing { position_ms + t0.elapsed().as_millis() as i64 } else { position_ms };
-        let pos = target_ms as f64 / 1000.0;
+        // The host went on while this one resolved: the command for that is next in line.
+        if self.lt.room_track().await.as_ref() != Some(&track.id) {
+            return;
+        }
+        let Some((room, playing)) = self.lt.room_at() else { return };
+        // The load lands where the room will be once it is heard (`start=`), so there is no blip
+        // of audio at 0 and no lost post-load seek (see `Player::load`).
+        let target = {
+            let mut follow = self.lt_follow.lock().unwrap();
+            if playing {
+                follow.aim(Move::Load, room)
+            } else {
+                room
+            }
+        };
+        self.player.nudge(1.0);
+        let pos = target / 1000.0;
         let stream_url = mpv_stream_url(&data);
         if let Err(e) = self.player.load(
             &stream_url,
             &data.headers,
             self.track_gain(data.loudness_db),
-            (pos > 0.5).then_some(pos),
+            (pos > 0.05).then_some(pos),
             data.live,
         ) {
             self.emit_error(&track.id, &e.to_string());
             return;
         }
         let _ = if playing { self.player.play() } else { self.player.pause() };
+        *self.lt_loaded.lock().unwrap() = Some(track.id.clone());
         {
             let mut q = self.queue.lock().await;
             q.current_loudness_db = data.loudness_db;
@@ -6364,19 +6492,12 @@ impl AppState {
             self.emit_own("playback-state", "paused");
         }
         self.emit_queue().await;
-        // The elapsed-compensation above still can't see mpv's own decode/buffer startup. Fire one
-        // delayed re-sync so the guest snaps to the host's live position once audio is actually
-        // flowing. Re-sync is seek-only for the loaded track, so there's no reload blip.
         if playing {
-            let lt = self.lt.clone();
-            crate::rt::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
-                lt.request_sync().await;
-            });
+            self.lt_sync_soon();
         }
         // A guest may still be the device link's player: what it plays is published there (the
         // Listen Together half of this no-ops for a guest).
-        self.lt_broadcast_current_track(target_ms, playing).await;
+        self.lt_broadcast_current_track(target as i64, playing).await;
         // Resolve the host's next track now, into the URL cache, so its ChangeTrack only has to
         // load it. A guest never primes (the host decides what is next), so without this every
         // track change waited on a full resolve, a gap of a second or more the host doesn't have.
@@ -6388,29 +6509,6 @@ impl AppState {
                 }
             });
         }
-    }
-
-    /// Guest: apply a play, correcting position if it drifted past tolerance.
-    ///
-    /// No latency offset. The server stamps `server_time_ms` for one, but subtracting it from this
-    /// machine's clock measures the clock difference between the two machines as much as the
-    /// transit, and a guest whose clock ran a few seconds fast landed that far ahead. The transit
-    /// itself is tens of ms, far inside the 2s tolerance.
-    async fn lt_apply_play(&self, position_ms: i64) {
-        let cur_ms = (self.current_position() * 1000.0) as i64;
-        if (cur_ms - position_ms).abs() > 2000 {
-            let _ = self.player.seek(position_ms as f64 / 1000.0);
-        }
-        let _ = self.player.play();
-    }
-
-    /// Guest: apply a pause, correcting position if it drifted past tolerance.
-    async fn lt_apply_pause(&self, position_ms: i64) {
-        let cur_ms = (self.current_position() * 1000.0) as i64;
-        if (cur_ms - position_ms).abs() > 2000 {
-            let _ = self.player.seek(position_ms as f64 / 1000.0);
-        }
-        let _ = self.player.pause();
     }
 
     /// Broadcast the current track + upcoming queue as a ChangeTrack: to the device link (through
@@ -6572,7 +6670,7 @@ impl AppState {
 
     /// Host: seed a freshly-created room with whatever we're currently playing.
     async fn lt_host_seed(&self) {
-        let position_ms = (self.current_position() * 1000.0) as i64;
+        let position_ms = self.heard_ms() as i64;
         // `is_idle` only says whether a file is loaded — it's still false while paused, so seeding
         // from it would tell guests to play a song the host has paused.
         let playing = self.is_playing.load(Ordering::Relaxed);
@@ -6587,7 +6685,7 @@ impl AppState {
         if !lt_host && !self.link.linked() {
             return;
         }
-        let pos_ms = (self.current_position() * 1000.0) as i64;
+        let pos_ms = self.heard_ms() as i64;
         let p = if playing {
             let mut p = Playback::at(PlaybackKind::Play, pos_ms);
             p.playing = true;
@@ -6614,10 +6712,11 @@ impl AppState {
         if self.lt.is_guest().await {
             // The host controls the timeline. A room that lets guests seek gets it at once here
             // too, so the bar doesn't jump back while the host's broadcast is on its way; that
-            // broadcast then finds this player already there (`SyncCommand::Seek`).
+            // broadcast then finds this player already there (`SyncCommand::Align`).
             if self.lt.guest_control(RemoteAction::Seek { position_ms }).await
                 && !self.player.is_idle()
             {
+                self.lt.expect_at(position_ms);
                 self.player.seek(position).map_err(|e| e.to_string())?;
                 self.latest_position.store(position.to_bits(), Ordering::SeqCst);
             }
@@ -8996,6 +9095,128 @@ mod tests {
         assert_eq!(super::sleep_gain(super::SLEEP_FADE_MS * 9), 1.);
         assert_eq!(super::sleep_gain(super::SLEEP_FADE_MS / 2), 0.25);
         assert_eq!(super::sleep_gain(0), 0.);
+    }
+
+    /// Two players in one room, each with a real file, output and connection, and how far apart they
+    /// are heard. Needs a sync server, a server that has the songs, and no way out to the internet:
+    /// `LIMUSIC_STEP="ws://127.0.0.1:8083/ws http://127.0.0.1:8090/a.opus"`. Prints ms, guest behind
+    /// the host.
+    #[test]
+    #[ignore = "needs LIMUSIC_STEP, see above"]
+    fn a_guest_is_heard_in_step_with_the_host() {
+        use super::{AppState, Arc, Clients, InnerTube, LinkSession, Player};
+        struct NoWindow;
+        impl crate::host::Frontend for NoWindow {
+            fn emit_json(&self, _event: &str, _json: String) {}
+        }
+        let env = std::env::var("LIMUSIC_STEP").unwrap();
+        let (room, songs) = env.split_once(' ').unwrap();
+        let ids = ["stepTone001", "stepTone002"];
+        let side = |name: &str| {
+            let app = crate::host::App::new(NoWindow);
+            let dir = std::env::temp_dir().join(format!("limusic-step-{name}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let db = Arc::new(crate::db::Db::open(std::path::Path::new(":memory:")).unwrap());
+            db.set_setting("autoplay", "false");
+            for id in ids {
+                let row = crate::db::CachedStream {
+                    url: format!("{songs}?{id}"),
+                    itag: 251,
+                    expires_at: i64::MAX,
+                    loudness_db: None,
+                    is_video: Some(false),
+                    is_episode: Some(false),
+                    ping_url: None,
+                    ping_client: None,
+                    client: None,
+                    watchtime_url: None,
+                    artists: None,
+                };
+                db.put_stream(id, &row, 0);
+            }
+            let (link, _) = LinkSession::new(app.clone(), db.clone());
+            let lastfm = crate::lastfm::spawn(app.clone(), None, None, Default::default());
+            let mut player = Player::new(&dir.to_string_lossy()).unwrap();
+            let events = player.take_events().unwrap();
+            player.set_audio_device(Some(&format!("pipewire/step-{name}")));
+            let (lt, mut sync) = crate::listentogether::LtSession::new(
+                app.clone(),
+                room.into(),
+                true,
+                false,
+                Default::default(),
+            );
+            let state = Arc::new(AppState::new(
+                InnerTube::new(Default::default(), None).unwrap(),
+                Clients::bundled(),
+                player,
+                db.clone(),
+                app.clone(),
+                Arc::new(crate::orchestrator::tests::orchestrator()),
+                lt,
+                link,
+                crate::friends::FriendsSession::new(app.clone(), db, &dir),
+                dir.clone(),
+                dir,
+                None,
+                None,
+                lastfm,
+            ));
+            app.manage(state.clone());
+            crate::boot::spawn_event_pump(state.clone(), events);
+            let st = state.clone();
+            crate::rt::spawn(async move {
+                while let Some(cmd) = sync.recv().await {
+                    st.apply_sync(cmd).await;
+                }
+            });
+            state
+        };
+        crate::rt::block_on(async {
+            let (host, guest) = (side("host"), side("guest"));
+            let wait = |ms| tokio::time::sleep(std::time::Duration::from_millis(ms));
+            let off = || {
+                let (h, g) = (host.player.clock()?, guest.player.clock()?);
+                Some((h - g) * 1000.0)
+            };
+            let watch = |what: &'static str, secs: u64| {
+                let off = &off;
+                async move {
+                    let mut all = Vec::new();
+                    for _ in 0..secs * 4 {
+                        wait(250).await;
+                        all.push(off().unwrap_or(f64::NAN).round());
+                    }
+                    println!("{what}: {all:?}");
+                    all.pop().unwrap()
+                }
+            };
+            let items = ids
+                .map(|id| innertube::SongItem { duration: Some("3:20".into()), ..song(id, None) });
+            host.play_tracks(items.to_vec(), Some(0), None, None, false, None, None).await;
+            wait(4000).await;
+            host.lt.create_room_for_friends("Host".into(), true).await;
+            let code = loop {
+                wait(50).await;
+                let s = host.lt.snapshot().await;
+                if let Some(c) = s["roomCode"].as_str().filter(|c| !c.is_empty()) {
+                    break c.to_owned();
+                }
+            };
+            guest.lt.join_room(code, "Guest".into()).await;
+            let mut last = vec![watch("joined", 14).await];
+            host.pause().await;
+            wait(1500).await;
+            host.play().await;
+            last.push(watch("paused and played", 8).await);
+            host.user_seek(90.0).await.unwrap();
+            last.push(watch("sought", 8).await);
+            host.next_in_queue().await;
+            last.push(watch("next song", 12).await);
+            guest.lt.leave().await;
+            host.lt.leave().await;
+            assert!(last.iter().all(|o| o.abs() < 50.0), "{last:?}");
+        });
     }
 
     /// The linked devices go by what was published last, so a loop and a start that took a while

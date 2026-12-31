@@ -1348,6 +1348,30 @@ impl Player {
         self.decks.speed()
     }
 
+    /// How far the audio that has come in goes, in seconds.
+    pub fn buffered_to(&self) -> Option<f64> {
+        self.mpv().get_property::<f64>("demuxer-cache-time").ok()
+    }
+
+    /// Play at `rate` times the user's tempo, for a Listen Together guest catching up with the
+    /// room. Meant for a percent: the pitch goes along, so mpv only resamples and there is no cut.
+    /// [`Self::speed`] stays the user's.
+    pub fn nudge(&self, rate: f64) {
+        let speed = self.speed() * rate;
+        let mpv = self.mpv();
+        if mpv.get_property::<f64>("speed").is_ok_and(|s| (s - speed).abs() < 1e-6) {
+            return;
+        }
+        // Off before the speed leaves 1 and on after it is back, or mpv puts in a time stretch.
+        if rate != 1.0 {
+            let _ = mpv.set_property("audio-pitch-correction", false);
+        }
+        let _ = mpv.set_property("speed", speed);
+        if rate == 1.0 {
+            let _ = mpv.set_property("audio-pitch-correction", true);
+        }
+    }
+
     /// Where the audio being heard is right now, in seconds, for a caller that has to stamp an
     /// instant (the lyric editor's taps). `None` with nothing loaded.
     ///

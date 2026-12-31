@@ -7,14 +7,16 @@
 //! No back-reference to `AppState` (avoids an Arc cycle): everything the connection needs is the
 //! `AppHandle` (to emit UI events) and the sync channel.
 
+pub mod follow;
 pub mod invite;
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::host::App;
+use follow::RoomClock;
 use futures_util::{SinkExt, StreamExt};
 use listen_protocol::{
     ClientMessage, Playback, PlaybackKind, RemoteAction, RoomState, ServerMessage, Suggestion,
@@ -43,35 +45,16 @@ pub enum SyncCommand {
     /// position, set play/pause, mirror the queue.
     ApplyState(RoomState),
     /// `track` is `None` when the host is on something a guest can't play (a local file).
-    ChangeTrack {
-        track: Option<Track>,
-        position_ms: i64,
-        playing: bool,
-        queue: Vec<Track>,
-    },
-    Play {
-        position_ms: i64,
-    },
-    Pause {
-        position_ms: i64,
-    },
-    Seek {
-        position_ms: i64,
-    },
+    ChangeTrack { track: Option<Track>, queue: Vec<Track> },
+    /// The room played, paused or moved: be where it is now ([`LtSession::room_at`]).
+    Align,
     /// Guest: mirror the host's upcoming queue (a guest added/the host removed a track).
-    SyncQueue {
-        queue: Vec<Track>,
-    },
+    SyncQueue { queue: Vec<Track> },
     /// Guest: the host's shuffle and repeat, for the buttons (#603).
-    Modes {
-        shuffle: bool,
-        repeat: String,
-    },
+    Modes { shuffle: bool, repeat: String },
     /// Host: a guest's track to insert at the guest boundary (auto-approved suggestion,
     /// `queued_by` already stamped with the guest's name).
-    GuestAdd {
-        track: Track,
-    },
+    GuestAdd { track: Track },
     /// Host: a guest's control, already let through by [`Inner::admit_guest`]. A queue row is
     /// named by its place in the queue the guests were sent: 0 the playing track, then the
     /// shareable rows after it (`AppState::current_change_track`).
@@ -160,7 +143,7 @@ struct Inner {
     /// person into this room, for as long as an invite is good.
     // shortcut: a name is no proof. Whoever has the room's code and takes the name first gets in; a
     // ticket in the join message when the sync server's protocol is next extended.
-    expected: Vec<(String, std::time::Instant)>,
+    expected: Vec<(String, Instant)>,
     /// What this listener picked to stand for them. A preference like the two above.
     face: Face,
     /// The Friends face `face` was last set to: a newer one takes its place, a picked one does not.
@@ -168,7 +151,7 @@ struct Inner {
     /// The room's flag: the host lets guests control it. What a guest's controls go by.
     guest_control: bool,
     /// Host: when the last guest track change ran, for [`GUEST_SKIP_GAP`].
-    last_guest_skip: Option<std::time::Instant>,
+    last_guest_skip: Option<Instant>,
 }
 
 /// Host: the least time between two guest track changes. Each is a stream resolve on the host's
@@ -261,7 +244,7 @@ impl Inner {
     /// Host: whether to run a guest's control. Only what a guest's player bar and queue panel
     /// send; adding goes through suggestions as before, and replacing the queue and the Autoplay
     /// setting stay the host's.
-    fn admit_guest(&mut self, action: &RemoteAction, now: std::time::Instant) -> bool {
+    fn admit_guest(&mut self, action: &RemoteAction, now: Instant) -> bool {
         if self.role != Role::Host || !self.lets_guests() {
             return false;
         }
@@ -318,6 +301,8 @@ pub struct LtSession {
     app: App,
     inner: Arc<Mutex<Inner>>,
     sync_tx: mpsc::UnboundedSender<SyncCommand>,
+    /// Where the room is, kept as its messages come in: a command waits its turn, the clock doesn't.
+    clock: std::sync::Mutex<RoomClock>,
     /// Bumped to cancel the running connection loop (leave / new connection).
     gen: AtomicU64,
 }
@@ -345,6 +330,7 @@ impl LtSession {
             app,
             inner: Arc::new(Mutex::new(inner)),
             sync_tx,
+            clock: Default::default(),
             gen: AtomicU64::new(0),
         });
         (s, sync_rx)
@@ -368,7 +354,7 @@ impl LtSession {
 
     /// Host: let these people in when they knock, by the name they go by.
     pub async fn expect(&self, names: Vec<String>) {
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         self.inner.lock().await.expected.extend(names.into_iter().map(|n| (n, now)));
     }
 
@@ -464,12 +450,49 @@ impl LtSession {
         inner.users.iter().find(|u| u.user_id == me).map(|u| u.username.clone())
     }
 
+    /// Where the room is right now in ms, and whether it plays. For a host, by what it said last.
+    pub fn room_at(&self) -> Option<(f64, bool)> {
+        self.clock.lock().unwrap().room_at(Instant::now())
+    }
+
+    /// Guest: the room will be at `position_ms`, asked for from here and not confirmed yet.
+    pub fn expect_at(&self, position_ms: i64) {
+        let mut clock = self.clock.lock().unwrap();
+        let playing = clock.plays();
+        clock.said(position_ms, playing, Instant::now());
+    }
+
+    /// The song the room is on.
+    pub async fn room_track(&self) -> Option<String> {
+        self.inner.lock().await.current_track.as_ref().map(|t| t.id.clone())
+    }
+
     /// Host: broadcast a playback action to the room. No-op unless we're the host and connected.
     pub async fn broadcast_playback(&self, mut p: Playback) {
         keep_shareable(&mut p);
         let mut inner = self.inner.lock().await;
         if inner.role != Role::Host {
             return;
+        }
+        {
+            let mut clock = self.clock.lock().unwrap();
+            let playing = match p.kind {
+                PlaybackKind::Play => Some(true),
+                PlaybackKind::Pause => Some(false),
+                PlaybackKind::Seek => Some(clock.plays()),
+                // A file only this computer has: the room waits for the next song.
+                PlaybackKind::ChangeTrack => Some(p.playing && p.track.is_some()),
+                PlaybackKind::SyncQueue | PlaybackKind::SetVolume => None,
+            };
+            if let Some(playing) = playing {
+                let now = Instant::now();
+                clock.said(p.position_ms, playing, now);
+                // As it is by the time the server has it, and when that is.
+                p.server_time_ms = clock.arrival(now);
+                if playing {
+                    p.position_ms += clock.one_way() as i64;
+                }
+            }
         }
         // The server tells everyone but us, so what the dialog shows as playing is ours to keep.
         let moved = p.kind == PlaybackKind::ChangeTrack && inner.current_track != p.track;
@@ -586,6 +609,7 @@ impl LtSession {
     async fn start(self: &Arc<Self>, initial: ClientMessage, for_friends: Option<bool>) {
         // Cancel any existing connection, reset, then spawn a fresh loop.
         self.gen.fetch_add(1, Ordering::SeqCst);
+        *self.clock.lock().unwrap() = RoomClock::default();
         {
             let mut inner = self.inner.lock().await;
             inner.reset_room();
@@ -652,10 +676,13 @@ impl LtSession {
                     });
                     // App-level keepalive.
                     let ping = {
-                        let tx = otx.clone();
+                        let (tx, me) = (otx.clone(), self.clone());
+                        me.clock.lock().unwrap().reconnected();
                         tokio::spawn(async move {
-                            loop {
-                                tokio::time::sleep(Duration::from_secs(25)).await;
+                            // The first few one after the other: they time the way there.
+                            for wait in [0, 1, 1, 2].into_iter().chain(std::iter::repeat(25)) {
+                                tokio::time::sleep(Duration::from_secs(wait)).await;
+                                me.clock.lock().unwrap().asked(Instant::now());
                                 if tx.send(ClientMessage::Ping).is_err() {
                                     break;
                                 }
@@ -663,7 +690,7 @@ impl LtSession {
                         })
                     };
 
-                    let mut last_heard = std::time::Instant::now();
+                    let mut last_heard = Instant::now();
                     loop {
                         // Poll the cancel generation even when idle: `leave()` bumps it but the
                         // server doesn't close the socket on LeaveRoom, so we'd otherwise park here.
@@ -688,7 +715,7 @@ impl LtSession {
                             break;
                         }
                         let Some(next) = next else { break }; // stream ended
-                        last_heard = std::time::Instant::now();
+                        last_heard = Instant::now();
                         match next {
                             Ok(Message::Text(t)) => {
                                 match serde_json::from_str::<ServerMessage>(&t) {
@@ -754,8 +781,22 @@ impl LtSession {
     /// Handle one server message. Returns `true` if the connection should close (fatal).
     async fn handle(&self, mut sm: ServerMessage) -> bool {
         sanitize(&mut sm);
+        if let ServerMessage::JoinApproved { state, .. }
+        | ServerMessage::Reconnected { state, .. }
+        | ServerMessage::SyncState { state } = &sm
+        {
+            // The server works the position out as it answers. A host hears its own word back, late
+            // if it took long to get there, and `lt_lead` puts that right.
+            let (at, stamp, now) = (state.position_ms, state.last_update_ms, Instant::now());
+            let mut clock = self.clock.lock().unwrap();
+            clock.sent_at(stamp, now);
+            clock.heard(at, stamp, state.is_playing, now);
+        }
         match sm {
-            ServerMessage::Pong => return false,
+            ServerMessage::Pong { server_time_ms } => {
+                self.clock.lock().unwrap().answered(server_time_ms, Instant::now());
+                return false;
+            }
             // Device link messages: the server never sends them to a Listen Together socket.
             ServerMessage::LinkJoined { .. }
             | ServerMessage::PairCode { .. }
@@ -767,7 +808,7 @@ impl LtSession {
                 let Ok(action) = serde_json::from_value::<RemoteAction>(action) else {
                     return false;
                 };
-                let run = self.inner.lock().await.admit_guest(&action, std::time::Instant::now());
+                let run = self.inner.lock().await.admit_guest(&action, Instant::now());
                 if run {
                     let _ = self.sync_tx.send(SyncCommand::GuestControl(action));
                 }
@@ -968,6 +1009,24 @@ impl LtSession {
 
     /// Translate a broadcast playback action into a bridge command (guest side).
     async fn apply_playback(&self, p: Playback) {
+        let undated = {
+            let mut clock = self.clock.lock().unwrap();
+            let playing = match p.kind {
+                PlaybackKind::Play => Some(true),
+                PlaybackKind::Pause => Some(false),
+                PlaybackKind::Seek => Some(clock.plays()),
+                PlaybackKind::ChangeTrack => Some(p.playing),
+                PlaybackKind::SyncQueue | PlaybackKind::SetVolume => None,
+            };
+            if let Some(playing) = playing {
+                clock.heard(p.position_ms, p.server_time_ms, playing, Instant::now());
+            }
+            // Nothing says how long this one took to get here. The answer to this does.
+            playing == Some(true) && p.server_time_ms == 0
+        };
+        if undated {
+            self.request_sync().await;
+        }
         // Keep our mirror of current track/queue current so the UI reflects it.
         {
             let mut inner = self.inner.lock().await;
@@ -991,13 +1050,11 @@ impl LtSession {
             repeat: p.repeat.clone().unwrap_or_default(),
         });
         let cmd = match p.kind {
-            PlaybackKind::Play => Some(SyncCommand::Play { position_ms: p.position_ms }),
-            PlaybackKind::Pause => Some(SyncCommand::Pause { position_ms: p.position_ms }),
-            PlaybackKind::Seek => Some(SyncCommand::Seek { position_ms: p.position_ms }),
+            PlaybackKind::Play | PlaybackKind::Pause | PlaybackKind::Seek => {
+                Some(SyncCommand::Align)
+            }
             PlaybackKind::ChangeTrack => Some(SyncCommand::ChangeTrack {
                 track: p.track,
-                position_ms: p.position_ms,
-                playing: p.playing,
                 queue: p.queue.unwrap_or_default(),
             }),
             PlaybackKind::SyncQueue => p.queue.map(|queue| SyncCommand::SyncQueue { queue }),
@@ -1099,7 +1156,7 @@ fn sanitize(sm: &mut ServerMessage) {
         }
         ServerMessage::SyncPlayback(p) => keep_shareable(p),
         ServerMessage::SuggestionReceived { .. }
-        | ServerMessage::Pong
+        | ServerMessage::Pong { .. }
         | ServerMessage::JoinRequest { .. }
         | ServerMessage::JoinRejected { .. }
         | ServerMessage::UserJoined { .. }
@@ -1239,7 +1296,7 @@ mod tests {
         // errors out, which is exactly the fall-through we want to exercise.
         let dead: SocketAddr = "198.51.100.1:443".parse().unwrap();
 
-        let t = std::time::Instant::now();
+        let t = Instant::now();
         let s = connect_first(&[dead, live_addr]).await.expect("should reach the live address");
         assert_eq!(s.peer_addr().unwrap(), live_addr);
         assert!(
@@ -1287,14 +1344,13 @@ mod tests {
     #[test]
     fn someone_invited_by_name_comes_in_once() {
         let mut h = host(false);
-        h.expected.push(("Maya".into(), std::time::Instant::now()));
-        h.expected
-            .extend(std::time::Instant::now().checked_sub(INVITED_FOR).map(|t| ("Leo".into(), t)));
+        h.expected.push(("Maya".into(), Instant::now()));
+        h.expected.extend(Instant::now().checked_sub(INVITED_FOR).map(|t| ("Leo".into(), t)));
         assert_eq!(h.join_request("a", "Maya", Face::default()), Join::Approve);
         assert_eq!(h.join_request("b", "Maya", Face::default()), Join::Ask, "the name is used up");
         assert_eq!(h.join_request("c", "Leo", Face::default()), Join::Ask, "the invite ran out");
         h.role = Role::Guest;
-        h.expected.push(("Noor".into(), std::time::Instant::now()));
+        h.expected.push(("Noor".into(), Instant::now()));
         assert_eq!(h.join_request("d", "Noor", Face::default()), Join::Ask);
         h.reset_room();
         h.role = Role::Host;
@@ -1331,7 +1387,7 @@ mod tests {
 
     #[test]
     fn a_host_runs_guest_controls_only_when_allowed() {
-        let t0 = std::time::Instant::now();
+        let t0 = Instant::now();
         let mut h = host(false);
         assert!(!h.admit_guest(&RemoteAction::Pause, t0));
         h.allow_guests = true;

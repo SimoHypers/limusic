@@ -422,7 +422,7 @@ impl Server {
         }
         match cm {
             ClientMessage::Ping => {
-                tx.send(ServerMessage::Pong);
+                tx.send(ServerMessage::Pong { server_time_ms: now_ms() });
             }
 
             ClientMessage::CreateRoom { username, face } => {
@@ -587,28 +587,34 @@ impl Server {
                 if let Some(repeat) = &p.repeat {
                     room.repeat = repeat.clone();
                 }
+                // The host says when it was there: one message slower than the rest does not put the
+                // room behind. An app that says nothing, or nonsense, was there just now.
                 let now = now_ms();
+                let at = Some(p.server_time_ms).filter(|t| (now - 3000..=now + 500).contains(t));
+                let at = at.unwrap_or(now);
+                if !matches!(p.kind, PlaybackKind::SyncQueue | PlaybackKind::SetVolume) {
+                    p.server_time_ms = at;
+                }
                 match p.kind {
                     PlaybackKind::Play => {
                         room.is_playing = true;
                         room.position_ms = p.position_ms;
-                        room.last_update_ms = now;
-                        p.server_time_ms = now; // clients offset their start by this
+                        room.last_update_ms = at;
                     }
                     PlaybackKind::Pause => {
                         room.is_playing = false;
                         room.position_ms = p.position_ms;
-                        room.last_update_ms = now;
+                        room.last_update_ms = at;
                     }
                     PlaybackKind::Seek => {
                         room.position_ms = p.position_ms;
-                        room.last_update_ms = now;
+                        room.last_update_ms = at;
                     }
                     PlaybackKind::ChangeTrack => {
                         room.current_track = p.track.clone();
                         room.position_ms = p.position_ms;
                         room.is_playing = p.playing;
-                        room.last_update_ms = now;
+                        room.last_update_ms = at;
                         if let Some(q) = &p.queue {
                             room.queue = q.clone();
                         }
@@ -2253,6 +2259,24 @@ mod tests {
         // Only from a connection that isn't in a room.
         let got = claim(&server, &mut a, &code).await;
         assert_eq!(error_code(&got), Some("already_in_room"));
+    }
+
+    #[tokio::test]
+    async fn a_position_holds_for_when_the_player_says_it_was() {
+        let server = Server::default();
+        let (mut a, mut b) = two_devices(&server).await;
+        a.send(&server, play("one")).await;
+        b.drain();
+        let now = now_ms();
+        for (said, near) in [(now - 700, now - 700), (0, now), (now + 60_000, now), (5, now)] {
+            let mut p = Playback::at(PlaybackKind::Seek, 42_000);
+            p.server_time_ms = said;
+            a.send(&server, ClientMessage::Playback(p)).await;
+            let got = b.drain();
+            let [ServerMessage::SyncPlayback(p)] = &got[..] else { panic!("{got:?}") };
+            assert!((near..near + 500).contains(&p.server_time_ms), "{said}: {}", p.server_time_ms);
+            assert_eq!(server.rooms.lock().await[KEY].last_update_ms, p.server_time_ms);
+        }
     }
 
     #[tokio::test]
