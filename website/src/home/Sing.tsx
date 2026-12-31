@@ -81,6 +81,7 @@ function Stage({ tongue }: { tongue: Tongue | null }) {
                   : l.en}
                 <span
                   lang={tongue ?? undefined}
+                  aria-hidden={!tongue}
                   className={`grid text-[max(1.05rem,0.4em)] leading-snug font-medium tracking-normal transition-[grid-template-rows,opacity] duration-500 ease-out ${
                     tongue ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
                   } ${i === line ? 'text-white' : ''}`}

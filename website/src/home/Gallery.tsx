@@ -23,11 +23,11 @@ export default function Gallery() {
   const [end, setEnd] = useState<'start' | 'end' | null>('start')
   const go = (by: number) => {
     const el = row.current!
-    // The card nearest the left edge, and the one beside it.
+    // The next card past the left edge, either way: the last ones never reach it, the row ends first.
     const pad = parseFloat(getComputedStyle(el).paddingLeft)
     const lefts = [...el.children].map(c => (c as HTMLElement).offsetLeft - pad)
-    const now = lefts.reduce((best, l, i) => (Math.abs(l - el.scrollLeft) < Math.abs(lefts[best] - el.scrollLeft) ? i : best), 0)
-    el.scrollTo({ left: lefts[Math.max(0, Math.min(lefts.length - 1, now + by))], behavior: 'smooth' })
+    const left = by > 0 ? lefts.find(l => l > el.scrollLeft + 8) : lefts.findLast(l => l < el.scrollLeft - 8)
+    if (left !== undefined) el.scrollTo({ left, behavior: 'smooth' })
   }
   const arrow =
     'flex size-14 items-center justify-center rounded-full border-2 border-line transition-[background-color,opacity] duration-200 hover:bg-white/10 disabled:opacity-30 disabled:hover:bg-transparent'

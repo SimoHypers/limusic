@@ -1,5 +1,5 @@
 // What every page of the site shares: the bar at the top, the foot, and the small pieces of type.
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   AndroidIcon,
@@ -131,6 +131,7 @@ export function Wordmark({ className = 'text-2xl', glide }: { className?: string
 /* `home` is the way back to the landing page from this one. */
 export function Nav({ home, stars, download }: { home: string; stars?: number | null; download?: string }) {
   // Clear over the top of the page, near-black once the page has moved under it.
+  const menu = useRef<HTMLDialogElement>(null)
   const [moved, setMoved] = useState(() => scrollY > 24)
   useEffect(() => {
     const on = () => setMoved(scrollY > 24)
@@ -182,21 +183,20 @@ export function Nav({ home, stars, download }: { home: string; stars?: number | 
         >
           Download
         </a>
-        <button type="button" popoverTarget="menu" aria-label="Menu" className="-mr-2 flex size-11 items-center justify-center lg:hidden">
+        <button type="button" onClick={() => menu.current!.showModal()} aria-label="Menu" aria-haspopup="dialog" className="-mr-2 flex size-11 items-center justify-center lg:hidden">
           <HugeiconsIcon icon={Menu01Icon} size={26} strokeWidth={2} />
         </button>
       </nav>
       {/* A press on a link closes it, also when the link only moves this page. */}
-      <div
-        id="menu"
-        popover="auto"
-        onClick={e => (e.target as HTMLElement).closest('a') && e.currentTarget.hidePopover()}
-        className="crimson field fixed inset-0 h-dvh w-screen max-w-none flex-col justify-between p-6 pt-2 open:flex"
+      <dialog
+        ref={menu}
+        aria-label="Menu"
+        onClick={e => (e.target as HTMLElement).closest('a') && e.currentTarget.close()}
+        className="crimson field fixed inset-0 h-dvh max-h-none w-screen max-w-none flex-col justify-between p-6 pt-2 open:flex"
       >
         <button
           type="button"
-          popoverTarget="menu"
-          popoverTargetAction="hide"
+          onClick={() => menu.current!.close()}
           aria-label="Close menu"
           className="-mr-2 flex size-12 items-center justify-center self-end"
         >
@@ -213,7 +213,7 @@ export function Nav({ home, stars, download }: { home: string; stars?: number | 
             Download
           </a>
         </div>
-      </div>
+      </dialog>
     </header>
   )
 }
@@ -297,20 +297,19 @@ export function Footer({ home }: { home: string }) {
 
 /* Copies `text`, and says so on the button for a moment. */
 export function Copy({ text, label }: { text: string; label: string }) {
-  const [done, setDone] = useState(false)
+  const [said, setSaid] = useState<string | null>(null)
+  const say = (word: string) => {
+    setSaid(word)
+    setTimeout(() => setSaid(null), 1600)
+  }
   return (
     <button
       type="button"
-      onClick={() =>
-        navigator.clipboard.writeText(text).then(() => {
-          setDone(true)
-          setTimeout(() => setDone(false), 1600)
-        })
-      }
+      onClick={() => navigator.clipboard.writeText(text).then(() => say('Copied'), () => say('Copy it by hand'))}
       className="inline-flex h-11 shrink-0 items-center gap-2 rounded-full bg-pop px-5 font-semibold text-on-pop transition-[scale] duration-200 active:scale-95"
     >
-      <HugeiconsIcon icon={done ? Tick02Icon : Copy01Icon} size={18} strokeWidth={2.2} />
-      <span aria-live="polite">{done ? 'Copied' : label}</span>
+      <HugeiconsIcon icon={said === 'Copied' ? Tick02Icon : Copy01Icon} size={18} strokeWidth={2.2} />
+      <span aria-live="polite">{said ?? label}</span>
     </button>
   )
 }

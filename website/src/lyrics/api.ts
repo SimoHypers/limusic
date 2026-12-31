@@ -45,7 +45,7 @@ export type Load<T> = { state: 'loading' } | { state: 'ok'; data: T } | { state:
 export const HANDLE = /^[A-Za-z0-9_]{3,20}$/
 
 /* The songs behind the board's cover wall and its top three: the latest lyrics of each handle, taken in turn so the
-   wall mixes contributors, one entry per song. The server has no feed of recent lyrics, so this
+   wall mixes contributors, one entry per song and handle. The server has no feed of recent lyrics, so this
    is one profile read per handle; a profile that fails is left out.
    ponytail: a read per top contributor per visit, add a /v1/recent feed if the board gets busy. */
 export async function songsOf(handles: string[]): Promise<Song[]> {
@@ -59,11 +59,13 @@ export async function songsOf(handles: string[]): Promise<Song[]> {
   const seen = new Set<string>()
   const out: Song[] = []
   for (let i = 0; lists.some(p => p && i < p.recent.length); i++)
-    for (const p of lists)
-      if (p && i < p.recent.length && !seen.has(p.recent[i].video_id)) {
-        seen.add(p.recent[i].video_id)
-        out.push({ ...p.recent[i], handle: p.handle })
-      }
+    for (const p of lists) {
+      if (!p || i >= p.recent.length) continue
+      const key = `${p.handle} ${p.recent[i].video_id}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push({ ...p.recent[i], handle: p.handle })
+    }
   return out
 }
 

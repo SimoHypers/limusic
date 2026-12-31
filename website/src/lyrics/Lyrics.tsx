@@ -482,18 +482,20 @@ function Board() {
   const tiles = useMemo(() => {
     if (!top || !songs) return null
     const wall = new Set(top.slice(0, 5).map(e => e.handle))
+    const seen = new Set<string>()
     const out: Tile[] = []
     for (const s of songs) {
       const image = coverOf(s.video_id)
-      if (image && wall.has(s.handle))
-        out.push({ image, href: `?u=${encodeURIComponent(s.handle)}`, label: `Synced by ${s.handle}` })
+      if (!image || !wall.has(s.handle) || seen.has(s.video_id)) continue
+      seen.add(s.video_id)
+      out.push({ image, href: `?u=${encodeURIComponent(s.handle)}`, label: `Synced by ${s.handle}` })
     }
     return out.slice(0, 40)
   }, [top, songs])
 
   return (
     <>
-      <Hero tiles={top ? tiles : waiting ? null : []}>
+      <Hero tiles={top?.length ? tiles : waiting ? null : []}>
         <h1 className="display min-h-[1.8em] text-[clamp(3rem,6.4vw,7rem)] [overflow-wrap:anywhere]">
           <SweepLine line={line} />
         </h1>
