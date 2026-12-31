@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use innertube::{Rating, SongItem};
+use innertube::{LibraryToggle, Rating, SongItem};
 
 use crate::pages::{
     collab_key, cover_key, db_err, import_source_key, local_key, metadata_client,
@@ -87,12 +87,34 @@ pub async fn set_in_library(
     Ok(true)
 }
 
-/// Add a song to Library ▸ Songs or take it out with a token from the row's own menu
-/// (`SongItem.library`): a feedback action, not a rating, so Liked Music is left alone (the Tauri
-/// app's `set_song_saved`).
-pub async fn set_song_saved(state: &Arc<AppState>, token: &str) -> Result<(), String> {
+/// Add a song to Library ▸ Songs or take it out: a feedback action, not a rating, so Liked Music is
+/// left alone. `known` is the toggle off the song's own row (`SongItem.library`). A row without one
+/// (a search is sent signed out, #680), or whose token went stale with it, has the song asked for
+/// first: one bare `next`. Answers the song's toggle, and `false` when it was as asked already.
+pub async fn save_song(
+    state: &Arc<AppState>,
+    video_id: &str,
+    known: Option<LibraryToggle>,
+    save: bool,
+) -> Result<(LibraryToggle, bool), String> {
     let client = require_login(state)?;
-    state.it.feedback(client, token).await.map_err(|e| e.to_string())
+    let token = |t: &LibraryToggle| if save { &t.add_token } else { &t.remove_token }.clone();
+    if let Some((toggle, token)) = known.and_then(|t| token(&t).map(|token| (t, token))) {
+        match state.it.feedback(client, &token).await {
+            Ok(()) => return Ok((toggle, true)),
+            Err(innertube::Error::Other(why)) => tracing::info!("library token: {why}"),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    let next = state.it.next(client, Some(video_id), None).await.map_err(|e| e.to_string())?;
+    let toggle = next.items.into_iter().find(|i| i.video_id == video_id).and_then(|i| i.library);
+    let toggle = toggle.ok_or("This can't be saved to the library.")?;
+    if toggle.in_library == save {
+        return Ok((toggle, false));
+    }
+    let token = token(&toggle).ok_or("This can't be saved to the library.")?;
+    state.it.feedback(client, &token).await.map_err(|e| e.to_string())?;
+    Ok((toggle, true))
 }
 
 /// Like, dislike, or clear a track's rating. One call for all three: YouTube's states are

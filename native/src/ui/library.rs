@@ -736,20 +736,8 @@ impl LibraryPage {
     /// own token, or else clearing the like that put it there. The row goes once YouTube agrees.
     fn remove_song(&mut self, song: SongItem, cx: &mut Context<Self>) {
         let id = song.video_id.clone();
-        if let Some(token) = song.library.as_ref().and_then(|l| l.remove_token.clone()) {
-            let st = self.state.clone();
-            fetch(
-                cx,
-                async move { limusic_core::writes::set_song_saved(&st, &token).await },
-                move |this, got, cx| match got {
-                    Ok(()) => {
-                        toast::success(cx, t("toasts.removed_from_library"));
-                        this.drop_song(&id, cx);
-                    }
-                    Err(e) => toast::error(cx, e),
-                },
-            );
-            return;
+        if song.library.as_ref().is_some_and(|l| l.remove_token.is_some()) {
+            return rating::set_in_library(&song, false, cx);
         }
         let page = cx.entity().downgrade();
         rating::rate(
@@ -760,6 +748,24 @@ impl LibraryPage {
             },
             cx,
         );
+    }
+
+    /// A song was saved to the library or taken out, here or from any other list's menu.
+    pub(super) fn song_saved(&mut self, song: SongItem, cx: &mut Context<Self>) {
+        if !self.songs.loaded {
+            return; // it is read whole when the tab opens
+        }
+        let saved = song.library.as_ref().is_some_and(|l| l.in_library);
+        let at = self.songs.items.iter().position(|s| s.video_id == song.video_id);
+        match (at, saved) {
+            (None, true) => self.songs.items.insert(0, song),
+            (Some(at), true) => self.songs.items[at].library = song.library,
+            (Some(_), false) => return self.drop_song(&song.video_id, cx),
+            (None, false) => return,
+        }
+        self.songs.refilter(cx);
+        self.layout(false, cx);
+        cx.notify();
     }
 
     fn drop_song(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -1784,11 +1790,12 @@ impl LibraryPage {
         let Some(song) = song else { return div().into_any_element() };
         let this = cx.entity().downgrade();
         // Library ▸ Songs only: an upload leaves by being deleted, a file by its folder.
-        let from = if self.tab == Tab::Songs && removable(song, cx) {
+        let from = if self.tab == Tab::Songs {
             let (page, s) = (this.clone(), song.clone());
-            tracks::From::Library(Rc::new(move |cx| {
+            let remove = move |cx: &mut App| {
                 let _ = page.update(cx, |this, cx| this.remove_song(s.clone(), cx));
-            }))
+            };
+            tracks::From::Library(removable(song, cx).then(|| Rc::new(remove) as Rc<_>))
         } else {
             tracks::From::List
         };

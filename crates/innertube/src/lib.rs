@@ -37,7 +37,8 @@ pub use models::comments::{
 pub use models::context::Locale;
 pub use models::lyrics::{PlainLyrics, TimedLyricLine};
 pub use models::metadata::{
-    AccountIdentity, AccountInfo, NextResult, Rating, SearchResult, Segment, SongItem,
+    AccountIdentity, AccountInfo, LibraryToggle, NextResult, Rating, SearchResult, Segment,
+    SongItem,
 };
 pub use models::player::{
     find_format, find_video_format, hls_audio_rendition, pick_hls_variant, AudioQuality, Format,

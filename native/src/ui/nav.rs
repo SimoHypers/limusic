@@ -342,6 +342,13 @@ pub fn block_artist(cx: &mut App, id: Option<String>, name: String) {
     refetch_page(cx);
 }
 
+/// Library ▸ Songs has `song` now, or has it no longer, by its own toggle.
+pub fn song_saved(song: innertube::SongItem, cx: &mut App) {
+    let shell = cx.global::<Ui>().shell.as_ref().and_then(|s| s.upgrade());
+    let Some(library) = shell.map(|s| s.read(cx).library.clone()) else { return };
+    library.update(cx, |page, cx| page.song_saved(song, cx));
+}
+
 /// Fetch the page on screen again the way F5 does, once whatever asked has returned: a menu that
 /// changes the list it was opened from (a block) closes over the page being replaced.
 fn refetch_page(cx: &mut App) {
