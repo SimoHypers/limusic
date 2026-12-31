@@ -9,8 +9,9 @@ name: Native app
 # to give (D135): what is said below holds for it too.
 #
 # Each leg runs rustfmt or the tests, then builds limusic-native and limusic-login in release and
-# packs them the way a release ships (D87): an AppImage (plus a .deb and an .rpm, D129), a Windows
-# setup, a macOS .dmg (plus the .app.tar.gz the updater takes). So every push proves the packaging,
+# packs them the way a release ships (D87): an AppImage (plus a .deb and an .rpm, D129) for x86_64 and
+# for ARM, a Windows setup and its portable .zip (D217), a macOS .dmg (plus the .app.tar.gz the
+# updater takes). So every push proves the packaging,
 # and testers on Windows and macOS (where nobody on the project can build) can try a push or a pull
 # request. README.md in
 # native/ tells them how to run each one. The scripts are in native/packaging/.
@@ -47,7 +48,13 @@ jobs:
   linux:
     # 24.04 for libmpv 2 (22.04 ships libmpv 1, which the libmpv2 crate cannot use). Its glibc,
     # 2.39, is the floor for the Linux test build.
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: x86_64, artifact: limusic-native-linux }
+          - { runner: ubuntu-24.04-arm, arch: aarch64, artifact: limusic-native-linux-arm64 }
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -114,28 +121,29 @@ jobs:
 
       # The artifact's zip drops the executable bit: testers chmod +x it, as with any AppImage.
       - name: AppImage
-        run: native/packaging/linux/appimage.sh target/release limusic-native-x86_64.AppImage
+        run: native/packaging/linux/appimage.sh target/release limusic-native-${{ matrix.arch }}.AppImage
 
       # Through the image's AppRun, as the classic app tests a download (D119): it must print the
       # version. Extracted, as runners have no FUSE.
       - name: AppImage self-check
-        run: APPIMAGE_EXTRACT_AND_RUN=1 ./limusic-native-x86_64.AppImage --self-check
+        run: APPIMAGE_EXTRACT_AND_RUN=1 ./limusic-native-${{ matrix.arch }}.AppImage --self-check
 
       # The copy an update replaces leaves its folders, libmpv included, on the library path: they
       # must not pass the check on a system without one (#1063).
       - name: AppImage self-check without libmpv
         run: |
           old=$(mktemp -d /tmp/.mount_XXXXXX)
-          sudo mv /usr/lib/x86_64-linux-gnu/libmpv.so* "$old"
-          if LD_LIBRARY_PATH="$old" APPIMAGE_EXTRACT_AND_RUN=1 ./limusic-native-x86_64.AppImage --self-check; then
+          libs=/usr/lib/${{ matrix.arch }}-linux-gnu
+          sudo mv "$libs"/libmpv.so* "$old"
+          if LD_LIBRARY_PATH="$old" APPIMAGE_EXTRACT_AND_RUN=1 ./limusic-native-${{ matrix.arch }}.AppImage --self-check; then
             exit 1
           fi
-          sudo mv "$old"/* /usr/lib/x86_64-linux-gnu/
+          sudo mv "$old"/* "$libs"/
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: limusic-native-linux
-          path: limusic-native-x86_64.AppImage
+          name: ${{ matrix.artifact }}
+          path: limusic-native-${{ matrix.arch }}.AppImage
           retention-days: 14
 
       # The same two binaries, installed by the system's package manager with what they load (D129).
@@ -144,14 +152,14 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: limusic-native-linux-deb
-          path: packages/limusic-native-x86_64.deb
+          name: ${{ matrix.artifact }}-deb
+          path: packages/limusic-native-${{ matrix.arch }}.deb
           retention-days: 14
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: limusic-native-linux-rpm
-          path: packages/limusic-native-x86_64.rpm
+          name: ${{ matrix.artifact }}-rpm
+          path: packages/limusic-native-${{ matrix.arch }}.rpm
           retention-days: 14
 
   windows:
@@ -283,6 +291,21 @@ jobs:
         with:
           name: limusic-native-windows-setup
           path: limusic-native-setup.exe
+          retention-days: 14
+
+      # The same files with portable.txt beside the exe, which keeps the profile there too (D217).
+      - name: Portable .zip
+        run: |
+          set -euo pipefail
+          mv build Limusic
+          sed 's/$/\r/' native/packaging/windows/portable.txt > Limusic/portable.txt
+          zip -qr limusic-native-portable.zip Limusic
+          unzip -l limusic-native-portable.zip
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: limusic-native-windows-portable
+          path: limusic-native-portable.zip
           retention-days: 14
 
   # The new app retires the classic one on Windows (native/src/takeover.rs), against the real 1.5.0

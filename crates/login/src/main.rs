@@ -333,12 +333,15 @@ fn clear_google(webview: &WebView) -> wry::Result<()> {
 }
 
 /// Where the Tauri app keeps its webviews' data: tauri's `LocalData/<identifier>` on Linux and
-/// Windows. macOS keeps it per app bundle, which the two share.
+/// Windows. macOS keeps it per app bundle, which the two share. A portable copy names its own.
 fn profile_dir() -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
         return None;
     }
-    let dir = dirs::data_local_dir()?.join("com.limusic.desktop");
+    let dir = match std::env::var_os("LIMUSIC_LOGIN_PROFILE") {
+        Some(dir) => dir.into(),
+        None => dirs::data_local_dir()?.join("com.limusic.desktop"),
+    };
     std::fs::create_dir_all(&dir).ok()?;
     Some(dir)
 }

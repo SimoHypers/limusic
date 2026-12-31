@@ -146,12 +146,16 @@ fn tally(dir: &Path) -> Usage {
     u
 }
 
-/// The profile's folders: the data dir, then the cache and local data dirs where they differ.
+/// The profile's folders: the data dir, then the cache and local data dirs where they differ. A
+/// portable copy has the one.
 fn measure() -> Usage {
     const ID: &str = "com.limusic.desktop";
-    let data = dirs::data_dir().map(|d| d.join(ID));
-    let mut u = data.as_deref().map(tally).unwrap_or_default();
-    let mut seen: Vec<PathBuf> = data.into_iter().collect();
+    let data = crate::data_dir();
+    let mut u = tally(&data);
+    if crate::portable_dir().is_some() {
+        return u;
+    }
+    let mut seen = vec![data];
     for dir in [dirs::data_local_dir(), dirs::cache_dir()].into_iter().flatten() {
         let dir = dir.join(ID);
         if !seen.contains(&dir) {

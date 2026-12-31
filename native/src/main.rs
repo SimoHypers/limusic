@@ -59,9 +59,25 @@ pub const APP_NAME: &str = "Limusic";
 /// desktop finds both from a window.
 pub const APP_ID: &str = "limusic-native";
 
-/// The Tauri app's `app_data_dir()`: `<data dir>/<identifier>` on every platform.
+/// The profile. The Tauri app's `app_data_dir()`, `<data dir>/<identifier>` on every platform, or a
+/// portable copy's own.
 pub fn data_dir() -> std::path::PathBuf {
-    dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("com.limusic.desktop")
+    portable_dir().unwrap_or_else(|| {
+        dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("com.limusic.desktop")
+    })
+}
+
+/// Where the Windows .zip keeps its profile (D217): `data` beside the exe, as long as the .zip's
+/// `portable.txt` is there too. An AppImage has the same from its runtime (`<name>.AppImage.home`).
+pub fn portable_dir() -> Option<std::path::PathBuf> {
+    if !cfg!(windows) {
+        return None;
+    }
+    portable_in(std::env::current_exe().ok()?.parent()?)
+}
+
+fn portable_in(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    dir.join("portable.txt").is_file().then(|| dir.join("data"))
 }
 
 // The app menu's only item: quit. macOS-only, like the windowless state it covers (below).
@@ -542,6 +558,16 @@ mod single_instance {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_portable_copy_is_one_with_its_marker() {
+        let dir = std::env::temp_dir().join(format!("limusic-portable-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        assert_eq!(portable_in(&dir), None, "a data folder alone is no portable copy");
+        std::fs::write(dir.join("portable.txt"), "").unwrap();
+        assert_eq!(portable_in(&dir), Some(dir.join("data")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_hand_off_carries_the_arguments_its_launch_was_given() {

@@ -785,6 +785,9 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] New in the native app (D129, e981ee19): a .deb and an .rpm in every release beside the AppImage,
       their dependencies read from the binaries; installed and started from bare Ubuntu 24.04,
       Debian 13 and Fedora 44
+- [x] New in the native app (D217): the AppImage, .deb and .rpm for ARM too, and a portable .zip for
+      Windows with the profile beside the exe
+- [ ] The portable .zip and the ARM builds tried by someone who has the machine
 - [ ] The updater checked on Windows and macOS (an update from one preview to the next)
 - [x] New in the native app (D119, 6615a1f1): Settings › About's Back to the classic app, which
       opens a classic install found beside this one or puts the classic app's newest release in

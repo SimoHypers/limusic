@@ -23,14 +23,15 @@ Every version is on the [releases page](https://github.com/SimoHypers/limusic/re
 for everyone (`v2.0.0`), and betas, tagged `native-v…` and marked Pre-release. Download your
 system's file and install it as the table below says. When a newer version comes out, the app offers
 it in a banner and in Settings, About, then downloads it, checks its signature, installs it the same
-way and restarts. A copy that cannot replace itself (a .deb or .rpm install, macOS in a folder you
-cannot write to, a test build's loose folder) links to the download instead.
+way and restarts. A copy that cannot replace itself (a .deb or .rpm install, the portable .zip, macOS
+in a folder you cannot write to, a test build's loose folder) links to the download instead.
 
 | System | What to do |
 |---|---|
 | Windows 10 or 11 (x64) | Run `limusic_…_x64-setup.exe`. SmartScreen will warn about an unknown app: More info, Run anyway. It installs for your user only, without an admin prompt, and adds Limusic to the Start menu. The sign-in window needs WebView2, which Windows 10 and 11 already have. |
+| Windows, portable | Unzip `limusic_…_x64-portable.zip` into a folder you can write to and run `limusic-native.exe`. The profile, sign-in included, is the `data` folder beside it, so the folder can move to another disk or PC. It does not start with Windows or open `limusic://` links, and it updates by unzipping the new version over it. |
 | macOS 15 or later (Apple Silicon) | Open `limusic_…_aarch64.dmg` and drag Limusic to Applications. It is not signed with an Apple certificate, so run `xattr -dr com.apple.quarantine "/Applications/Limusic.app"` once before the first start. |
-| Linux (x86_64, glibc 2.39 or newer) | The AppImage updates itself: `chmod +x limusic_…_amd64.AppImage` and run it, from a folder you can write to such as `~/Applications`. It needs libmpv 2 and WebKitGTK 4.1 (for the sign-in window); started without libmpv, it says which package to install. Or install `limusic_…_amd64.deb` (Ubuntu 24.04, Debian 13 or newer: `sudo apt install ./limusic_…_amd64.deb`) or `.rpm` (Fedora 40 or newer: `sudo dnf install ./limusic-….rpm`), which bring those libraries with them. A package does not update itself: the app tells you when a new one is out, and you install it the same way. |
+| Linux (x86_64 or 64-bit ARM, glibc 2.39 or newer) | The AppImage updates itself: `chmod +x limusic_…_amd64.AppImage` and run it, from a folder you can write to such as `~/Applications`. It needs libmpv 2 and WebKitGTK 4.1 (for the sign-in window); started without libmpv, it says which package to install. Or install `limusic_…_amd64.deb` (Ubuntu 24.04, Debian 13 or newer: `sudo apt install ./limusic_…_amd64.deb`) or `.rpm` (Fedora 40 or newer: `sudo dnf install ./limusic-….rpm`), which bring those libraries with them. A package does not update itself: the app tells you when a new one is out, and you install it the same way. On ARM the files end in `_aarch64.AppImage`, `_arm64.deb` and `.aarch64.rpm`. |
 
 ### Test builds
 
@@ -39,8 +40,8 @@ Every push to `dev` builds the same installers for Linux, Windows and macOS. Ope
 ["Native app (macOS)"](https://github.com/SimoHypers/limusic/actions/workflows/native-macos.yml) for
 a Mac, pick the newest green run, and download your system's file under Artifacts (you need to be
 signed in to GitHub): `limusic-native-windows-setup`, `limusic-native-macos` (the .dmg),
-`limusic-native-linux` (the AppImage), `limusic-native-linux-deb` or `limusic-native-linux-rpm`. Pull
-requests get their own builds the same way.
+`limusic-native-linux` (the AppImage), `limusic-native-linux-deb` or `limusic-native-linux-rpm`, the
+same three with `-arm64` for ARM, or `limusic-native-windows-portable`. Pull requests get their own builds the same way.
 
 These are test builds of every change, before it reaches a release. An Actions artifact comes as
 a zip around the file: unzip it first, then install it as above (the AppImage needs its
