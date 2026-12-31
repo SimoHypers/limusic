@@ -608,6 +608,8 @@ Windows and macOS are under [Platforms](#platforms).
       a face for everyone: bundled pictures, their own covers or a colour (D213)
 - [x] The list of people is who is here: closing the app leaves the room, and the server says when a
       dropped connection's place is given up
+- [x] A guest is kept in step with the host all the time, a friend is called into the room from the title
+      bar, the Friends panel and their menu (D216)
 
 ### Spotify import
 

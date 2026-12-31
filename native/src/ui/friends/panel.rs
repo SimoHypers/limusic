@@ -21,10 +21,11 @@ use super::super::widgets::{button, ghost, icon, icon_button};
 use super::super::{
     bell, cards, hover, motion, nav, open_settings_on, settings, skeleton, stats, topbar, Panels,
 };
-use super::card::{self, dates, how, last_played, line_up, played, plays};
+use super::card::{self, dates, how, joinable, last_played, line_up, played, plays};
 use super::status::worn;
 use super::{
-    add, body, come_back, dismiss, face, fine, listen_with, model, profile, send, song_of, Face,
+    add, body, come_back, dismiss, face, fine, invite, listen_with, model, profile, send, song_of,
+    Call, Face,
 };
 use crate::i18n::{t, tf};
 use crate::theme;
@@ -39,7 +40,7 @@ pub(in crate::ui) struct Panel {
     list: ScrollHandle,
     /// Everything that waits, unfolded until the panel closes.
     all: bool,
-    _subs: [Subscription; 3],
+    _subs: [Subscription; 4],
 }
 
 impl Panel {
@@ -65,6 +66,8 @@ impl Panel {
                 cx.observe(&model(cx), move |this, _, cx| look(this, cx)),
                 cx.observe(&panels, move |this, _, cx| look2(this, cx)),
                 topbar::on_status(cx, |cx| cx.notify()),
+                // Whether anybody can be called into a room.
+                cx.observe(&super::super::together::model(cx), |_, _, cx| cx.notify()),
             ],
         }
     }
@@ -372,6 +375,28 @@ fn sender(f: &Friend, cx: &App) -> Option<AnyElement> {
     plays(cx).then(|| send(cx).size(px(24.)).into_any_element())
 }
 
+/// One click calls them into the room here, and opens one when there is none.
+fn caller(f: &Friend, cx: &App) -> Option<AnyElement> {
+    let (id, who) = (format!("friends-call-{}", f.id), f.clone());
+    let (tip, ink) = (t("friends.invite_along"), cx.theme().foreground);
+    let call = |cx: &App| {
+        let id = SharedString::from(id);
+        icon_button(id, "UserGroup02Icon", 16., tip, ink, cx, move |_, _, cx| invite(&who, cx))
+    };
+    (super::call(f, cx) == Call::Can).then(|| call(cx).size(px(24.)).into_any_element())
+}
+
+/// How somebody is, or what they have not answered yet, which says so without the pointer.
+fn line(f: &Friend, cx: &App) -> String {
+    if model(cx).read(cx).view.asked.contains_key(&f.id) {
+        t("friends.asking")
+    } else if super::call(f, cx) == Call::Called {
+        t("friends.invited")
+    } else {
+        how(f)
+    }
+}
+
 /// Somebody listening: them over their song. What is about the person stands in the upper row, what
 /// is about the song in the lower one, which a click plays.
 fn listening(f: Friend, s: &Song, cx: &App) -> AnyElement {
@@ -395,6 +420,8 @@ fn listening(f: Friend, s: &Song, cx: &App) -> AnyElement {
     )
     .size(px(24.))
     .into_any_element();
+    // In a room there is nobody to go to, only friends to call in.
+    let along = if joinable(&f, cx) { Some(join) } else { caller(&f, cx) };
     let line_up = line_up(id("line-up"), &s.track, false, |_| {}, cx).into_any_element();
     let (song, track) = (song_of(&s.track), s.track.clone());
     let play = song.clone();
@@ -415,11 +442,10 @@ fn listening(f: Friend, s: &Song, cx: &App) -> AnyElement {
         id: id("row"),
         tall: 48.,
         base: top,
-        // Asked and not answered yet says so without the pointer.
-        words: (f.name.clone(), if asking { t("friends.asking") } else { how(&f) }),
+        words: (f.name.clone(), line(&f, cx)),
         faint: false,
         end: None,
-        tools: sender(&f, cx).into_iter().chain([join, more]).collect(),
+        tools: sender(&f, cx).into_iter().chain(along).chain([more]).collect(),
         lead: Box::new(move |base, _, cx| worn(&f, 32., base, cx).into_any_element()),
         shown: 0.,
         go: None,
@@ -454,7 +480,7 @@ fn person(f: Friend, dates: &stats::Dates, cx: &App) -> AnyElement {
         },
         // They stand under the title that says so already.
         None if off && f.note.is_empty() => String::new(),
-        _ => how(&f),
+        _ => line(&f, cx),
     };
     let last = f.last.as_ref().map(|s| {
         let id = SharedString::from(format!("friends-last-{}", f.id));
@@ -481,7 +507,9 @@ fn person(f: Friend, dates: &stats::Dates, cx: &App) -> AnyElement {
         .into_any_element()
     });
     let (menu, more) = about(&f, cx);
-    let tools = sender(&f, cx).into_iter().chain([more]).collect();
+    // An invite stands for minutes: for who is gone it is in the menu only.
+    let call = if off { None } else { caller(&f, cx) };
+    let tools = sender(&f, cx).into_iter().chain(call).chain([more]).collect();
     Row {
         id: format!("friends-row-{}", f.id).into(),
         tall: 44.,

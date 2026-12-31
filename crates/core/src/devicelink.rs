@@ -944,7 +944,7 @@ impl LinkSession {
                         stop = true;
                     }
                 }
-                ServerMessage::Pong => return false,
+                ServerMessage::Pong { .. } => return false,
                 // Listen Together only, or a reply to a claim this desktop never makes.
                 ServerMessage::RoomCreated { .. }
                 | ServerMessage::JoinRequest { .. }

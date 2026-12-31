@@ -509,7 +509,11 @@ pub enum ServerMessage {
         code: String,
         message: String,
     },
-    Pong,
+    /// The server's time as it answered, for a room to be heard in step. An older server doesn't say.
+    Pong {
+        #[serde(default)]
+        server_time_ms: i64,
+    },
     /// Device link: reply to `JoinLink`. `room_code` is empty so the secret is never echoed.
     /// `status` is the player's last `link_status`.
     LinkJoined {
@@ -986,5 +990,20 @@ mod tests {
         )
         .unwrap();
         assert!(old.shuffle && !old.dynamic && !old.items[0].suggested);
+    }
+
+    /// Apps before the pong said the time know it as a word of its own, and an older server sends it
+    /// that way.
+    #[test]
+    fn a_pong_with_the_time_reads_on_both_sides() {
+        #[derive(Deserialize, Debug, PartialEq)]
+        #[serde(tag = "type", rename_all = "snake_case")]
+        enum Old {
+            Pong,
+        }
+        let line = serde_json::to_string(&ServerMessage::Pong { server_time_ms: 7 }).unwrap();
+        assert_eq!(serde_json::from_str::<Old>(&line).unwrap(), Old::Pong);
+        let old = serde_json::from_str(r#"{"type":"pong"}"#).unwrap();
+        assert!(matches!(old, ServerMessage::Pong { server_time_ms: 0 }));
     }
 }

@@ -14,7 +14,7 @@ use super::super::nav;
 use super::super::tracks::Hi;
 use super::super::widgets::{cover, dialog_footer_icon, icon};
 use super::profile::dialog;
-use super::{act, face, model, song_of, toast};
+use super::{act, call, face, invite, model, song_of, toast, Call};
 use crate::i18n::{t, tf};
 use crate::theme;
 
@@ -158,20 +158,16 @@ pub(in crate::ui) fn share_row(song: &SongItem, cx: &App) -> Option<AnyElement> 
     )
 }
 
-/// Friends to call into a room, `asked` ones ticked; `go` calls one.
-pub(in crate::ui) fn invite_row(
-    asked: &[String],
-    cx: &App,
-    go: impl Fn(String, &mut App) + 'static,
-) -> Option<AnyElement> {
+/// Friends to call into the room, a tick on who was and on who is in it.
+pub(in crate::ui) fn invite_row(cx: &App) -> Option<AnyElement> {
     let people = people(cx);
     if people.is_empty() {
         return None;
     }
-    let go = std::rc::Rc::new(go);
     let (primary, on_primary) = (cx.theme().primary, cx.theme().primary_foreground);
     let faces = people.into_iter().map(|f| {
-        let done = asked.contains(&f.id);
+        let call = call(&f, cx);
+        let done = matches!(call, Call::Called | Call::Here);
         let tick = done.then(|| {
             div()
                 .absolute()
@@ -186,11 +182,10 @@ pub(in crate::ui) fn invite_row(
                 .child(icon("Tick02Icon").size(px(12.)).text_color(on_primary))
         });
         let art = div().relative().child(face(&f.face, &f.name, 44., cx)).children(tick);
-        let name = if done { t("friends.invited") } else { f.name.clone() };
-        let (go, id) = (go.clone(), f.id.clone());
-        person(&format!("room-to-{id}"), art.into_any_element(), name, cx, move |_, cx| {
-            if !done {
-                go(id.clone(), cx)
+        let name = if call == Call::Called { t("friends.invited") } else { f.name.clone() };
+        person(&format!("room-to-{}", f.id), art.into_any_element(), name, cx, move |_, cx| {
+            if call == Call::Can {
+                invite(&f, cx)
             }
         })
     });

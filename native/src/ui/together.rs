@@ -72,6 +72,14 @@ impl Lt {
     pub fn in_room(&self) -> bool {
         self.role() != "none"
     }
+    /// On the way into a room, one's own or somebody else's.
+    pub(super) fn entering(&self) -> bool {
+        self.room["requesting"].as_bool() == Some(true) && !self.in_room()
+    }
+    pub(super) fn has(&self, name: &str) -> bool {
+        let users = self.room["users"].as_array();
+        self.in_room() && users.is_some_and(|all| all.iter().any(|u| u["username"] == name))
+    }
 }
 
 fn name_of(user: &Value) -> String {
@@ -143,14 +151,22 @@ pub fn model(cx: &App) -> Entity<Lt> {
 /// `onLtNotice`, `onLtJoined`).
 pub fn on_event(name: &str, v: &Value, cx: &mut App) {
     match (name, v.as_str()) {
-        ("lt-state", _) => model(cx).update(cx, |lt, cx| {
-            if lt.room != *v {
-                lt.take(v.clone());
-                cx.notify();
+        ("lt-state", _) => {
+            let lt = model(cx);
+            let was = lt.read(cx).in_room();
+            lt.update(cx, |lt, cx| {
+                if lt.room != *v {
+                    lt.take(v.clone());
+                    cx.notify();
+                }
+            });
+            if was && !lt.read(cx).in_room() {
+                super::friends::room_over(cx)
             }
-        }),
+        }
         ("lt-notice", Some(msg)) => toast::notice(cx, msg),
         ("lt-joined", Some(user)) => {
+            super::friends::came(user, cx);
             toast::info(cx, tf("dialogs.listen_together.user_joined", &[("user", user)]))
         }
         _ => {}
@@ -271,8 +287,6 @@ struct Together {
     busy: bool,
     copied: Option<Copied>,
     copy_gen: u64,
-    /// Friends asked into this room from here.
-    asked: Vec<String>,
     /// The waiting loader's cycle.
     since: Instant,
     /// The room's server as last seen, to tell an edited server field from a stale one.
@@ -318,6 +332,7 @@ impl Together {
             }
             cx.notify();
         })];
+        subs.push(cx.observe(&super::friends::model(cx), |_, _, cx| cx.notify()));
         // Enter submits, as the web's forms do; the server field's "Use the default" follows it.
         for input in [&name, &invite, &server] {
             subs.push(cx.subscribe(input, |this, _, ev: &InputEvent, cx| match ev {
@@ -341,7 +356,6 @@ impl Together {
             busy: false,
             copied: None,
             copy_gen: 0,
-            asked: Vec::new(),
             since: Instant::now(),
             last_server: url,
             _subs: subs,
@@ -1039,29 +1053,7 @@ impl Together {
 
     /// Friends the host can call in with one click. They come in without a second yes.
     fn friends(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let me = cx.entity().downgrade();
-        let row = super::friends::send::invite_row(&self.asked, cx, move |id, cx| {
-            let _ = me.update(cx, |this, cx| {
-                this.asked.push(id.clone());
-                cx.notify();
-            });
-            let (me, back) = (me.clone(), id.clone());
-            let s = nav::state(cx).friends.clone();
-            let job = limusic_core::rt::spawn(async move { s.invite(vec![id]).await });
-            cx.spawn(async move |cx| {
-                let done = job.await.unwrap_or_else(|_| Err("internal".into()));
-                cx.update(|cx| {
-                    if let Err(e) = done {
-                        toast::error(cx, super::friends::words(&e));
-                        let _ = me.update(cx, |this, cx| {
-                            this.asked.retain(|a| *a != back);
-                            cx.notify();
-                        });
-                    }
-                });
-            })
-            .detach();
-        })?;
+        let row = super::friends::send::invite_row(cx)?;
         let muted = cx.theme().muted_foreground;
         let title = div().text_sm().text_color(muted).child(t("friends.invite_friend"));
         Some(div().child(title).child(row))

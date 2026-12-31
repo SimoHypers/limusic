@@ -8,6 +8,7 @@
 //! (`profile.rs`, with the picture maker in `picture.rs`), adding someone (`add.rs`) and sending a
 //! song (`send.rs`). The account behind it is a tab in Settings (`settings/friends.rs`).
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -55,6 +56,8 @@ pub(super) struct Friends {
     card: Option<String>,
     /// The field for your line of text, which belongs to the window.
     note: Option<Entity<InputState>>,
+    /// Who was invited to the room this desktop hosts, and until when that stands (unix seconds).
+    invited: HashMap<String, i64>,
 }
 
 impl Friends {
@@ -422,9 +425,94 @@ fn join(item: &Item, cx: &App) {
     );
 }
 
-fn let_in(item: &Item, cx: &App) {
+fn let_in(item: &Item, cx: &mut App) {
     let i = item.clone();
-    act(cx, move |s| async move { s.let_in(&i).await }, |(), _| {});
+    calling(item.from.clone(), cx, move |s| async move { s.let_in(&i).await }, |_| {});
+}
+
+/// Whether a friend can be called into a room from here.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Call {
+    /// Not into a room somebody else holds.
+    No,
+    Can,
+    Called,
+    /// They are in it.
+    Here,
+}
+
+pub(super) fn call(f: &Friend, cx: &App) -> Call {
+    let (lt, m) = (super::together::model(cx), model(cx));
+    let (lt, m) = (lt.read(cx), m.read(cx));
+    let stands = m.invited.get(&f.id).is_some_and(|until| *until > chrono::Utc::now().timestamp());
+    if lt.has(&f.name) {
+        Call::Here
+    } else if lt.is_guest() || !m.on() {
+        Call::No
+    } else if stands {
+        Call::Called
+    } else if lt.entering() && m.invited.is_empty() {
+        // Waiting at somebody's door: a room of our own would end that.
+        Call::No
+    } else {
+        Call::Can
+    }
+}
+
+/// Call a friend into the room, which opens for it when there is none.
+pub(super) fn invite(f: &Friend, cx: &mut App) {
+    let (id, name) = (f.id.clone(), f.name.clone());
+    calling(
+        f.id.clone(),
+        cx,
+        move |s| async move { s.invite(vec![id]).await },
+        move |cx| toast::info(cx, tf("friends.invited_them", &[("name", &name)])),
+    )
+}
+
+/// Run `job`, which calls `id` in. They count as invited from the click on, unless it fails.
+fn calling<F>(
+    id: String,
+    cx: &mut App,
+    job: impl FnOnce(Arc<FriendsSession>) -> F,
+    then: impl FnOnce(&mut App) + 'static,
+) where
+    F: Future<Output = Result<(), String>> + Send + 'static,
+{
+    let until = chrono::Utc::now().timestamp() + limusic_core::friends::ROOM_SECS;
+    set_invited(cx, |all| all.insert(id.clone(), until));
+    let job = limusic_core::rt::spawn(job(nav::state(cx).friends.clone()));
+    cx.spawn(async move |cx| {
+        let done = job.await.unwrap_or_else(|_| Err("internal".into()));
+        cx.update(|cx| match done {
+            Ok(()) => then(cx),
+            Err(e) => {
+                set_invited(cx, |all| all.remove(&id));
+                toast::error(cx, words(&e))
+            }
+        });
+    })
+    .detach();
+}
+
+fn set_invited<R>(cx: &mut App, change: impl FnOnce(&mut HashMap<String, i64>) -> R) {
+    model(cx).update(cx, |m, cx| {
+        change(&mut m.invited);
+        cx.notify();
+    })
+}
+
+/// The room is closed: whoever was invited to it can be invited to the next.
+pub(super) fn room_over(cx: &mut App) {
+    set_invited(cx, |all| all.clear())
+}
+
+/// Somebody came into the room. Once they leave again they can be called back.
+pub(super) fn came(name: &str, cx: &mut App) {
+    let m = model(cx);
+    let friends = m.read(cx).view.friends.iter();
+    let ids: Vec<_> = friends.filter(|f| f.name == name).map(|f| f.id.clone()).collect();
+    set_invited(cx, |all| all.retain(|id, _| !ids.contains(id)))
 }
 
 /// Ask to listen along; the answer opens the room by itself. While they are being asked: stop that.
