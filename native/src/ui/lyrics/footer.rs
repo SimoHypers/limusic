@@ -583,7 +583,8 @@ pub(super) fn stepper(
         .child(end(-1, "MinusSignIcon", less))
         .child(
             div()
-                .w(px(56.))
+                .min_w(px(56.))
+                .whitespace_nowrap()
                 .text_center()
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)

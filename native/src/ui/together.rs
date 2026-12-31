@@ -341,8 +341,9 @@ impl Together {
                 _ => {}
             }));
         }
-        let first = if saved.is_empty() { &name } else { &invite };
-        first.update(cx, |i, cx| i.focus(window, cx));
+        // After the dialog, which takes the focus as it opens.
+        let field = if saved.is_empty() { name.clone() } else { invite.clone() };
+        cx.defer_in(window, move |_, window, cx| field.update(cx, |i, cx| i.focus(window, cx)));
         Together {
             lt,
             hosting: false,

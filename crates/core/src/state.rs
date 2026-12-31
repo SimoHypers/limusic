@@ -296,6 +296,17 @@ pub enum RepeatMode {
     One,
 }
 
+impl RepeatMode {
+    /// The mode a press of the repeat button moves to.
+    fn next(self) -> Self {
+        match self {
+            RepeatMode::Off => RepeatMode::All,
+            RepeatMode::All => RepeatMode::One,
+            RepeatMode::One => RepeatMode::Off,
+        }
+    }
+}
+
 /// Which queue a background playlist walk ([`AppState::fill_playlist`]) is filling: the one that's
 /// playing, that one shuffled (its pages go in together, so the order is dealt once), or an "Add to
 /// queue" block (whose pages keep their order and carry the block's label).
@@ -6887,14 +6898,18 @@ impl AppState {
         self.update_repeat(|_| mode).await;
     }
 
-    /// Advance repeat mode Off -> All -> One -> Off (the global hotkey; the UI cycles itself).
+    /// Advance repeat mode Off -> All -> One -> Off. Every button and key goes through here: one
+    /// that sent the mode after the one it last drew lost the second of two quick presses.
     pub async fn cycle_repeat(self: &std::sync::Arc<Self>) {
-        self.update_repeat(|mode| match mode {
-            RepeatMode::Off => RepeatMode::All,
-            RepeatMode::All => RepeatMode::One,
-            RepeatMode::One => RepeatMode::Off,
-        })
-        .await;
+        if self.link_route(|v| {
+            let now = v.status.as_ref().map(|s| s.repeat.clone().into()).unwrap_or_default();
+            let now: RepeatMode = serde_json::from_value(now).unwrap_or_default();
+            let mode = serde_json::to_value(now.next()).ok()?.as_str()?.to_string();
+            Some(RemoteAction::SetRepeat { mode })
+        }) {
+            return;
+        }
+        self.update_repeat(RepeatMode::next).await;
     }
 
     /// The new mode and mpv's `loop-file` are written under one queue lock: a held hotkey fires

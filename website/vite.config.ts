@@ -7,6 +7,8 @@ export default defineConfig({
   // Relative, so one build works at limusic.app/ and at the old github.io/limusic/ path.
   base: './',
   plugins: [react(), tailwindcss()],
+  // The lyrics server lets only the real site read it from a browser, so `pnpm dev` asks for the page.
+  server: { proxy: { '/v1': { target: 'https://lyrics.limusic.app', changeOrigin: true } } },
   // The landing page, the lyrics leaderboard and profiles at /lyrics/, the Listen Together room
   // links at /listen/, the friend links at /friend/, and /privacy/.
   build: {

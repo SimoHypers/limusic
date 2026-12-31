@@ -72,7 +72,9 @@ impl NewPlaylist {
                 InputEvent::Change => cx.notify(),
                 _ => {}
             });
-        input.update(cx, |i, cx| i.focus(window, cx));
+        // After the dialog, which takes the focus as it opens.
+        let field = input.clone();
+        cx.defer_in(window, move |_, window, cx| field.update(cx, |i, cx| i.focus(window, cx)));
         let device = nav::state(cx).db.get_setting(WHERE_KEY).as_deref() == Some("device");
         NewPlaylist { input, songs, partial, device, creating: false, _sub }
     }
@@ -528,7 +530,9 @@ impl EditPlaylist {
                 InputEvent::Change => cx.notify(),
                 _ => {}
             })];
-        name.update(cx, |i, cx| i.focus(window, cx));
+        // After the dialog, which takes the focus as it opens.
+        let field = name.clone();
+        cx.defer_in(window, move |_, window, cx| field.update(cx, |i, cx| i.focus(window, cx)));
         EditPlaylist {
             page,
             public: now.privacy.as_deref() == Some("PUBLIC"),

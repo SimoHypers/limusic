@@ -184,8 +184,8 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     let queue = cx.new(|_| Queue::from_snapshot(&q));
     let lyrics = cx.new(|_| NowLyrics::default());
     let library = cx.new(|_| {
-        let mut l = Library { saved: limusic_core::saved::list(&state.db), ..Default::default() };
-        l.merge_saved();
+        let mut l = Library::default();
+        l.start_over(limusic_core::saved::list(&state.db));
         l
     });
     library.update(cx, |l, cx| l.load(&state, cx));
@@ -325,7 +325,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                     if name == "auth-changed" {
                         account.update(cx, |a, cx| a.changed(cx));
                         library.update(cx, |l, cx| {
-                            *l = Library::default();
+                            l.start_over(limusic_core::saved::list(&state.db));
                             l.load(&state, cx);
                         });
                         cx.set_global(rating::Ratings::load(&state.db));

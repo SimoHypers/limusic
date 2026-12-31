@@ -3,20 +3,19 @@ import { HugeiconsIcon } from '@hugeicons/react'
 import {
   ArrowLeft01Icon,
   ArrowUpRight01Icon,
-  Calendar03Icon,
-  ChampionIcon,
-  GithubIcon,
+  Mic01Icon,
   MusicNote01Icon,
+  PencilEdit02Icon,
   Refresh01Icon,
   Search01Icon,
   TouchInteraction01Icon,
   UserAdd01Icon,
 } from '@hugeicons/core-free-icons'
 
-import logo from '@/assets/logo.png'
 import DriftWall, { type Tile } from '@/components/DriftWall'
-import { REPO_URL } from '@/lib/github'
-import { HANDLE, songsOf, useApi, type Entry, type Period, type Profile, type Work } from './api'
+import { Big, Button, Dot, Footer, Nav, Rise } from '@/components/Site'
+import { useSeen } from '@/lib/seen'
+import { HANDLE, songsOf, useApi, type Entry, type Period, type Profile, type Song, type Work } from './api'
 
 const count = (n: number, one: string, many: string) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`
 const ordinal = (n: number) => {
@@ -27,15 +26,17 @@ const month = (unix: number) =>
   new Date(unix * 1000).toLocaleDateString('en', { month: 'long', year: 'numeric' })
 const day = (unix: number) => new Date(unix * 1000).toLocaleDateString('en', { month: 'short', day: 'numeric' })
 
-/* A headline word. `glue` sits it against the word before (punctuation), `href` makes it a link. */
-type Word = { text: string; href?: string; glue?: boolean; tone?: string }
+/* A headline word. `glue` sits it against the word before (punctuation), `href` makes it a link,
+   `dot` is the headline's full stop. */
+type Word = { text: string; href?: string; glue?: boolean; tone?: string; dot?: boolean }
 
 const words = (s: string): Word[] => s.split(' ').map(text => ({ text }))
 /* For an empty board, or a server that didn't answer. */
-const SLOGAN = 'Synced by the people who listen.'
+const SLOGAN = 'Synced by the people who listen'
+const DOT: Word = { text: '.', glue: true, dot: true }
 
-/* First, second and third in the headline: the accent, then orchid and amber beside it. */
-const TONES = ['var(--primary-bright)', 'var(--orchid)', 'var(--amber)']
+/* First, second and third in the headline: the two greens of the slice, then the page's own pale. */
+const TONES = ['var(--color-lime)', 'var(--color-pale)', 'var(--color-pulp)']
 
 /* "Synced by a, b, and c.", the credit line under the lyrics in the app, with the board's top
    three as the names. Each name links to its profile and sings in its own colour. */
@@ -47,7 +48,7 @@ function credit(entries: Entry[]): Word[] {
     if (p.type === 'element') out.push({ text: p.value, href: `?u=${encodeURIComponent(p.value)}`, tone: TONES[n++] })
     else for (const tok of p.value.split(/(,)|\s+/).filter(Boolean)) out.push({ text: tok, glue: tok === ',' })
   }
-  out.push({ text: '.', glue: true })
+  out.push(DOT)
   return out
 }
 
@@ -57,13 +58,14 @@ function credit(entries: Entry[]): Word[] {
    its pace instead of pausing for the network. */
 function SweepWord({ word, at, d, born }: { word: Word; at: number; d: number; born: number }) {
   const [inserted] = useState(() => performance.now())
+  if (word.dot) return <Dot glide="sans" />
   const style = {
     '--t': `${Math.max(0, at - (inserted - born))}ms`,
     '--d': `${d}ms`,
     ...(word.tone && { '--sung': word.tone }),
   } as CSSProperties
   const span = (
-    <span className={word.href ? 'sweep-word is-name' : 'sweep-word'} style={style}>
+    <span className="sweep-word" style={style}>
       {word.text}
     </span>
   )
@@ -74,7 +76,7 @@ function SweepWord({ word, at, d, born }: { word: Word; at: number; d: number; b
         <a
           href={word.href}
           style={{ textDecorationColor: word.tone }}
-          className="decoration-[0.06em] underline-offset-[0.12em] hover:underline focus-visible:outline-2 focus-visible:outline-primary-bright"
+          className="decoration-[0.05em] underline-offset-[0.1em] hover:underline"
         >
           {span}
         </a>
@@ -120,22 +122,22 @@ const coverOf = (id: string) => (/^[\w-]{11}$/.test(id) ? `https://i.ytimg.com/v
 /* Fewer covers than this and the wall would mostly repeat itself, so the hero goes without. */
 const MIN_WALL = 4
 
-/* The top of both pages: the text on the left, a wall of covers drifting off the right edge (under
-   the text on a phone). `tiles` null is still loading: the room for the wall is kept so the text
-   doesn't jump when it comes. */
+/* The top of both pages: the text on the left, a wall of covers running off the right side (under the
+   text on a phone). `tiles` null is still loading: the room for the wall is kept so the text doesn't
+   jump when it comes. */
 function Hero({ tiles, external, children }: { tiles: Tile[] | null; external?: boolean; children: ReactNode }) {
   const split = tiles === null || tiles.length >= MIN_WALL
   return (
-    <section className="relative">
+    <section className="field crimson relative overflow-clip">
       <div
-        className={`pointer-events-none relative z-10 mx-auto max-w-5xl px-4 sm:px-6 ${
-          split ? 'pt-12 sm:pt-16 lg:flex lg:min-h-[600px] lg:items-center lg:pt-0' : 'pt-16 sm:pt-24'
+        className={`wrap pointer-events-none relative z-10 pt-28 ${
+          split ? 'lg:flex lg:min-h-[min(52rem,100dvh)] lg:items-center lg:pt-24 lg:pb-12' : 'pb-16 sm:pt-36 lg:pb-24'
         }`}
       >
-        <div className={`pointer-events-auto ${split ? 'lg:w-[48%]' : 'max-w-3xl'}`}>{children}</div>
+        <div className={`pointer-events-auto ${split ? 'lg:w-[54%]' : 'max-w-5xl'}`}>{children}</div>
       </div>
       {split && (
-        <div className="mt-6 h-72 sm:h-96 lg:absolute lg:inset-y-0 lg:right-0 lg:mt-0 lg:h-auto lg:w-[56%]">
+        <div className="mt-12 h-80 sm:h-[28rem] lg:absolute lg:top-16 lg:right-0 lg:bottom-0 lg:mt-0 lg:h-auto lg:w-[46%]">
           {tiles && <DriftWall items={tiles} external={external} />}
         </div>
       )}
@@ -150,7 +152,7 @@ function Avatar({ url, handle, className, px }: { url: string | null; handle: st
     return (
       <span
         aria-hidden
-        className={`flex shrink-0 items-center justify-center rounded-full bg-muted font-heading font-semibold text-muted-foreground uppercase ${className}`}
+        className={`flex shrink-0 items-center justify-center rounded-full bg-pop font-bold text-on-pop uppercase ${className}`}
       >
         {handle[0]}
       </span>
@@ -163,67 +165,27 @@ function Avatar({ url, handle, className, px }: { url: string | null; handle: st
       height={px}
       loading="lazy"
       onError={() => setBroken(true)}
-      className={`shrink-0 rounded-full bg-muted object-cover ${className}`}
+      className={`shrink-0 rounded-full bg-text/10 object-cover ${className}`}
     />
   )
 }
 
+const LINE =
+  'inline-flex h-12 items-center gap-2 rounded-full border-2 border-line px-6 font-semibold transition-colors hover:bg-text/10'
+
 function Retry({ onRetry }: { onRetry: () => void }) {
   return (
-    <div className="py-16 text-center">
-      <p className="text-muted-foreground">The lyrics server didn’t answer. It may be busy, try again in a minute.</p>
+    <div className="py-16">
+      <p className="text-xl text-dim">The lyrics server didn’t answer. It may be busy, try again in a minute.</p>
       <button
         type="button"
         onClick={onRetry}
-        className="mt-5 inline-flex items-center gap-2 rounded-full border border-border px-5 py-2.5 text-sm font-medium transition-colors hover:bg-muted"
+        className={`mt-6 ${LINE}`}
       >
         <HugeiconsIcon icon={Refresh01Icon} size={16} strokeWidth={2} />
         Try again
       </button>
     </div>
-  )
-}
-
-function Header() {
-  return (
-    <header className="border-b border-border">
-      <nav className="mx-auto flex h-14 max-w-5xl items-center gap-3 px-4 sm:px-6">
-        <a href="../" className="flex items-center gap-2.5 font-semibold tracking-wide">
-          <img src={logo} alt="" className="size-6" />
-          Limusic
-        </a>
-        <span aria-hidden className="text-muted-foreground/60">/</span>
-        <a href="./" className="text-muted-foreground transition-colors hover:text-foreground">
-          Lyrics
-        </a>
-        <a
-          href="../#download"
-          className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-border px-3.5 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-        >
-          Get Limusic
-          <HugeiconsIcon icon={ArrowUpRight01Icon} size={15} strokeWidth={2} />
-        </a>
-      </nav>
-    </header>
-  )
-}
-
-function Footer() {
-  return (
-    <footer className="mt-28 border-t border-border">
-      <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-4 py-8 text-sm text-muted-foreground sm:px-6">
-        <p>Limusic is free and open source. Its lyrics are synced by the people who use it.</p>
-        <a
-          href={REPO_URL}
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex items-center gap-1.5 transition-colors hover:text-foreground"
-        >
-          <HugeiconsIcon icon={GithubIcon} size={15} strokeWidth={2} />
-          Source on GitHub
-        </a>
-      </div>
-    </footer>
   )
 }
 
@@ -237,62 +199,107 @@ const PERIODS: { id: Period; label: string }[] = [
 const work = (e: { songs: number; edits: number }) =>
   [e.songs && count(e.songs, 'song', 'songs'), e.edits && count(e.edits, 'edit', 'edits')].filter(Boolean).join(', ')
 
-/* "80 points" with the figure lit, like the profile's summary. */
-function Points({ n }: { n: number }) {
-  return (
-    <span className="text-sm whitespace-nowrap text-muted-foreground">
-      <span className="font-heading text-base font-semibold text-foreground tabular-nums">{n.toLocaleString('en')}</span>{' '}
-      {n === 1 ? 'point' : 'points'}
-    </span>
-  )
-}
+const Points = ({ n }: { n: number }) => (
+  <span className="whitespace-nowrap">
+    <span className="font-semibold tabular-nums">{n.toLocaleString('en')}</span>{' '}
+    <span className="text-dim">{n === 1 ? 'point' : 'points'}</span>
+  </span>
+)
 
-/* Step heights for first, second and third. */
-const STEP = ['h-28 sm:h-32', 'h-20 sm:h-24', 'h-14 sm:h-16']
+/* How many covers a card shows: eight on the first, six on the others. */
+const SHELF = [8, 6, 6]
 
-/* The top three on steps, first in the middle with the trophy (every rank 1, if it's a tie). A
-   place nobody holds yet stays open and points at how to take it. */
-function Podium({ entries }: { entries: Entry[] }) {
+/* The top three, each on a card of the songs they worked on. A place nobody holds yet stays open and
+   points at how to take it. Fewer songs than places go round again. `songs` is null until they are
+   read. */
+function Podium({ entries, songs }: { entries: Entry[]; songs: Song[] | null }) {
   return (
-    <ol className="mx-auto mt-12 grid max-w-2xl grid-cols-3 items-end gap-2 sm:gap-4">
-      {[0, 1, 2].map(i => {
+    <ol className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-[1.3fr_1fr_1fr]">
+      {SHELF.map((n, i) => {
         const e = entries[i]
-        const first = e?.rank === 1
-        return (
-          <li key={i} className={`flex min-w-0 flex-col items-center text-center ${['order-2', 'order-1', 'order-3'][i]}`}>
-            {e ? (
+        const lead = i === 0
+        if (!e)
+          return (
+            <li key={i}>
               <a
-                href={`?u=${encodeURIComponent(e.handle)}`}
-                className="group flex w-full min-w-0 flex-col items-center px-1 pb-4 focus-visible:outline-2 focus-visible:outline-primary-bright"
+                href="#sync"
+                className="flex h-full min-h-64 flex-col items-center justify-center gap-4 rounded-3xl border-2 border-dashed border-line p-5 text-center text-dim transition-colors hover:border-pop hover:text-text"
               >
-                {first && <HugeiconsIcon icon={ChampionIcon} size={30} strokeWidth={1.8} className="mb-3 text-gold" />}
-                <Avatar
-                  url={e.avatar_url}
-                  handle={e.handle}
-                  px={96}
-                  className={
-                    first
-                      ? 'size-18 text-3xl ring-2 ring-gold ring-offset-4 ring-offset-background sm:size-24'
-                      : 'size-14 text-xl sm:size-18 sm:text-2xl'
-                  }
-                />
-                <span className="mt-4 w-full truncate font-medium group-hover:underline">{e.handle}</span>
-                <Points n={e.score} />
-              </a>
-            ) : (
-              <a href="#sync" className="group flex flex-col items-center px-1 pb-4 text-sm text-muted-foreground">
-                <span className="flex size-14 items-center justify-center rounded-full border-2 border-dashed border-border group-hover:text-foreground sm:size-18">
-                  <HugeiconsIcon icon={UserAdd01Icon} size={22} strokeWidth={1.8} />
+                <HugeiconsIcon icon={UserAdd01Icon} size={34} strokeWidth={1.8} />
+                <span>
+                  <span className="block text-xl font-semibold text-text">{ordinal(i + 1)} is still open</span>
+                  Take it
                 </span>
-                <span className="mt-4 group-hover:text-foreground">Still open</span>
               </a>
-            )}
-            <span
-              aria-hidden
-              className={`flex w-full justify-center rounded-t-xl bg-muted/70 pt-3 font-heading text-2xl font-bold text-muted-foreground tabular-nums sm:text-3xl ${STEP[i]}`}
+            </li>
+          )
+        const covers = (songs ?? []).filter(s => s.handle === e.handle).flatMap(s => coverOf(s.video_id) ?? [])
+        return (
+          <li key={e.handle} className={lead ? 'max-lg:col-span-2' : ''}>
+            <a
+              href={`?u=${encodeURIComponent(e.handle)}`}
+              className={`field ${lead ? 'crimson' : 'plum'} group flex h-full flex-col overflow-clip rounded-3xl`}
             >
-              {e?.rank ?? i + 1}
-            </span>
+              {/* One picture under the pointer: the covers grow together, not each in its own place. */}
+              <span
+                aria-hidden
+                className={`shrink-0 overflow-clip lg:h-64 ${lead ? 'h-44 sm:h-80 md:h-56' : 'h-28 sm:h-52'}`}
+              >
+                <span
+                  className={`grid size-full grid-rows-2 transition-[scale] duration-[1200ms] ease-out group-hover:scale-[1.06] ${
+                    lead ? 'grid-cols-4 md:max-lg:grid-cols-8 md:max-lg:grid-rows-1' : 'grid-cols-3'
+                  }`}
+                >
+                  {Array.from({ length: n }, (_, c) => (
+                    <span key={c} className="bg-text/8">
+                      {covers.length > 0 && (
+                        <img
+                          src={covers[c % covers.length]}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          className="size-full object-cover"
+                        />
+                      )}
+                    </span>
+                  ))}
+                </span>
+              </span>
+              <span className={`relative flex flex-1 flex-col ${lead ? 'px-5 pb-6 sm:px-8 sm:pb-8' : 'px-4 pb-5 sm:px-6 sm:pb-7'}`}>
+                <span className="flex items-end justify-between">
+                  <Avatar
+                    url={e.avatar_url}
+                    handle={e.handle}
+                    px={112}
+                    className={`shadow-[0_0_0_6px_var(--ground)] ${
+                      lead ? '-mt-10 size-22 text-4xl sm:-mt-12 sm:size-28 sm:text-6xl' : '-mt-7 size-14 text-2xl sm:-mt-10 sm:size-22 sm:text-5xl'
+                    }`}
+                  />
+                  <span className={`display text-pop ${lead ? 'text-5xl sm:text-7xl' : 'text-3xl sm:text-5xl'}`}>{ordinal(e.rank)}</span>
+                </span>
+                <span
+                  className={`display mt-5 block truncate pb-[0.14em] decoration-pop decoration-[0.06em] underline-offset-[0.1em] group-hover:underline ${
+                    lead ? 'text-[clamp(2.25rem,4vw,3.75rem)]' : 'text-[clamp(1.5rem,2.8vw,2.5rem)]'
+                  }`}
+                >
+                  {e.handle}
+                </span>
+                <span className="mt-auto flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-3 sm:text-lg">
+                  <Points n={e.score} />
+                  {e.songs > 0 && (
+                    <span className="flex items-center gap-1.5 text-dim">
+                      <HugeiconsIcon icon={MusicNote01Icon} size={18} strokeWidth={2} />
+                      {count(e.songs, 'song', 'songs')}
+                    </span>
+                  )}
+                  {e.edits > 0 && (
+                    <span className="flex items-center gap-1.5 text-dim">
+                      <HugeiconsIcon icon={PencilEdit02Icon} size={18} strokeWidth={2} />
+                      {count(e.edits, 'edit', 'edits')}
+                    </span>
+                  )}
+                </span>
+              </span>
+            </a>
           </li>
         )
       })}
@@ -300,23 +307,27 @@ function Podium({ entries }: { entries: Entry[] }) {
   )
 }
 
+/* A row turns lime under the pointer, and what is on it follows. */
+const ROW =
+  'transition-colors duration-200 hover:bg-lime hover:text-ink hover:[--dim:#2c3b0c] focus-visible:outline-offset-[-3px]'
+
 /* Fourth place down. */
 function Row({ e }: { e: Entry }) {
   return (
-    <li className="border-b border-border">
+    <li className="border-b border-line">
       <a
         href={`?u=${encodeURIComponent(e.handle)}`}
-        className="grid min-h-16 grid-cols-[2.5rem_1fr_auto] items-center gap-x-3 rounded-lg px-2 py-2.5 hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-primary-bright sm:grid-cols-[2.5rem_1fr_11rem_7rem]"
+        className={`grid min-h-20 grid-cols-[2.75rem_1fr_auto] items-center gap-x-3 py-3 sm:grid-cols-[4.5rem_1fr_14rem_9rem] sm:px-4 ${ROW}`}
       >
-        <span className="text-center font-heading text-muted-foreground tabular-nums">{e.rank}</span>
-        <span className="flex min-w-0 items-center gap-3">
-          <Avatar url={e.avatar_url} handle={e.handle} className="size-10 text-base" px={40} />
+        <span className="display text-3xl tabular-nums sm:text-4xl">{e.rank}</span>
+        <span className="flex min-w-0 items-center gap-4">
+          <Avatar url={e.avatar_url} handle={e.handle} className="size-11 text-lg" px={44} />
           <span className="min-w-0">
-            <span className="block truncate font-medium">{e.handle}</span>
-            <span className="block text-xs text-muted-foreground sm:hidden">{work(e)}</span>
+            <span className="block truncate text-lg font-semibold sm:text-xl">{e.handle}</span>
+            <span className="block text-sm text-dim sm:hidden">{work(e)}</span>
           </span>
         </span>
-        <span className="hidden text-sm text-muted-foreground sm:block">{work(e)}</span>
+        <span className="hidden text-dim sm:block">{work(e)}</span>
         <span className="text-right">
           <Points n={e.score} />
         </span>
@@ -333,25 +344,12 @@ const STEPS = [
 
 /* The steps as lyric lines, sung one after another like a song, once, when they scroll into view. */
 function SungLines({ lines }: { lines: string[] }) {
-  const ref = useRef<HTMLOListElement>(null)
-  const [go, setGo] = useState(false)
-  useEffect(() => {
-    const io = new IntersectionObserver(
-      ([e]) => {
-        if (!e.isIntersecting) return
-        setGo(true)
-        io.disconnect()
-      },
-      { rootMargin: '0px 0px -15% 0px', threshold: 0.4 },
-    )
-    io.observe(ref.current!)
-    return () => io.disconnect()
-  }, [])
+  const [ref, go] = useSeen<HTMLOListElement>('0px 0px -25% 0px')
   let start = 0
   return (
     <ol
       ref={ref}
-      className={`mx-auto mt-6 max-w-2xl space-y-3 font-heading text-[clamp(1.125rem,2.2vw,1.5rem)] leading-snug font-semibold tracking-tight text-balance ${
+      className={`space-y-7 text-[clamp(1.5rem,2.3vw,2.25rem)] leading-tight font-semibold tracking-tight [--unsung:rgb(22_6_12/0.3)] ${
         go ? '' : 'sweep-wait'
       }`}
     >
@@ -378,25 +376,25 @@ function TapAlong() {
   const [taps, setTaps] = useState<number[]>([])
   const done = taps.length === DEMO.length
   return (
-    <div className="mx-auto mt-10 max-w-2xl rounded-2xl bg-background/60 p-5 sm:p-7">
-      <p className="text-sm text-muted-foreground" aria-live="polite">
+    <div className="field ink rounded-2xl p-6 sm:p-10 lg:p-14">
+      <p className="text-lg text-dim" aria-live="polite">
         {done ? 'That’s syncing. Do it to a real song in Limusic and it counts.' : 'Try it here: tap once for each word, in time.'}
       </p>
-      <p className="mt-4 flex flex-wrap justify-center gap-x-2.5 gap-y-2 font-heading text-xl font-semibold tracking-tight sm:text-2xl">
+      <p className="display mt-6 flex flex-wrap gap-x-[0.24em] gap-y-3 text-[clamp(2.5rem,6.4vw,7rem)]">
         {DEMO.map((w, i) => (
-          <span key={i} className="flex flex-col items-center">
+          <span key={i} className="flex flex-col">
             <span
               className={
                 i < taps.length
                   ? 'tap-word'
                   : i === taps.length
-                    ? 'text-muted-foreground underline decoration-primary-bright decoration-2 underline-offset-8'
-                    : 'text-muted-foreground/50'
+                    ? 'text-text/45 underline decoration-pop decoration-[0.06em] underline-offset-[0.12em]'
+                    : 'text-text/30'
               }
             >
               {w}
             </span>
-            <span className="mt-1.5 h-4 text-xs font-medium text-primary-bright tabular-nums">
+            <span className="mt-3 h-5 font-mono text-sm leading-5 font-bold tracking-normal text-pop tabular-nums sm:text-base">
               {i < taps.length ? stamp(taps[i] - taps[0]) : ''}
             </span>
           </span>
@@ -409,39 +407,11 @@ function TapAlong() {
           // Finished, or back after more than a pause between words: this tap starts the line over.
           setTaps(t => (t.length === DEMO.length ? [] : t.length && now - t[t.length - 1] > 5000 ? [now] : [...t, now]))
         }}
-        className="mt-5 inline-flex items-center gap-2 rounded-full bg-primary-bright px-6 py-2.5 font-semibold text-primary-foreground shadow-lg shadow-primary/30 transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-bright"
+        className="mt-6 inline-flex h-16 min-w-48 touch-manipulation items-center justify-center gap-3 rounded-full bg-pop px-8 text-xl font-semibold text-on-pop transition-transform duration-100 select-none active:scale-95"
       >
-        <HugeiconsIcon icon={TouchInteraction01Icon} altIcon={Refresh01Icon} showAlt={done} size={18} strokeWidth={2} />
+        <HugeiconsIcon icon={TouchInteraction01Icon} altIcon={Refresh01Icon} showAlt={done} size={24} strokeWidth={2} />
         {done ? 'Start over' : taps.length ? 'Tap' : 'Tap to start'}
       </button>
-    </div>
-  )
-}
-
-/* The panel's backdrop: a few of the board's covers blurred into a wash of their colours, like the
-   app's player view, over a crimson glow that stands in when there are none. Static, and blurred
-   from 320 px thumbnails, so it is one raster. */
-const WASH = [
-  { left: '-15%', top: '-35%' },
-  { right: '-20%', top: '-10%' },
-  { left: '25%', bottom: '-45%' },
-]
-
-function Wash({ covers }: { covers: string[] }) {
-  return (
-    <div aria-hidden className="absolute inset-0 -z-10">
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_20%_0%,color-mix(in_oklch,var(--primary-bright)_40%,transparent),transparent_65%)]" />
-      {covers.slice(0, 3).map((src, i) => (
-        <img
-          key={src}
-          src={src}
-          alt=""
-          referrerPolicy="no-referrer"
-          style={WASH[i]}
-          className="absolute h-[90%] w-[65%] object-cover opacity-75 blur-[70px] saturate-150"
-        />
-      ))}
-      <div className="absolute inset-0 bg-background/50" />
     </div>
   )
 }
@@ -458,21 +428,22 @@ const SCORING: { n: string; what: string; gain: boolean }[] = [
 
 function Scoring() {
   return (
-    <div className="mt-10">
-      <ul className="grid grid-cols-2 gap-x-6 gap-y-6 text-center sm:grid-cols-3 lg:grid-cols-5">
-        {SCORING.map(s => (
-          <li key={s.n}>
-            <span className={`font-heading text-3xl font-bold tabular-nums ${s.gain ? 'text-gold' : 'text-muted-foreground'}`}>
-              {s.n}
-            </span>
-            <p className="mt-1 text-sm leading-snug text-muted-foreground">{s.what}</p>
-          </li>
-        ))}
-      </ul>
-      <p className="mx-auto mt-8 max-w-2xl text-center text-sm leading-relaxed text-muted-foreground">
-        Until you link an account your lyrics still count, just without your name on them.
-      </p>
-    </div>
+    <section className="field pulp py-20 lg:py-32">
+      <div className="wrap">
+        <Big lines={['What it earns']} className="text-[clamp(3rem,7.4vw,7.5rem)]" />
+        <ul className="mt-12 grid gap-x-8 gap-y-10 sm:grid-cols-2 lg:mt-16 lg:grid-cols-5">
+          {SCORING.map((s, i) => (
+            <li key={i} className="border-t-2 border-text pt-4 max-sm:grid max-sm:grid-cols-[7rem_1fr] max-sm:items-start max-sm:gap-4">
+              <span className={`display block text-6xl tabular-nums lg:text-7xl ${s.gain ? 'text-pop' : ''}`}>{s.n}</span>
+              <p className="leading-snug text-dim sm:mt-4">{s.what}</p>
+            </li>
+          ))}
+        </ul>
+        <p className="mt-12 max-w-2xl text-xl leading-relaxed">
+          Until you link an account your lyrics still count, just without your name on them.
+        </p>
+      </div>
+    </section>
   )
 }
 
@@ -493,137 +464,145 @@ function Board() {
   if (!top && period === 'all' && load.state === 'ok') setTop(load.data.entries)
   const waiting = !top && period === 'all' && load.state === 'loading'
   const line = useMemo(
-    () => (top?.length ? credit(top) : words(waiting ? 'Synced by' : SLOGAN)),
+    () => (top?.length ? credit(top) : waiting ? words('Synced by') : [...words(SLOGAN), DOT]),
     [top, waiting],
   )
-  const [tiles, setTiles] = useState<Tile[] | null>(null)
+  // The songs of everybody the page shows covers of: the wall's five and whoever is on the podium.
+  // Each is read once, however often the period changes.
+  const [songs, setSongs] = useState<Song[] | null>(null)
+  const asked = useRef(new Set<string>())
+  const podium = load.state === 'ok' ? load.data.entries.slice(0, 3) : []
+  const want = [...(top ?? []).slice(0, 5), ...podium].map(e => e.handle).join(' ')
   useEffect(() => {
-    if (!top) return
-    const ctl = new AbortController()
-    songsOf(top.slice(0, 5).map(e => e.handle), ctl.signal).then(songs => {
-      if (ctl.signal.aborted) return
-      const out: Tile[] = []
-      for (const s of songs) {
-        const image = coverOf(s.video_id)
-        if (image) out.push({ image, href: `?u=${encodeURIComponent(s.handle)}`, label: `Synced by ${s.handle}` })
-      }
-      setTiles(out.slice(0, 40))
-    })
-    return () => ctl.abort()
-  }, [top])
+    const fresh = [...new Set(want.split(' '))].filter(h => h && !asked.current.has(h))
+    if (!fresh.length) return
+    for (const h of fresh) asked.current.add(h)
+    songsOf(fresh).then(more => setSongs(had => [...(had ?? []), ...more]))
+  }, [want])
+  const tiles = useMemo(() => {
+    if (!top || !songs) return null
+    const wall = new Set(top.slice(0, 5).map(e => e.handle))
+    const seen = new Set<string>()
+    const out: Tile[] = []
+    for (const s of songs) {
+      const image = coverOf(s.video_id)
+      if (!image || !wall.has(s.handle) || seen.has(s.video_id)) continue
+      seen.add(s.video_id)
+      out.push({ image, href: `?u=${encodeURIComponent(s.handle)}`, label: `Synced by ${s.handle}` })
+    }
+    return out.slice(0, 40)
+  }, [top, songs])
 
   return (
     <>
-      <Hero tiles={top ? tiles : waiting ? null : []}>
-        <h1 className="min-h-[2.1em] font-heading text-[clamp(2.25rem,5.2vw,3.5rem)] leading-[1.05] font-bold tracking-tight text-balance [overflow-wrap:anywhere]">
+      <Hero tiles={top?.length ? tiles : waiting ? null : []}>
+        <h1 className="display min-h-[1.8em] text-[clamp(3rem,6.4vw,7rem)] [overflow-wrap:anywhere]">
           <SweepLine line={line} />
         </h1>
-        <p className="mt-6 max-w-md leading-relaxed text-muted-foreground">
+        <p className="mt-7 max-w-[32rem] text-xl leading-relaxed text-dim">
           The word-by-word lyrics in Limusic are written and timed by its listeners. Every lyric that
           gets approved, and every vote it earns, counts here.
         </p>
-        <a
-          href="#sync"
-          className="mt-5 inline-block text-sm font-medium text-primary-bright underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-primary-bright"
-        >
-          How to get on the board
-        </a>
+        <Button href="#sync" className="mt-8">
+          <HugeiconsIcon icon={Mic01Icon} size={22} strokeWidth={2.2} />
+          Get on the board
+        </Button>
       </Hero>
 
-      <section className="mx-auto mt-10 max-w-5xl px-4 sm:px-6 lg:mt-4" aria-label="Leaderboard">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex rounded-full border border-border p-1 text-sm" role="group" aria-label="Period">
-            {PERIODS.map(p => (
-              <button
-                key={p.id}
-                type="button"
-                aria-pressed={period === p.id}
-                onClick={() => {
-                  setPeriod(p.id)
-                  setShown(PAGE)
-                }}
-                className={`rounded-full px-4 py-1.5 transition-colors ${
-                  period === p.id ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
-          <form method="get" action="./" role="search" className="relative w-full sm:w-auto">
-            <HugeiconsIcon
-              icon={Search01Icon}
-              size={16}
-              strokeWidth={2}
-              className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-muted-foreground"
-            />
-            <input
-              name="u"
-              required
-              pattern="[A-Za-z0-9_]{3,20}"
-              title="3 to 20 letters, digits or underscores"
-              placeholder="Find a contributor"
-              aria-label="Find a contributor by name"
-              autoComplete="off"
-              spellCheck={false}
-              className="h-10 w-full rounded-full sm:w-56 border border-border bg-transparent pr-4 pl-10 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-primary-bright"
-            />
-          </form>
-        </div>
-
-        {load.state === 'error' || load.state === 'missing' ? (
-          <Retry onRetry={() => setAttempt(a => a + 1)} />
-        ) : load.state === 'loading' ? (
-          <ol aria-busy className="mt-10 border-t border-border">
-            {Array.from({ length: 6 }, (_, i) => (
-              <li key={i} className="flex h-16 items-center gap-3 border-b border-border px-2">
-                <span className="mx-2.5 h-3 w-5 rounded bg-muted" />
-                <span className="size-10 rounded-full bg-muted" />
-                <span className="h-3.5 w-32 rounded bg-muted" />
-                <span className="ml-auto h-3.5 w-16 rounded bg-muted" />
-              </li>
-            ))}
-          </ol>
-        ) : load.data.entries.length === 0 ? (
-          <p className="mt-10 border-t border-border py-16 text-center text-muted-foreground">
-            {period === 'all'
-              ? 'Nobody is on the board yet.'
-              : `No points yet this ${period}. The first lyric approved this ${period} puts its author on top.`}
-          </p>
-        ) : (
-          <>
-            <Podium entries={load.data.entries} />
-            {load.data.entries.length > 3 && (
-              <ol className="mt-10 border-t border-border">
-                {load.data.entries.slice(3, shown).map(e => (
-                  <Row key={e.handle} e={e} />
-                ))}
-              </ol>
-            )}
-            {load.data.entries.length > shown && (
-              <div className="mt-8 text-center">
+      <section className="field ink py-20 lg:py-32" aria-label="Leaderboard">
+        <div className="wrap">
+          <Big lines={['The board']} className="text-[clamp(3.5rem,10.4vw,11rem)]" />
+          <div className="mt-10 mb-14 flex flex-wrap items-center justify-between gap-4 lg:mb-20">
+            <div className="flex max-sm:w-full" role="group" aria-label="Period">
+              {PERIODS.map(p => (
                 <button
+                  key={p.id}
                   type="button"
-                  onClick={() => setShown(n => n + PAGE)}
-                  className="inline-flex items-center gap-2 rounded-full border border-border px-5 py-2.5 text-sm font-medium transition-colors hover:bg-muted"
+                  aria-pressed={period === p.id}
+                  onClick={() => {
+                    setPeriod(p.id)
+                    setShown(PAGE)
+                  }}
+                  className={`h-12 rounded-full px-5 font-semibold transition-colors max-sm:flex-1 max-sm:px-2 ${
+                    period === p.id ? 'bg-text text-ground' : 'text-dim hover:text-text'
+                  }`}
                 >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+            <form method="get" action="./" role="search" className="relative w-full sm:w-auto">
+              <HugeiconsIcon
+                icon={Search01Icon}
+                size={20}
+                strokeWidth={2}
+                className="pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 text-dim"
+              />
+              <input
+                name="u"
+                required
+                pattern="[A-Za-z0-9_]{3,20}"
+                title="3 to 20 letters, digits or underscores"
+                placeholder="Find a contributor"
+                aria-label="Find a contributor by name"
+                autoComplete="off"
+                spellCheck={false}
+                className="h-12 w-full rounded-full border-2 border-line bg-transparent pr-5 pl-12 outline-none placeholder:text-dim focus-visible:border-pop sm:w-72"
+              />
+            </form>
+          </div>
+
+          {load.state === 'error' || load.state === 'missing' ? (
+            <Retry onRetry={() => setAttempt(a => a + 1)} />
+          ) : load.state === 'loading' ? (
+            <ol aria-busy className="border-t border-line">
+              {Array.from({ length: 6 }, (_, i) => (
+                <li key={i} className="flex h-20 items-center gap-4 border-b border-line sm:px-4">
+                  <span className="h-6 w-8 rounded bg-text/10" />
+                  <span className="size-11 rounded-full bg-text/10" />
+                  <span className="h-4 w-40 rounded bg-text/10" />
+                  <span className="ml-auto h-4 w-20 rounded bg-text/10" />
+                </li>
+              ))}
+            </ol>
+          ) : load.data.entries.length === 0 ? (
+            <p className="max-w-3xl border-t border-line py-16 text-2xl leading-snug text-dim">
+              {period === 'all'
+                ? 'Nobody is on the board yet.'
+                : `No points yet this ${period}. The first lyric approved this ${period} puts its author on top.`}
+            </p>
+          ) : (
+            <>
+              <Podium entries={load.data.entries} songs={songs} />
+              {load.data.entries.length > 3 && (
+                <ol className="mt-6 lg:mt-10">
+                  {load.data.entries.slice(3, shown).map(e => (
+                    <Row key={e.handle} e={e} />
+                  ))}
+                </ol>
+              )}
+              {load.data.entries.length > shown && (
+                <button type="button" onClick={() => setShown(n => n + PAGE)} className={`mt-10 ${LINE}`}>
                   Show more
                 </button>
-              </div>
-            )}
-          </>
-        )}
+              )}
+            </>
+          )}
+        </div>
       </section>
 
-      <section id="sync" className="mx-auto mt-28 max-w-5xl scroll-mt-8 px-4 sm:px-6">
-        <div className="relative isolate overflow-hidden rounded-3xl border border-border px-5 py-10 text-center sm:px-12 sm:py-14">
-          <Wash covers={(tiles ?? []).map(t => t.image)} />
-          <h2 className="font-heading text-xl font-bold tracking-tight sm:text-2xl">Get on the board</h2>
-          <SungLines lines={STEPS} />
-          <TapAlong />
+      <section id="sync" className="field lime py-20 lg:py-32">
+        <div className="wrap">
+          <div className="grid gap-x-16 gap-y-12 lg:grid-cols-2">
+            <Big lines={['Get on', 'the board']} />
+            <SungLines lines={STEPS} />
+          </div>
+          <Rise className="mt-14 lg:mt-20">
+            <TapAlong />
+          </Rise>
         </div>
-        <Scoring />
       </section>
+      <Scoring />
     </>
   )
 }
@@ -631,7 +610,7 @@ function Board() {
 /* "Synced 38 songs and made 12 edits." with the figures lit and the words around them dim,
    like the sung and unsung parts of a lyric line. */
 function Summary({ p }: { p: Profile }) {
-  const lit = (s: string) => <span className="whitespace-nowrap text-foreground">{s}</span>
+  const lit = (s: string) => <span className="whitespace-nowrap text-text">{s}</span>
   const work: ReactNode =
     p.songs && p.edits ? (
       <>Synced {lit(count(p.songs, 'song', 'songs'))} and made {lit(count(p.edits, 'edit', 'edits'))}.</>
@@ -643,7 +622,7 @@ function Summary({ p }: { p: Profile }) {
       <>No lyrics live yet.</>
     )
   return (
-    <p className="mt-10 max-w-2xl font-heading text-2xl leading-snug font-semibold tracking-tight text-balance text-muted-foreground sm:text-3xl">
+    <p className="mt-8 max-w-2xl text-2xl leading-snug font-semibold tracking-tight text-balance text-dim sm:text-3xl sm:leading-snug">
       <span className="block">{work}</span>
       <span className="block">
         {p.score > 0 ? (
@@ -663,15 +642,15 @@ function Cover({ id }: { id: string }) {
   const [broken, setBroken] = useState(false)
   const src = coverOf(id)
   return (
-    <span className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-md bg-muted text-muted-foreground">
+    <span className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-text/10 text-dim">
       {broken || !src ? (
-        <HugeiconsIcon icon={MusicNote01Icon} size={20} strokeWidth={1.8} />
+        <HugeiconsIcon icon={MusicNote01Icon} size={24} strokeWidth={1.8} />
       ) : (
         <img
           src={src}
           alt=""
-          width={48}
-          height={48}
+          width={64}
+          height={64}
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
@@ -692,50 +671,52 @@ function Recent({ items }: { items: Work[] }) {
     groups.at(-1)!.items.push(w)
   }
   return (
-    <section className="mt-16">
-      <h2 className="font-heading text-xl font-bold tracking-tight">Recent lyrics</h2>
-      {groups.map(g => (
-        <div key={g.label} className="mt-8">
-          <h3 className="mb-2 text-sm text-muted-foreground">{g.label}</h3>
-          <ul className="border-t border-border">
-            {g.items.map((w, i) => (
-              <li key={`${w.video_id}-${w.at}-${i}`} className="border-b border-border">
-                {/* The title is what the author filed with the lyric. The link goes by video id,
-                    so the song it opens is the real one whatever the title says. */}
-                <a
-                  href={`https://music.youtube.com/watch?v=${encodeURIComponent(w.video_id)}`}
-                  target="_blank"
-                  rel="noreferrer nofollow ugc"
-                  className="group grid grid-cols-[auto_1fr_auto] items-center gap-x-4 rounded-lg px-2 py-2.5 hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-primary-bright"
-                >
-                  <Cover id={w.video_id} />
-                  <span className="min-w-0">
-                    <span className="block truncate font-medium" title={w.title}>
-                      {w.title}
+    <section className="field ink py-20 lg:py-32">
+      <div className="wrap">
+        <Big lines={['Recent lyrics']} className="text-[clamp(3rem,7.4vw,7.5rem)]" />
+        {groups.map(g => (
+          <div key={g.label} className="mt-12 gap-x-16 lg:mt-16 lg:grid lg:grid-cols-[14rem_minmax(0,1fr)]">
+            <h3 className="mb-4 text-xl font-semibold lg:pt-6">{g.label}</h3>
+            <ul className="border-t border-line">
+              {g.items.map((w, i) => (
+                <li key={`${w.video_id}-${w.at}-${i}`} className="border-b border-line">
+                  {/* The title is what the author filed with the lyric. The link goes by video id,
+                      so the song it opens is the real one whatever the title says. */}
+                  <a
+                    href={`https://music.youtube.com/watch?v=${encodeURIComponent(w.video_id)}`}
+                    target="_blank"
+                    rel="noreferrer nofollow ugc"
+                    className={`grid grid-cols-[auto_1fr_auto] items-center gap-x-4 py-3 sm:gap-x-5 sm:px-4 ${ROW}`}
+                  >
+                    <Cover id={w.video_id} />
+                    <span className="min-w-0">
+                      <span className="block truncate text-lg font-semibold sm:text-xl" title={w.title}>
+                        {w.title}
+                      </span>
+                      <span className="block truncate text-dim" title={w.artist}>
+                        {w.artist}
+                      </span>
                     </span>
-                    <span className="block truncate text-sm text-muted-foreground" title={w.artist}>
-                      {w.artist}
+                    <span className="flex items-center gap-4 text-right">
+                      <span>
+                        <span className="block font-medium">{w.kind === 'new' ? 'Synced' : 'Edited'}</span>
+                        <span className="block text-sm text-dim">{day(w.at)}</span>
+                      </span>
+                      <HugeiconsIcon
+                        icon={ArrowUpRight01Icon}
+                        size={20}
+                        strokeWidth={2}
+                        className="max-sm:hidden"
+                        aria-label="Opens on YouTube Music"
+                      />
                     </span>
-                  </span>
-                  <span className="flex items-center gap-3 text-right text-sm text-muted-foreground">
-                    <span>
-                      <span className="block">{w.kind === 'new' ? 'Synced' : 'Edited'}</span>
-                      <span className="block text-xs">{day(w.at)}</span>
-                    </span>
-                    <HugeiconsIcon
-                      icon={ArrowUpRight01Icon}
-                      size={16}
-                      strokeWidth={2}
-                      className="opacity-50 group-hover:opacity-100"
-                      aria-label="Opens on YouTube Music"
-                    />
-                  </span>
-                </a>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
     </section>
   )
 }
@@ -763,56 +744,56 @@ function ProfilePage({ handle }: { handle: string }) {
   }, [found])
 
   const back = (
-    <a href="./" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground">
-      <HugeiconsIcon icon={ArrowLeft01Icon} size={16} strokeWidth={2} />
-      Leaderboard
+    <a href="./" className="inline-flex items-center gap-2 text-lg font-semibold decoration-pop decoration-2 underline-offset-4 hover:underline">
+      <HugeiconsIcon icon={ArrowLeft01Icon} size={20} strokeWidth={2.2} />
+      The board
     </a>
   )
 
   if (found)
     return (
       <>
-        <div className="mx-auto max-w-5xl px-4 pt-10 sm:px-6">{back}</div>
         <Hero tiles={tiles} external>
-          <header className="flex items-center gap-4 sm:gap-5">
-            <Avatar url={found.avatar_url} handle={found.handle} className="size-16 text-2xl sm:size-22 sm:text-4xl" px={88} />
-            <div className="min-w-0">
-              <h1 className="font-heading text-3xl font-bold tracking-tight [overflow-wrap:anywhere] sm:text-5xl">{found.handle}</h1>
-              <p className="mt-1 inline-flex items-center gap-1.5 text-muted-foreground">
-                <HugeiconsIcon icon={Calendar03Icon} size={16} strokeWidth={1.8} />
-                Joined {month(found.joined_at)}
-              </p>
-            </div>
+          {back}
+          <header className="mt-10">
+            <Avatar url={found.avatar_url} handle={found.handle} className="size-24 text-5xl sm:size-32 sm:text-7xl" px={128} />
+            <h1 className="display mt-7 text-[clamp(3rem,6.8vw,7.5rem)] [overflow-wrap:anywhere]">
+              {found.handle}
+              <Dot glide="sans" />
+            </h1>
           </header>
           <Summary p={found} />
+          <p className="mt-4 text-lg text-dim">Joined {month(found.joined_at)}</p>
         </Hero>
-        <div className="mx-auto max-w-5xl px-4 sm:px-6">
-          <div className="max-w-3xl">
-            <Recent items={found.recent} />
-          </div>
-        </div>
+        <Recent items={found.recent} />
       </>
     )
 
   return (
-    <section className="mx-auto max-w-5xl px-4 pt-10 sm:px-6 sm:pt-14">
-      {back}
-      {!valid || load.state === 'missing' ? (
-        <div className="pt-16">
-          <h1 className="font-heading text-4xl font-bold tracking-tight">No one by that name</h1>
-          <p className="mt-4 max-w-xl leading-relaxed text-muted-foreground">
-            A contributor shows up here once they link Discord or GitHub in Limusic. Check the spelling, or find
-            them on the <a href="./" className="text-foreground underline underline-offset-4">leaderboard</a>.
-          </p>
-        </div>
-      ) : load.state === 'error' ? (
-        <Retry onRetry={() => setAttempt(a => a + 1)} />
-      ) : (
-        <div aria-busy className="mt-10 flex items-center gap-5">
-          <span className="size-22 rounded-full bg-muted" />
-          <span className="h-8 w-48 rounded bg-muted" />
-        </div>
-      )}
+    <section className="field crimson min-h-dvh pt-28 pb-20 sm:pt-36">
+      <div className="wrap">
+        {back}
+        {!valid || load.state === 'missing' ? (
+          <>
+            <Big as="h1" lines={['No one', 'by that name']} className="mt-10 text-[clamp(3rem,9vw,9rem)]" />
+            <p className="mt-8 max-w-xl text-xl leading-relaxed text-dim">
+              A contributor shows up here once they link Discord or GitHub in Limusic. Check the spelling, or find
+              them on the{' '}
+              <a href="./" className="text-text underline underline-offset-4">
+                leaderboard
+              </a>
+              .
+            </p>
+          </>
+        ) : load.state === 'error' ? (
+          <Retry onRetry={() => setAttempt(a => a + 1)} />
+        ) : (
+          <div aria-busy className="mt-10">
+            <span className="block size-24 rounded-full bg-text/10 sm:size-32" />
+            <span className="mt-7 block h-[clamp(2.5rem,6vw,6rem)] w-[min(30rem,80%)] rounded-xl bg-text/10" />
+          </div>
+        )}
+      </div>
     </section>
   )
 }
@@ -820,10 +801,10 @@ function ProfilePage({ handle }: { handle: string }) {
 export default function Lyrics() {
   const handle = new URLSearchParams(location.search).get('u')?.trim()
   return (
-    <div className="flex min-h-dvh flex-col">
-      <Header />
-      <main className="flex-1">{handle ? <ProfilePage handle={handle} /> : <Board />}</main>
-      <Footer />
-    </div>
+    <>
+      <Nav home="../" />
+      <main>{handle ? <ProfilePage handle={handle} /> : <Board />}</main>
+      <Footer home="../" />
+    </>
   )
 }
