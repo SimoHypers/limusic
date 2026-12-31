@@ -1137,24 +1137,17 @@ impl FriendsSession {
     /// Sign this device out. The profile stays, for the others and for the recovery code. It happens
     /// here whether the server answers or not: false when it did not, and still lists this device.
     pub async fn sign_out(&self) -> bool {
-        let who = self.whose();
+        let gen = self.gen.load(Ordering::SeqCst);
         // When the server did that already, what is left to forget is the code.
         let told = !self.signed_in() || self.end_this().await.is_ok();
-        self.leave(who);
+        self.leave(gen);
         told
     }
 
-    /// Whose profile is here: the key, and the id once the server said it.
-    fn whose(&self) -> (Option<String>, String) {
-        let i = self.lock();
-        (i.account.as_ref().map(|a| a.key.clone()), i.view.me.id.clone())
-    }
-
-    /// The user let go of `who`. The server took its time to hear it: another profile that came
-    /// here meanwhile stays. The same one can have a new key, or its id by now.
-    fn leave(&self, who: (Option<String>, String)) {
-        let now = self.whose();
-        if now.0.is_none() || now.0 == who.0 || now.1 == who.1 {
+    /// The user let go of the profile that came with `gen`. The server took its time to hear it:
+    /// another one that came here meanwhile stays.
+    fn leave(&self, gen: u64) {
+        if self.gen.load(Ordering::SeqCst) == gen || !self.signed_in() {
             self.forget_account(false);
         }
     }
@@ -1172,9 +1165,9 @@ impl FriendsSession {
 
     /// Delete the profile, for everyone and for good.
     pub async fn delete(&self) -> Res<()> {
-        let who = self.whose();
+        let gen = self.gen.load(Ordering::SeqCst);
         self.call(Method::DELETE, "/v1/me", ()).await?;
-        self.leave(who);
+        self.leave(gen);
         Ok(())
     }
 

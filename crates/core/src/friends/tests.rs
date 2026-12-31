@@ -410,13 +410,14 @@ fn a_late_goodbye_leaves_the_next_profile_alone() {
         let s = session(dir.path(), "http://127.0.0.1:9");
         let sam = || serde_json::from_str::<SignedIn>(SAM).unwrap();
         s.sign_in(sam(), None);
-        let who = s.whose();
-        let next = SignedIn { key: "next".into(), ..sam() };
-        s.sign_in(next, None);
-        s.change(false, |i| i.view.me.id = "next".into());
-        s.leave(who);
+        let gen = s.gen.load(Ordering::SeqCst);
+        s.sign_in(SignedIn { key: "next".into(), ..sam() }, None);
+        s.leave(gen);
         assert!(s.signed_in());
-        s.leave(s.whose());
+        // The same one, with a key of its own by now.
+        let gen = s.gen.load(Ordering::SeqCst);
+        s.lock().account.as_mut().unwrap().key = "own".into();
+        s.leave(gen);
         assert!(!s.signed_in());
     });
 }
