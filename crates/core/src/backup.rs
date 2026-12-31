@@ -225,7 +225,7 @@ pub const KINDS: [&str; 5] = ["settings", "playlists", "history", "connections",
 /// Settings rows that are a preference but that only Rust writes, so `UI_SETTINGS` does not name
 /// them: the Shortcuts, the blocked artists, the local folders, where the mini player sits, the
 /// Listen Together options, the equalizer and its presets, and the karaoke setup.
-const PREFERENCE_KEYS: [&str; 13] = [
+const PREFERENCE_KEYS: [&str; 14] = [
     "global_hotkeys",
     "equalizer",
     "equalizer_presets",
@@ -238,7 +238,8 @@ const PREFERENCE_KEYS: [&str; 13] = [
     "karaoke_cache_limit_mb",
     crate::state::KARAOKE_VOCALS,
     "lt_auto_admit",
-    "lt_guest_control",
+    crate::listentogether::CONTROL_KEY,
+    crate::listentogether::FRIENDS_CONTROL_KEY,
 ];
 
 /// Settings rows that are neither a preference nor a way into an account: caches and markers a copy

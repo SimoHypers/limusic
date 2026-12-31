@@ -4,7 +4,7 @@
 //! YouTube for anything. No profile, no connection: without a `friends` settings row this module
 //! does nothing at all, and with one a server that is away changes nothing but this page.
 //!
-//! What friends hear about is decided here, not on the server ([`Presence`]): a song counts once 20
+//! What friends hear about is decided here, not on the server ([`Presence`]): a song counts once 3
 //! seconds of it were heard, and local files, uploads, a private session and anything while sharing
 //! is off never leave the computer.
 
@@ -31,7 +31,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::db::{now_secs, Db};
 use crate::host::App;
-use crate::listentogether::{connect_ws, invite, shareable_id};
+use crate::listentogether::{connect_ws, invite, shareable_id, FRIENDS_CONTROL_KEY};
 
 const DEFAULT_SERVER: &str = "https://friends.limusic.app";
 /// Who this device is signed in as. A credential: in a backup only with the others, never in
@@ -45,8 +45,8 @@ const SEEN: &str = "friends_seen";
 /// Every row a profile has here. They come and go together.
 pub(crate) const KEYS: [&str; 3] = [SETTING, CACHE, SEEN];
 
-/// This much of a song has to be heard before friends see it.
-const COUNTS: Duration = Duration::from_secs(20);
+/// This much of a song has to be heard before friends see it: skipping past ten sends one, not ten.
+const COUNTS: Duration = Duration::from_secs(3);
 /// And this long after it stopped they still do: a pause for the door is not the end of it.
 const LINGERS: Duration = Duration::from_secs(60);
 /// Nobody touched the app and nothing played for this long: idle.
@@ -1137,24 +1137,17 @@ impl FriendsSession {
     /// Sign this device out. The profile stays, for the others and for the recovery code. It happens
     /// here whether the server answers or not: false when it did not, and still lists this device.
     pub async fn sign_out(&self) -> bool {
-        let who = self.whose();
+        let gen = self.gen.load(Ordering::SeqCst);
         // When the server did that already, what is left to forget is the code.
         let told = !self.signed_in() || self.end_this().await.is_ok();
-        self.leave(who);
+        self.leave(gen);
         told
     }
 
-    /// Whose profile is here: the key, and the id once the server said it.
-    fn whose(&self) -> (Option<String>, String) {
-        let i = self.lock();
-        (i.account.as_ref().map(|a| a.key.clone()), i.view.me.id.clone())
-    }
-
-    /// The user let go of `who`. The server took its time to hear it: another profile that came
-    /// here meanwhile stays. The same one can have a new key, or its id by now.
-    fn leave(&self, who: (Option<String>, String)) {
-        let now = self.whose();
-        if now.0.is_none() || now.0 == who.0 || now.1 == who.1 {
+    /// The user let go of the profile that came with `gen`. The server took its time to hear it:
+    /// another one that came here meanwhile stays.
+    fn leave(&self, gen: u64) {
+        if self.gen.load(Ordering::SeqCst) == gen || !self.signed_in() {
             self.forget_account(false);
         }
     }
@@ -1172,9 +1165,9 @@ impl FriendsSession {
 
     /// Delete the profile, for everyone and for good.
     pub async fn delete(&self) -> Res<()> {
-        let who = self.whose();
+        let gen = self.gen.load(Ordering::SeqCst);
         self.call(Method::DELETE, "/v1/me", ()).await?;
-        self.leave(who);
+        self.leave(gen);
         Ok(())
     }
 
@@ -1318,7 +1311,8 @@ impl FriendsSession {
         let st = self.app.try_state().ok_or("internal")?;
         if !st.lt.in_room().await {
             let me = self.enter(&st.lt).await;
-            st.lt.create_room(me).await;
+            let control = self.db.get_setting(FRIENDS_CONTROL_KEY).as_deref() != Some("0");
+            st.lt.create_room_for_friends(me, control).await;
         }
         let deadline = Instant::now() + Duration::from_secs(20);
         let invite = loop {

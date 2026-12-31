@@ -435,7 +435,7 @@ fn heard_message(app: &App, person: &str, session: &str, sock: u64, m: ClientMes
     match m {
         ClientMessage::Song { track } => {
             let Some(track) = clean_track(track) else { return };
-            // Each one goes to all of their friends. An app says one after 20 seconds of it.
+            // Each one goes to all of their friends. An app says one after 3 seconds of it.
             if !app.allow("song", person, 30, 60) {
                 return;
             }

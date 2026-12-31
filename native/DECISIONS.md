@@ -3996,7 +3996,7 @@ know it by its name.
 **Decision:** a Friends profile of its own (a nickname, a face, a random id), on a server of its own (`crates/friends-server`), with nothing in it
 from the Google account. The engine (`crates/core/src/friends.rs`) decides what leaves the computer; the window draws its `View`.
 - **People come in through a link they were sent.** No search, no suggestions, no requests from strangers, no contacts.
-- **What plays is passed on, never written down.** Sent after 20 seconds heard, only while there is a friend to see it and sharing is on, and
+- **What plays is passed on, never written down.** Sent after 3 seconds heard (20 at first: friends looked stuck on the last song), only while there is a friend to see it and sharing is on, and
   never in a private session (D202). Friends see the song or the last one, and never when somebody was last here. (Whether they are here
   now is D205, which took the place of "never online" on the same day.)
 - **Only songs go between people.** No messages, no reactions and no counts: there is nothing to moderate but a name, a picture and the one
@@ -4082,6 +4082,9 @@ and nobody goes to a page to see who is around. A dropdown list came next: it sh
 - **A click on somebody's row opens their menu**, where a row has no song to play; a row that answered only a right-click looked dead. What plays
   here is sent with one click at the end of the row. Asking to listen along is taken back with a second click. A report asks first.
 - **What waits folds after four**, questions before songs: who listens now is what the panel is opened for.
+- **A room opened for a friend starts with shared controls** (`create_room_for_friends`): the host picked who comes in, and somebody let in who
+  cannot even pause thinks it is broken. The host's switch works there as everywhere, and is remembered apart (`lt_friends_control`) from the one for
+  rooms shared by code, where anybody may turn up. Inviting a friend into a room that is already open changes nothing in it.
 - **50 friends at most** (`friends_protocol::FRIENDS_MAX`, the server checks both sides). Every change of song goes to each friend who is there, so
   the cap bounds that. Raising it later is one number; lowering it would find people over it.
 **Binds:** a new field somebody else fills in is checked on the server and read by these; a new kind of row in the panel does something on a click.
