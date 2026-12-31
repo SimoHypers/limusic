@@ -75,7 +75,7 @@ pub fn file() -> std::io::Result<PathBuf> {
     if picked().is_some() {
         return Ok(path());
     }
-    let ours = crate::data_dir().join("limusic.png");
+    let ours = crate::data_dir().join("notification-icon.png");
     if std::fs::read(&ours).ok().as_deref() != Some(BUNDLED) {
         write(&ours, BUNDLED)?;
     }
