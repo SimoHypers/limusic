@@ -8029,7 +8029,7 @@ fn track_to_song(t: &Track) -> SongItem {
         autoplay: false,
         suggested: false,
         is_video: false,
-        // Not on the wire either; `lt_apply_change_track` backfills it from the guest's `/player`.
+        // Not on the wire either; `lt_load` backfills it from the guest's `/player`.
         is_episode: false,
         // Only the host switches versions (`switch_version`), so a guest's row needs no twin.
         counterpart: None,

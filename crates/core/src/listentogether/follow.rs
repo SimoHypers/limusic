@@ -17,10 +17,18 @@ const RATE: f64 = 0.01;
 const SOON: f64 = 5_000.0;
 /// How far two reads of a player may be from the time between them for it to count as running.
 const STEADY: f64 = 30.0;
-/// Between a jump and the next one, doubled each time until one lands: a connection that cannot
-/// keep up would otherwise skip all the time.
+/// And for the reads to be exact, this many in a row; or this many at all, from one that never is.
+const EXACT: f64 = 8.0;
+const SURE: u32 = 3;
+const SURE_ANYWAY: u32 = 12;
+/// This far off, in ms, needs no exact read.
+const FAR: f64 = 500.0;
+/// Between a jump and the next one, doubled each time until the player stays in step for [`CALM`]: a
+/// connection that cannot keep up, or a sound card that is vague about where it is, would otherwise
+/// skip all the time.
 const WAIT: Duration = Duration::from_millis(1500);
 const WAIT_MAX: Duration = Duration::from_secs(60);
+const CALM: Duration = Duration::from_secs(5);
 
 /// Something this player does that takes a while before it is heard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,25 +52,50 @@ pub enum Act {
 pub struct Follow {
     /// The last read, to tell a player that runs from one that waits for data.
     last: Option<(Instant, f64)>,
+    /// Reads since it started, and how many of the last ones in a row ran with the clock.
+    reads: u32,
+    exact: u32,
     /// Asked for and not heard yet.
     pending: Option<Move>,
-    load_ms: f64,
-    seek_ms: f64,
+    load: Cost,
+    seek: Cost,
     rate: f64,
     wait: Duration,
     next: Option<Instant>,
+    /// Since when it is close enough to need no jump.
+    calm: Option<Instant>,
+}
+
+/// What a [`Move`] takes to be heard, in ms.
+#[derive(Debug)]
+struct Cost {
+    ms: f64,
+    /// Told by one, and not a guess.
+    known: bool,
+}
+
+impl Cost {
+    /// The last one took `off` longer than it was given. No two take the same, so once there is one
+    /// to go by the next ones only pull it their way.
+    fn learn(&mut self, off: f64) {
+        let off = if self.known { off / 2.0 } else { off };
+        *self = Cost { ms: (self.ms + off).clamp(0.0, 3000.0), known: true };
+    }
 }
 
 impl Default for Follow {
     fn default() -> Self {
         Follow {
             last: None,
+            reads: 0,
+            exact: 0,
             pending: None,
-            load_ms: 300.0,
-            seek_ms: 100.0,
+            load: Cost { ms: 300.0, known: false },
+            seek: Cost { ms: 100.0, known: false },
             rate: 1.0,
             wait: WAIT,
             next: None,
+            calm: None,
         }
     }
 }
@@ -76,14 +109,15 @@ impl Follow {
     /// Where to aim so that the player is at `target` by the time it is heard.
     pub fn aim(&mut self, how: Move, target: f64) -> f64 {
         self.pending = Some(how);
-        self.last = None;
-        self.rate = 1.0;
-        target + if how == Move::Load { self.load_ms } else { self.seek_ms }
+        self.rest();
+        target + if how == Move::Load { self.load.ms } else { self.seek.ms }
     }
 
     /// Paused, stopped, or not following: nothing read before counts any more.
     pub fn rest(&mut self) {
         self.last = None;
+        self.reads = 0;
+        self.exact = 0;
         self.rate = 1.0;
     }
 
@@ -97,29 +131,34 @@ impl Follow {
     /// at `target`, all in ms.
     pub fn tick(&mut self, now: Instant, here: f64, ready: f64, target: f64) -> Act {
         let last = self.last.replace((now, here));
-        let runs = last.is_some_and(|(at, was)| {
-            let due = now.duration_since(at).as_secs_f64() * 1000.0 * self.rate;
-            (here - was - due).abs() < STEADY
-        });
-        if !runs {
+        let Some((at, was)) = last else { return Act::Stay };
+        let slip = (here - was - now.duration_since(at).as_secs_f64() * 1000.0 * self.rate).abs();
+        self.reads += 1;
+        self.exact = if slip < EXACT { self.exact + 1 } else { 0 };
+        if slip >= STEADY {
             return Act::Stay;
         }
         let off = target - here;
+        // Just started, a player says roughly where it is and gets it right within a second.
+        if self.exact < SURE && self.reads < SURE_ANYWAY && off.abs() < FAR {
+            return Act::Stay;
+        }
         // What is left over is what the last jump took longer, or shorter, than it was given.
         match self.pending.take() {
-            Some(Move::Load) => self.load_ms = (self.load_ms + off).clamp(0.0, 3000.0),
-            Some(Move::Seek) => self.seek_ms = (self.seek_ms + off).clamp(0.0, 1500.0),
+            Some(Move::Load) => self.load.learn(off),
+            Some(Move::Seek) => self.seek.learn(off),
             None => {}
         }
         if off.abs() >= JUMP {
-            let there = target + self.seek_ms < ready;
+            self.calm = None;
+            let there = target + self.seek.ms < ready;
             if self.next.map_or(true, |at| now >= at) && (there || off > SOON) {
                 self.next = Some(now + self.wait);
                 self.wait = (self.wait * 2).min(WAIT_MAX);
                 let how = if there { Move::Seek } else { Move::Load };
                 return Act::Seek(self.aim(how, target));
             }
-        } else {
+        } else if now.duration_since(*self.calm.get_or_insert(now)) >= CALM {
             self.wait = WAIT;
         }
         // Once started, on until it is there: stopping at the edge would start it again and again.
@@ -350,7 +389,26 @@ mod tests {
             pos += if runs { 250.0 * f.rate() } else { 0.0 };
             target += 250.0;
         }
-        assert!((5..=70).contains(&jumps), "{jumps} jumps in five minutes");
+        assert!((5..=12).contains(&jumps), "{jumps} jumps in five minutes");
+    }
+
+    #[test]
+    fn a_sound_card_that_is_vague_about_where_it_is_does_not_make_it_skip() {
+        let mut f = Follow::default();
+        let (t0, mut jumps, mut target, mut pos) = (Instant::now(), 0, 0.0, 0.0);
+        for i in 0..1200u64 {
+            // What it says runs slow for a second and a half, then catches up at once.
+            let said = pos + 100.0 - (i % 6) as f64 * 25.0;
+            if let Act::Seek(to) =
+                f.tick(t0 + Duration::from_millis(i * 250), said, f64::INFINITY, target)
+            {
+                jumps += 1;
+                pos = to - 100.0;
+            }
+            pos += 250.0 * f.rate();
+            target += 250.0;
+        }
+        assert!(jumps <= 9, "{jumps} jumps in five minutes");
     }
 
     #[test]
