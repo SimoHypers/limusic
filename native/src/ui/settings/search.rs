@@ -748,65 +748,55 @@ impl Settings {
                 .map(|(i, e)| {
                     let view = view.clone();
                     let first = first.clone();
-                    motion::hovered(
-                        gpui::SharedString::from(format!("hit-{}-{i}", tab.id())),
-                        move |h, _, cx| {
-                            let theme = cx.theme();
-                            let (fg, muted, primary) =
-                                (theme.foreground, theme.muted_foreground, theme.primary);
-                            let el = div()
-                                .id(("hit", i))
-                                .flex()
-                                .items_center()
-                                .gap_3()
-                                .px_4()
-                                .py_3()
-                                .cursor_pointer()
-                                .bg(fg.opacity(0.05 * h.t))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(marked(&t(e.title), &first, primary, cx))
-                                        .when_some(e.desc, |d, k| {
-                                            d.child(
-                                                div()
-                                                    .mt(px(2.))
-                                                    .truncate()
-                                                    .text_xs()
-                                                    .text_color(muted)
-                                                    .child(t(k)),
-                                            )
-                                        })
-                                        .when_some(e.under, |d, k| {
-                                            d.child(
-                                                div().mt(px(2.)).text_xs().text_color(muted).child(
-                                                    tf(
-                                                        "settings.search.shown_when",
-                                                        &[("setting", &t(k))],
-                                                    ),
-                                                ),
-                                            )
-                                        }),
-                                )
-                                .when_some(e.section, |d, k| {
-                                    d.child(
-                                        div().flex_none().text_xs().text_color(muted).child(t(k)),
-                                    )
-                                })
-                                .child(
-                                    widgets::icon("ArrowRight01Icon")
-                                        .size(px(14.))
-                                        .flex_none()
-                                        .text_color(muted),
-                                )
-                                .on_click(move |_, window, cx| {
-                                    let _ =
-                                        view.update(cx, |this, cx| this.open_hit(e, window, cx));
-                                });
-                            h.track(el).into_any_element()
-                        },
-                    )
+                    let id = hit_id(tab, i);
+                    motion::hovered(id.clone(), move |h, _, cx| {
+                        let theme = cx.theme();
+                        let (fg, muted, primary) =
+                            (theme.foreground, theme.muted_foreground, theme.primary);
+                        let el = div()
+                            .id(id)
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .px_4()
+                            .py_3()
+                            .cursor_pointer()
+                            .bg(fg.opacity(0.05 * h.t))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(marked(&t(e.title), &first, primary, cx))
+                                    .when_some(e.desc, |d, k| {
+                                        d.child(
+                                            div()
+                                                .mt(px(2.))
+                                                .truncate()
+                                                .text_xs()
+                                                .text_color(muted)
+                                                .child(t(k)),
+                                        )
+                                    })
+                                    .when_some(e.under, |d, k| {
+                                        d.child(div().mt(px(2.)).text_xs().text_color(muted).child(
+                                            tf("settings.search.shown_when", &[("setting", &t(k))]),
+                                        ))
+                                    }),
+                            )
+                            .when_some(e.section, |d, k| {
+                                d.child(div().flex_none().text_xs().text_color(muted).child(t(k)))
+                            })
+                            .child(
+                                widgets::icon("ArrowRight01Icon")
+                                    .size(px(14.))
+                                    .flex_none()
+                                    .text_color(muted),
+                            )
+                            .on_click(move |_, window, cx| {
+                                let _ = view.update(cx, |this, cx| this.open_hit(e, window, cx));
+                            });
+                        h.track(el).into_any_element()
+                    })
                     .into_any_element()
                 })
                 .collect();
@@ -814,6 +804,10 @@ impl Settings {
         });
         div().flex().flex_col().gap_7().children(sections).into_any_element()
     }
+}
+
+fn hit_id(tab: Tab, index: usize) -> SharedString {
+    SharedString::from(format!("hit-{}-{index}", tab.id()))
 }
 
 /// The title with the query's first word marked, where lowercasing kept the length (or the mark
@@ -883,5 +877,25 @@ mod tests {
         assert_eq!(hits[0].title, "settings.playback.crossfade");
         assert!(matches("zzzz qqqq").is_empty());
         assert!(matches("   ").is_empty());
+    }
+
+    #[test]
+    fn hit_ids_are_unique_across_tabs() {
+        let tabs = [
+            Tab::General,
+            Tab::Themes,
+            Tab::Playback,
+            Tab::Discord,
+            Tab::Scrobbling,
+            Tab::Hotkeys,
+            Tab::Devices,
+            Tab::Data,
+            Tab::Contributing,
+            Tab::About,
+        ];
+        let mut seen = std::collections::HashSet::new();
+        for tab in tabs {
+            assert!(seen.insert(hit_id(tab, 0)), "duplicate hit id for {}", tab.id());
+        }
     }
 }
