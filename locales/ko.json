@@ -775,7 +775,9 @@
 			"translate_words": "노래에 맞춰 번역 가사 강조",
 			"translate_words_hint": "단어별 동기화가 지원되는 곡에서 작동합니다. 언어마다 어순이 다르므로 단어 단위가 아닌 가수의 흐름에 맞춰 자연스럽게 강조됩니다.",
 			"skip_offtopic": "음악이 아닌 구간 건너뛰기",
-			"skip_offtopic_hint": "뮤직비디오의 대화나 장면을 건너뜁니다. 해당 구간은 SponsorBlock(sponsor.ajay.app)에서 가져오며, 영상 자체가 아니라 여러 영상이 공유하는 짧은 코드만 전송됩니다."
+			"skip_offtopic_hint": "뮤직비디오의 대화나 장면을 건너뜁니다. 해당 구간은 SponsorBlock(sponsor.ajay.app)에서 가져오며, 영상 자체가 아니라 여러 영상이 공유하는 짧은 코드만 전송됩니다.",
+			"crossfade_skip_album": "앨범 연속 재생",
+			"crossfade_skip_album_hint": "같은 앨범의 곡 사이에는 크로스페이드를 적용하지 않아 끊김 없이 이어지는 앨범이 그대로 재생됩니다. 마지막 곡은 그다음 재생되는 곡으로 크로스페이드됩니다."
 		},
 		"data": {
 			"clear_cache_button": "캐시 지우기",
