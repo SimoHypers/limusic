@@ -67,7 +67,7 @@ pub fn data_dir() -> std::path::PathBuf {
     })
 }
 
-/// Where the Windows .zip keeps its profile (D217): `data` beside the exe, as long as the .zip's
+/// Where the Windows .zip keeps its profile (D218): `data` beside the exe, as long as the .zip's
 /// `portable.txt` is there too. An AppImage has the same from its runtime (`<name>.AppImage.home`).
 pub fn portable_dir() -> Option<std::path::PathBuf> {
     if !cfg!(windows) {

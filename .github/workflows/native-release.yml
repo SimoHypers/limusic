@@ -36,7 +36,7 @@ name: Native release
 # - Linux: the AppImage, to download and for the updater, which renames the new one over the running
 #   one. The .deb and the .rpm (D129) are only downloaded: a package copy cannot replace itself, so
 #   its banner opens the release page. They are not signed and not in the manifest.
-#   Each for x86_64 and for ARM (D217), told apart by the machine's name in the file's.
+#   Each for x86_64 and for ARM (D218), told apart by the machine's name in the file's.
 # - Windows: the setup, both. The updater runs it silently once the app has quit. The portable .zip is
 #   only downloaded, like the packages.
 # - macOS: the .dmg to download; the .app.tar.gz for the updater, which swaps the .app whole.

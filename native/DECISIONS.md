@@ -4126,7 +4126,7 @@ a pause, a seek or a song change. A server from before this one does not stamp i
 **Binds:** whatever moves a guest's player goes through `Follow`, so it learns what that cost. Bluetooth adds its own delay after all of this, and no
 app is told how much.
 
-### D217. ARM Linux gets the same three files, and Windows a portable .zip (2026-12-31, maintainer's ask)
+### D218. ARM Linux gets the same three files, and Windows a portable .zip (2026-12-31, maintainer's ask)
 Refines D87 and D129.
 **Decision:** each release gains `limusic_<version>_aarch64.AppImage`, `limusic_<version>_arm64.deb`,
 `limusic-<version>-1.aarch64.rpm` and `limusic_<version>_x64-portable.zip`.

@@ -10,7 +10,7 @@ name: Native app
 #
 # Each leg runs rustfmt or the tests, then builds limusic-native and limusic-login in release and
 # packs them the way a release ships (D87): an AppImage (plus a .deb and an .rpm, D129) for x86_64 and
-# for ARM, a Windows setup and its portable .zip (D217), a macOS .dmg (plus the .app.tar.gz the
+# for ARM, a Windows setup and its portable .zip (D218), a macOS .dmg (plus the .app.tar.gz the
 # updater takes). So every push proves the packaging,
 # and testers on Windows and macOS (where nobody on the project can build) can try a push or a pull
 # request. README.md in
@@ -293,7 +293,7 @@ jobs:
           path: limusic-native-setup.exe
           retention-days: 14
 
-      # The same files with portable.txt beside the exe, which keeps the profile there too (D217).
+      # The same files with portable.txt beside the exe, which keeps the profile there too (D218).
       - name: Portable .zip
         run: |
           set -euo pipefail
