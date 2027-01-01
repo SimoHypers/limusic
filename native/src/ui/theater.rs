@@ -19,14 +19,15 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     canvas, div, linear_color_stop, linear_gradient, prelude::*, px, relative, size, Anchor,
-    AnyView, App, Bounds, Context, Div, Entity, FontWeight, Pixels, Point, ScrollEvent,
-    ScrollSource, SharedString, Stateful, StyleRefinement, Task, Transformation, Window,
+    AnyView, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Div, Entity, FontWeight,
+    MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollEvent, ScrollSource, SharedString,
+    Stateful, StyleRefinement, Task, Transformation, Window,
 };
 use gpui_base::Easing;
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _};
 use gpui_component::slider::SliderState;
-use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
+use gpui_component::{ActiveTheme as _, Icon, Sizable as _, WindowExt as _};
 use innertube::{Rating, SongItem};
 use limusic_core::state::AppState;
 
@@ -177,10 +178,12 @@ fn toggle(st: &Arc<AppState>, flash: &Entity<Flash>, pb: &Entity<Playback>, cx: 
 
 /// Calm: after a few still seconds while the music plays, the strip and the dock fade out, the
 /// pointer goes with them and the stage is all that is left. Not while paused (a paused screen with
-/// no controls reads as frozen), not while the pointer rests on the dock, and not while the window
-/// is in the background. Any wake brings it all back, the pointer first.
+/// no controls reads as frozen), not while the pointer rests on the dock, not while a dialog is
+/// open, and not while the window is in the background. Any wake brings it all back, the pointer
+/// first.
 pub struct Calm {
     still: Still,
+    window: AnyWindowHandle,
     last: Instant,
     pointer: Option<Point<Pixels>>,
     timer: Option<Task<()>>,
@@ -294,6 +297,7 @@ impl Calm {
         .detach();
         let mut calm = Calm {
             still: Still::new(open, playback.read(cx).playing, window.is_window_active()),
+            window: window.window_handle(),
             last: Instant::now(),
             pointer: None,
             timer: None,
@@ -313,11 +317,18 @@ impl Calm {
         self.still.wake();
         self.settle(cx);
         if self.timer.is_none() {
+            let window = self.window;
             self.timer = Some(cx.spawn(async move |this, cx| loop {
-                let Ok(wait) = this.read_with(cx, |c, _| IDLE.saturating_sub(c.last.elapsed()))
+                let Ok(mut wait) = this.read_with(cx, |c, _| IDLE.saturating_sub(c.last.elapsed()))
                 else {
                     return;
                 };
+                // Somebody reading a dialog holds still longer than this: look again later (#1102).
+                if wait.is_zero()
+                    && window.update(cx, |_, w, cx| w.has_active_dialog(cx)).unwrap_or(false)
+                {
+                    wait = IDLE;
+                }
                 if wait.is_zero() {
                     let _ = this.update(cx, |c, cx| {
                         c.timer = None;
@@ -370,6 +381,30 @@ impl Calm {
         });
         cx.notify();
     }
+}
+
+/// Wakes calm on a pointer that moves or presses anywhere in the window. Not a listener on the view's
+/// root: an open dialog, menu or popover covers that, and the pointer stayed hidden over it (#1102).
+pub(super) fn watch(calm: &Entity<Calm>) -> impl IntoElement {
+    let calm = calm.clone();
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let pressed = calm.clone();
+            window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    calm.update(cx, |c, cx| c.moved(ev.position, cx));
+                }
+            });
+            window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    pressed.update(cx, |c, cx| c.wake(cx));
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 /// The picture, what is playing, and the columns beside it; in cinema, the black the video fills.
