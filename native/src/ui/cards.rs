@@ -800,7 +800,7 @@ fn list_face(
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         if !hover::held(cx, &card) {
-                            play_item(&it, false, Some(card.clone()), cx)
+                            toggle_or_play(&it, Some(card.clone()), cx)
                         }
                     }),
             )
@@ -810,7 +810,9 @@ fn list_face(
                 Some(since) => {
                     motion::loader(since, 20., gpui::white(), motion::still(cx)).into_any_element()
                 }
-                None => icon("PlayIcon").size(px(18.)).text_color(gpui::white()).into_any_element(),
+                None => {
+                    icon(play_icon(item)).size(px(18.)).text_color(gpui::white()).into_any_element()
+                }
             };
             d.child(
                 div().absolute().inset_0().rounded(radius).bg(gpui::black().opacity(0.45 * look.t)),
@@ -1083,13 +1085,19 @@ thread_local! {
     pub static FILL: Cell<bool> = const { Cell::new(false) };
 }
 
-/// What plays: the song, the album it is from, and the playlist the queue plays from until
-/// autoplay has moved past its end (`sidebar::playing_from`).
+fn bare_id(id: &str) -> &str {
+    id.strip_prefix("VL").unwrap_or(id)
+}
+
+/// What plays: the song, the album it is from, and the playlist or album the queue plays from until
+/// autoplay has moved past its end (`detail::source_of`).
 #[derive(Clone, Default, PartialEq)]
 pub struct Now {
     pub song: Option<String>,
     pub album: Option<String>,
     pub from: Option<String>,
+    pub from_album: Option<String>,
+    pub playing: bool,
 }
 
 /// Keeps what plays for the cards, and redraws every window when it changed: a song change, or a
@@ -1104,13 +1112,42 @@ pub(super) fn set_now(now: Now, cx: &mut App) {
 /// Whether `item` is what plays: the song, the album it is from, or the playlist the queue
 /// plays from (a playlist card's id may carry YouTube's `VL` where the queue's does not).
 pub(super) fn playing(item: &BrowseItem) -> bool {
-    let bare = |id: &str| id.strip_prefix("VL").unwrap_or(id).to_owned();
     NOW.with_borrow(|now| match item.kind {
         "song" => now.song.as_deref() == Some(item.id.as_str()),
         "album" => now.album.as_deref() == Some(item.id.as_str()),
-        "playlist" => now.from.as_deref().is_some_and(|f| bare(f) == bare(&item.id)),
+        "playlist" => now.from.as_deref().is_some_and(|f| bare_id(f) == bare_id(&item.id)),
         _ => false,
     })
+}
+
+/// Whether the queue plays from this playlist or album. An album is marked (`playing`) when a
+/// playlist plays one of its songs too, but its button is not that playlist's.
+fn plays_from(item: &BrowseItem) -> bool {
+    match item.kind {
+        "album" => NOW.with_borrow(|now| now.from_album.as_deref() == Some(item.id.as_str())),
+        kind => kind == "playlist" && playing(item),
+    }
+}
+
+/// Whether a playlist or album is actively playing (not paused).
+pub(super) fn is_playing(item: &BrowseItem) -> bool {
+    plays_from(item) && NOW.with_borrow(|now| now.playing)
+}
+
+/// Toggle playback when a card's active playlist or album is clicked; otherwise play it.
+pub(super) fn toggle_or_play(item: &BrowseItem, card: Option<ElementId>, cx: &mut App) {
+    if !plays_from(item) || !super::detail::toggle_list(cx) {
+        play_item(item, false, card, cx);
+    }
+}
+
+/// The play or pause glyph for a playlist or album button.
+pub(super) fn play_icon(item: &BrowseItem) -> &'static str {
+    if is_playing(item) {
+        "PauseIcon"
+    } else {
+        "PlayIcon"
+    }
 }
 
 /// The shade a lit card's picture takes, `t` of the way in.
@@ -1848,7 +1885,7 @@ fn play_spot(item: &BrowseItem, id: &ElementId, live: bool, look: Look, cx: &App
                 cx.stop_propagation();
                 // Already starting (the web disables the button meanwhile).
                 if !hover::held(cx, &card) {
-                    play_item(&it, false, Some(card.clone()), cx)
+                    toggle_or_play(&it, Some(card.clone()), cx)
                 }
             })
             .into_any_element();
@@ -1876,7 +1913,9 @@ fn play_spot(item: &BrowseItem, id: &ElementId, live: bool, look: Look, cx: &App
                 Some(since) => {
                     motion::loader(since, 24., on_primary, motion::still(cx)).into_any_element()
                 }
-                None => icon("PlayIcon").size(px(16.)).text_color(on_primary).into_any_element(),
+                None => {
+                    icon(play_icon(item)).size(px(16.)).text_color(on_primary).into_any_element()
+                }
             }),
         look.play,
     )
@@ -2657,5 +2696,31 @@ mod tests {
             ..item("song")
         });
         assert_eq!((s.artist_id.as_deref(), s.album_id.as_deref()), (Some("UCa"), Some("MPRE")));
+    }
+
+    /// The mark goes to the song's album whatever plays it, the button only to the list played.
+    #[test]
+    fn a_card_is_pause_only_while_its_list_plays() {
+        let of = |kind, id: &str| BrowseItem { id: id.into(), ..item(kind) };
+        let (playlist, other) = (of("playlist", "VLPL123"), of("playlist", "PL999"));
+        let (album, song) = (of("album", "MPRE1"), of("song", "vid1"));
+        let (yes, no) = ("PauseIcon", "PlayIcon");
+        for (from, from_album, playing_now, icons) in [
+            (Some("PL123"), None, true, [yes, no, no, no]),
+            (Some("PL123"), None, false, [no; 4]),
+            (Some("OLAK5uy_1"), Some("MPRE1"), true, [no, no, yes, no]),
+            (Some("OLAK5uy_1"), Some("MPRE1"), false, [no; 4]),
+            (None, None, true, [no; 4]),
+        ] {
+            NOW.set(Now {
+                song: Some("vid1".into()),
+                album: Some("MPRE1".into()),
+                from: from.map(Into::into),
+                from_album: from_album.map(Into::into),
+                playing: playing_now,
+            });
+            assert_eq!([&playlist, &other, &album, &song].map(play_icon), icons, "{from:?}");
+            assert!(playing(&song) && playing(&album) && !playing(&other));
+        }
     }
 }

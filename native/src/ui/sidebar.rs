@@ -910,8 +910,7 @@ impl Sidebar {
 
     /// The cover's play button: the queue's own source pauses or resumes, anything else plays.
     fn play(&mut self, item: &BrowseItem, cx: &mut Context<Self>) {
-        if self.is_from(item) {
-            nav::run(cx, |st| Box::pin(async move { st.resume_or_toggle().await }));
+        if self.is_from(item) && super::detail::toggle_list(cx) {
             return;
         }
         if self.starting.is_some() {

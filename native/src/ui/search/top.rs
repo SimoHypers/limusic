@@ -245,10 +245,13 @@ impl SearchPage {
             disc("search-top-shuffle", "ShuffleIcon", t("common.shuffle"), false)
                 .on_click(move |_, _, cx| cards::play_item(&item, true, None, cx))
         };
-        let first = disc("search-top-play", "PlayIcon", t("player.play"), true).on_click(
+        let playing = cards::is_playing(item);
+        let first_icon = if playing { "PauseIcon" } else { "PlayIcon" };
+        let first_tip = t(if playing { "player.pause" } else { "player.play" });
+        let first = disc("search-top-play", first_icon, first_tip, true).on_click(
             move |_, _, cx| match play.kind {
                 "artist" => play_artist(&play, cx),
-                _ => cards::play_item(&play, false, None, cx),
+                _ => cards::toggle_or_play(&play, None, cx),
             },
         );
         let quiet =

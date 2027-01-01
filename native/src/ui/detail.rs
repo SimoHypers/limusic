@@ -801,11 +801,9 @@ impl DetailPage {
     /// The header's Play: pauses and resumes while the queue plays this page, as the sidebar's
     /// covers do. A list that has run out starts over, as does any page the queue is not playing.
     fn press_play(&mut self, cx: &mut Context<Self>) {
-        let ui = cx.global::<nav::Ui>();
-        if self.here && !ran_out(self.queue.read(cx), ui.playback.read(cx)) {
-            return nav::run(cx, |st| Box::pin(async move { st.resume_or_toggle().await }));
+        if !self.here || !toggle_list(cx) {
+            self.play(None, false, None, cx)
         }
-        self.play(None, false, None, cx)
     }
 
     /// The header's Play as it reads now: its icon and its word.
@@ -3753,6 +3751,32 @@ fn within(queue: &Queue) -> bool {
     queue.items.get(queue.current).is_some_and(|row| !row.autoplay)
 }
 
+/// The album and the playlist the queue plays from, as their cards know them. An album goes by its
+/// page, where the queue holds its audio playlist: each of its own songs carries the page's id, one
+/// put between them may be another album's. On Repeat goes by the id only its card has.
+pub(super) fn source_of(queue: &Queue) -> (Option<String>, Option<String>) {
+    if plays_on_repeat(queue) {
+        return (None, Some(ON_REPEAT_ID.into()));
+    }
+    let from = queue.source_id.clone().filter(|_| within(queue));
+    if !from.as_deref().is_some_and(|id| bare(id).starts_with("OLAK5uy_")) {
+        return (None, from);
+    }
+    let own = |r: &&SongItem| !(r.queued || r.queued_end || r.suggested || r.autoplay);
+    (queue.items.iter().find(own).and_then(|r| r.album_id.clone()), from)
+}
+
+/// Pauses or resumes the list the queue plays, for that list's own Play button. False once it has
+/// run out: it starts over.
+pub(super) fn toggle_list(cx: &mut App) -> bool {
+    let ui = cx.global::<nav::Ui>();
+    if ran_out(ui.queue.read(cx), ui.playback.read(cx)) {
+        return false;
+    }
+    nav::run(cx, |st| Box::pin(async move { st.resume_or_toggle().await }));
+    true
+}
+
 /// The queue's last song played to its end and nothing followed. Resuming would only play that one
 /// song again.
 fn ran_out(queue: &Queue, playback: &Playback) -> bool {
@@ -4210,6 +4234,28 @@ mod tests {
         assert!(!plays_on_repeat(&named(Some("PL1"))));
         assert!(!plays_on_repeat(&from(None)));
         assert!(!plays_on_repeat(&at(named(None), 1)));
+    }
+
+    #[test]
+    fn a_card_knows_the_queue_plays_from_it() {
+        let of = |id, album: &str| SongItem { album_id: Some(album.into()), ..row(id, false) };
+        let rows = || {
+            let next = SongItem { queued: true, ..of("n", "MPREother") };
+            vec![next, of("a", "MPRE1"), row("b", true)]
+        };
+        let from = |source, current| source_of(&at(queue(source, false, false, rows()), current));
+        let some = |id: &str| Some(id.to_owned());
+        let album = "OLAK5uy_1";
+        assert_eq!(from(Some(album), 1), (some("MPRE1"), some(album)));
+        assert_eq!(from(Some(album), 0), (some("MPRE1"), some(album)), "a song put in between");
+        assert_eq!(from(Some(album), 2), (None, None), "autoplay took over");
+        assert_eq!(from(Some("PL1"), 1), (None, some("PL1")), "a playlist with the album's song");
+        assert_eq!(from(None, 1), (None, None));
+        let repeat = Queue {
+            source_name: Some("On Repeat".into()),
+            ..queue(None, false, false, vec![of("a", "MPRE1")])
+        };
+        assert_eq!(source_of(&repeat), (None, some(ON_REPEAT_ID)));
     }
 
     #[test]
