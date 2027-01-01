@@ -5557,14 +5557,14 @@ impl AppState {
         }
         // mpv's own word for where it is: this tick can be the file's before.
         let Some(now) = self.player.clock() else { return };
-        let to = {
+        let (to, secs) = {
             let q = self.queue.lock().await;
             // The queue has left the file that still plays.
             let Some(item) = q.items.get(q.current).filter(|_| !self.current_loading()) else {
                 return;
             };
             let secs = if q.duration > 0.0 { q.duration } else { row_secs(item) };
-            self.offtopic.lock().unwrap().skip(&item.video_id, now, secs)
+            (self.offtopic.lock().unwrap().skip(&item.video_id, now, secs), secs)
         };
         let Some(to) = to else { return };
         tracing::info!(from = now, to, "skipping a part that is not music");
@@ -5573,6 +5573,8 @@ impl AppState {
             return;
         }
         self.latest_position.store(to.to_bits(), Ordering::SeqCst);
+        // Half of the music is a scrobble: half of a video that is mostly talk is never heard.
+        self.lastfm.set_duration(secs - self.offtopic.lock().unwrap().skipped());
         self.announce_seek(to).await;
     }
 

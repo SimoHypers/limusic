@@ -3966,7 +3966,7 @@ them. The earlier no to SponsorBlock stands for everything else it marks.
 - **In a Listen Together room the host skips and the room follows**, as with any seek of the host's: the host is the room's clock, and one who
   skipped alone would leave it. A guest never does. Linked devices hear of it the same way.
 - **Marks that do not fit are left alone:** made on a cut more than two seconds longer or shorter, or leaving under 30 seconds of music.
-- **Jumped time is not heard:** a play counts after 30 seconds of the music.
+- **Jumped time is not heard:** a play counts after 30 seconds of the music, and a scrobble after half of the music, not half of the video.
 **Licence:** the data is CC BY-NC-SA 4.0 and asks for credit, which the setting's text gives with name and address. Limusic is free; anything
 sold with it would need the service's permission first.
 **Binds:** what decides is `limusic_core::offtopic`, tested without a player; `AppState::skip_offtopic` only moves it. A seek by the listener
