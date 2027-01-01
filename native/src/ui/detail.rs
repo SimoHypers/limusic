@@ -1170,7 +1170,7 @@ impl DetailPage {
             });
         }
         if switched {
-            self.reread(cx);
+            self.reread(false, cx);
         }
         cx.notify();
     }
@@ -1389,16 +1389,15 @@ impl DetailPage {
     }
 
     /// Songs went into this playlist from elsewhere (a menu, the dialog, a drop) while it is on
-    /// screen. Not under ticked rows, which a new list unticks.
+    /// screen.
     // shortcut: YouTube sends 100 rows at a time, so reading a list scrolled past that again would
     // throw the reader back up: there the song shows on the next visit. Read as many pages as were
     // loaded if that is missed.
     pub(super) fn gained(&mut self, cx: &mut Context<Self>) {
         let whole = matches!(&self.page, Page::Playlist(id) if is_local_playlist(id));
         // Still loading: the answer on its way may be from before the songs went in.
-        let loaded = self.data.is_some();
-        if loaded && self.picked.keys.is_empty() && (whole || self.songs().len() <= 100) {
-            self.reread(cx);
+        if self.data.is_some() && (whole || self.songs().len() <= 100) {
+            self.reread(true, cx);
         } else {
             self.stale = true;
         }
@@ -1406,8 +1405,9 @@ impl DetailPage {
 
     /// The rows again, after something other than this page changed them: collaboration was switched
     /// (who added each, and which you may take out), or songs were added.
-    /// Quietly, as nobody asked for it: when it cannot be, the next visit has them.
-    fn reread(&mut self, cx: &mut Context<Self>) {
+    /// Quietly, as nobody asked for it: when it cannot be, the next visit has them. `gently` leaves
+    /// the list as it is when the answer would untick rows or is shorter than what loaded meanwhile.
+    fn reread(&mut self, gently: bool, cx: &mut Context<Self>) {
         self.stale = true;
         let (true, Page::Playlist(id)) = (self.settled(), &self.page) else { return };
         self.sort_gen += 1;
@@ -1419,6 +1419,11 @@ impl DetailPage {
             },
             move |this, got, cx| match got {
                 Ok(fresh) if this.sort_gen == gen && this.settled() => {
+                    let cut =
+                        fresh.continuation.is_some() && fresh.items.len() < this.songs().len();
+                    if gently && (cut || !this.picked.keys.is_empty()) {
+                        return;
+                    }
                     this.stale = false;
                     this.take_rows(fresh, cx);
                     cx.notify();
