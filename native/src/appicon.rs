@@ -68,9 +68,9 @@ pub fn small() -> RgbaImage {
     picked().map_or_else(|| OURS.clone(), |p| p.small.clone())
 }
 
-/// The app's icon as a file, for what Windows draws from a path: the picked one, or Limusic's,
-/// written here once.
-#[cfg(windows)]
+/// The app's icon as a file, for what Windows and Linux draw from a path: the picked one, or
+/// Limusic's, written here once.
+#[cfg(any(windows, target_os = "linux"))]
 pub fn file() -> std::io::Result<PathBuf> {
     if picked().is_some() {
         return Ok(path());
@@ -80,6 +80,33 @@ pub fn file() -> std::io::Result<PathBuf> {
         write(&ours, BUNDLED)?;
     }
     Ok(ours)
+}
+
+/// The icon a Linux notification carries: by name where a package installed it, which an icon theme
+/// may have its own version of, else a file. An AppImage nobody integrated has no icon by that name.
+/// Reads the disk: off the main thread.
+#[cfg(target_os = "linux")]
+pub fn named() -> String {
+    let dirs = std::env::var("XDG_DATA_DIRS").ok().filter(|d| !d.is_empty());
+    let dirs = dirs.as_deref().unwrap_or("/usr/local/share:/usr/share").split(':').map(Into::into);
+    if installed(dirs.chain(dirs::data_dir())) {
+        return crate::APP_ID.to_owned();
+    }
+    match file() {
+        Ok(p) => p.to_string_lossy().into_owned(),
+        Err(e) => {
+            tracing::debug!("notification: no icon file: {e}");
+            crate::APP_ID.to_owned()
+        }
+    }
+}
+
+/// Whether one of these data folders has the icon as the packages install it
+/// (packaging/linux/packages.sh), or as [`sync`] does for a picked one.
+#[cfg(target_os = "linux")]
+fn installed(mut dirs: impl Iterator<Item = PathBuf>) -> bool {
+    let icon = format!("icons/hicolor/128x128/apps/{}.png", crate::APP_ID);
+    dirs.any(|d| d.join(&icon).is_file())
 }
 
 /// The app's icon, to draw in the app.
@@ -715,6 +742,20 @@ mod tests {
         // An entry never given one is left alone, and so is one that names no icon.
         assert_eq!(with_icon(entry, None), None);
         assert_eq!(with_icon("[Desktop Entry]\nName=x\n", Some("/a.png")), None);
+    }
+
+    /// The path the packages write: a notification names the icon only where it is.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_installed_icon_is_found_where_the_packages_put_it() {
+        let dir = std::env::temp_dir().join(format!("limusic-icon-{}", std::process::id()));
+        let (empty, share) = (dir.join("empty"), dir.join("share"));
+        let apps = share.join("icons/hicolor/128x128/apps");
+        std::fs::create_dir_all(&apps).unwrap();
+        std::fs::write(apps.join("limusic-native.png"), BUNDLED).unwrap();
+        let found = [installed([empty.clone()].into_iter()), installed([empty, share].into_iter())];
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(found, [false, true]);
     }
 
     #[cfg(target_os = "linux")]

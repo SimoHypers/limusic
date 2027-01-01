@@ -42,7 +42,6 @@ pub fn track_changed(title: &str, artists: &str, even_focused: bool, cx: &App) {
         tracing::debug!("notification skipped: a Limusic window has focus");
         return;
     }
-    #[cfg_attr(any(windows, target_os = "macos"), allow(unused_mut))]
     let mut n = made(title, artists);
     #[cfg(all(unix, not(target_os = "macos")))]
     n.hint(notify_rust::Hint::SuppressSound(true)).hint(notify_rust::Hint::Custom(
@@ -52,7 +51,7 @@ pub fn track_changed(title: &str, artists: &str, even_focused: bool, cx: &App) {
     let seq = NEXT.fetch_add(1, Ordering::Relaxed) + 1;
     // A blocking D-Bus / WinRT / AppKit call: off the main thread.
     std::thread::spawn(move || {
-        register();
+        ready(&mut n);
         // Held across close and show, so two quick skips cannot both close the same one.
         let mut shown = SHOWN.lock().unwrap_or_else(|e| e.into_inner());
         if shown.seq > seq {
@@ -79,9 +78,9 @@ pub fn told(title: &str, body: &str, cx: &App) {
     if cx.active_window().is_some() {
         return;
     }
-    let n = made(title, body);
+    let mut n = made(title, body);
     std::thread::spawn(move || {
-        register();
+        ready(&mut n);
         if let Err(e) = n.show() {
             tracing::debug!("notification: {e}");
         }
@@ -91,16 +90,17 @@ pub fn told(title: &str, body: &str, cx: &App) {
 fn made(title: &str, body: &str) -> notify_rust::Notification {
     let mut n = notify_rust::Notification::new();
     n.summary(title).body(body).appname(crate::APP_NAME);
-    // The .desktop file's icon; an AppImage that was never integrated gets the daemon's own.
-    #[cfg(all(unix, not(target_os = "macos")))]
-    n.icon(crate::APP_ID);
     #[cfg(windows)]
     n.app_id(APP_ID);
     n
 }
 
-/// What the system has to know of the app before it shows one. Blocks: off the main thread.
-fn register() {
+/// What the system has to know of the app before it shows one, and on Linux the icon. Blocks: off the
+/// main thread.
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+fn ready(n: &mut notify_rust::Notification) {
+    #[cfg(target_os = "linux")]
+    n.icon(&crate::appicon::named());
     #[cfg(windows)]
     register_app_id();
     // Which app macOS files it under, set once a process. A binary outside a bundle (a dev build)
