@@ -161,6 +161,8 @@ pub struct DetailPage {
     fetched: Option<(innertube::PlaylistSort, bool)>,
     /// The newest sort request; an older one landing late is dropped.
     sort_gen: u64,
+    /// The playlist holds more than the rows here say: its next visit reads it again.
+    pub(super) stale: bool,
     /// A YouTube sort is in the air: the rows on screen are the old order, dimmed meanwhile.
     resorting: bool,
     /// This device's plays by video id, for "Most played", read when it is picked.
@@ -322,6 +324,7 @@ impl DetailPage {
             desc: false,
             fetched: None,
             sort_gen: 0,
+            stale: false,
             resorting: false,
             plays: None,
             pending: None,
@@ -1385,9 +1388,27 @@ impl DetailPage {
         !(self.removing || self.singles > 0 || self.moves.sending || self.resorting)
     }
 
-    /// Collaboration was switched: the rows again, for who added each and which you may take out.
+    /// Songs went into this playlist from elsewhere (a menu, the dialog, a drop) while it is on
+    /// screen. Not under ticked rows, which a new list unticks.
+    // shortcut: YouTube sends 100 rows at a time, so reading a list scrolled past that again would
+    // throw the reader back up: there the song shows on the next visit. Read as many pages as were
+    // loaded if that is missed.
+    pub(super) fn gained(&mut self, cx: &mut Context<Self>) {
+        let whole = matches!(&self.page, Page::Playlist(id) if is_local_playlist(id));
+        // Still loading: the answer on its way may be from before the songs went in.
+        let loaded = self.data.is_some();
+        if loaded && self.picked.keys.is_empty() && (whole || self.songs().len() <= 100) {
+            self.reread(cx);
+        } else {
+            self.stale = true;
+        }
+    }
+
+    /// The rows again, after something other than this page changed them: collaboration was switched
+    /// (who added each, and which you may take out), or songs were added.
     /// Quietly, as nobody asked for it: when it cannot be, the next visit has them.
     fn reread(&mut self, cx: &mut Context<Self>) {
+        self.stale = true;
         let (true, Page::Playlist(id)) = (self.settled(), &self.page) else { return };
         self.sort_gen += 1;
         let (st, id, ask, gen) = (self.state.clone(), id.clone(), self.fetched, self.sort_gen);
@@ -1398,6 +1419,7 @@ impl DetailPage {
             },
             move |this, got, cx| match got {
                 Ok(fresh) if this.sort_gen == gen && this.settled() => {
+                    this.stale = false;
                     this.take_rows(fresh, cx);
                     cx.notify();
                 }

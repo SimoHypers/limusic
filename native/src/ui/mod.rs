@@ -1357,6 +1357,23 @@ impl Shell {
         }
     }
 
+    /// One of these playlists may be the page kept in `detail`. On screen its rows are read again;
+    /// left behind it goes, so nothing is sent for a page nobody may open again.
+    fn songs_added(&mut self, playlists: &[&str], cx: &mut Context<Self>) {
+        let bare = |id: &str| id.strip_prefix("VL").unwrap_or(id).to_owned();
+        let Some(detail) = self.detail.clone() else { return };
+        let page = detail.read(cx).page().clone();
+        let Page::Playlist(id) = &page else { return };
+        if !playlists.iter().any(|p| bare(p) == bare(id)) {
+            return;
+        }
+        if self.nav.read(cx).page == page {
+            detail.update(cx, |d, cx| d.gained(cx));
+        } else {
+            self.detail = None;
+        }
+    }
+
     /// The page `nav` points at: an album, artist or playlist page is made for it (and fetched).
     fn show_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let layer = cx.global::<Ui>().hover.clone();
@@ -1373,6 +1390,10 @@ impl Shell {
             if let Some(r) = self.review.clone() {
                 r.update(cx, |r, cx| r.leave(&page, cx));
             }
+        }
+        // Left with songs it does not list: read again when it is next asked for.
+        if self.detail.as_ref().is_some_and(|d| d.read(cx).stale && *d.read(cx).page() != page) {
+            self.detail = None;
         }
         // Left: the draft goes to disk and the player gets its tempo back.
         if self

@@ -349,6 +349,14 @@ pub fn song_saved(song: innertube::SongItem, cx: &mut App) {
     library.update(cx, |page, cx| page.song_saved(song, cx));
 }
 
+/// These playlists took songs, from the dialog, a menu or a drop: the page that lists one of them
+/// shows them too.
+pub(super) fn songs_added(playlists: &[&str], cx: &mut App) {
+    if let Some(shell) = cx.global::<Ui>().shell.as_ref().and_then(|s| s.upgrade()) {
+        shell.update(cx, |s, cx| s.songs_added(playlists, cx));
+    }
+}
+
 /// Fetch the page on screen again the way F5 does, once whatever asked has returned: a menu that
 /// changes the list it was opened from (a block) closes over the page being replaced.
 fn refetch_page(cx: &mut App) {
