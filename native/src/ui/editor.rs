@@ -183,8 +183,8 @@ pub(super) struct Editor {
     offset_ms: i64,
     readings_on: bool,
     bg_mode: bool,
-    home_speed: Option<f64>,
     engaged: bool,
+    left: bool,
     blocked: Option<Blocked>,
     last_seek: Instant,
     // The start screen.
@@ -363,8 +363,8 @@ impl Editor {
             offset_ms,
             readings_on,
             bg_mode: false,
-            home_speed: None,
             engaged: false,
+            left: false,
             blocked: None,
             last_seek: Instant::now() - Duration::from_secs(10),
             start: None,
@@ -459,6 +459,9 @@ impl Editor {
         self.commit_field(cx);
         self.flush();
         self.spot.set(None);
+        // The last frame drawn keeps this alive a moment longer, and a tick of the song in that
+        // moment turned the editor's tempo back on with nobody left to end it (#1103).
+        self.left = true;
         self.release(cx);
         engine(&self.state, |st| Box::pin(async move { st.set_crossfade_hold(false).await }));
     }
@@ -472,7 +475,8 @@ impl Editor {
     /// The editor is driving playback: editing, on its song, the page in front, nothing forbids it.
     fn active(&self, cx: &App) -> bool {
         let p = self.panels.read(cx);
-        self.mode == Mode::Edit
+        !self.left
+            && self.mode == Mode::Edit
             && self.on_track(cx)
             && self.blocked.is_none()
             && !p.player
@@ -529,10 +533,7 @@ impl Editor {
         }
         self.engaged = active;
         if active {
-            if self.home_speed.is_none() {
-                self.home_speed = Some(self.models.playback.read(cx).speed);
-            }
-            self.apply_speed(self.speed as f64, false, cx);
+            self.apply_speed(cx);
         } else {
             self.release(cx);
         }
@@ -542,48 +543,30 @@ impl Editor {
     /// The listener's own tempo back.
     fn release(&mut self, cx: &mut Context<Self>) {
         self.engaged = false;
-        if let Some(home) = self.home_speed.take() {
-            self.apply_speed(home, true, cx);
-        }
+        nav::fetch(cx, self.state.hold_tempo(None), |_, _, _| {});
     }
 
-    fn apply_speed(&mut self, speed: f64, quiet: bool, cx: &mut Context<Self>) {
-        let p = self.models.playback.read(cx);
-        // Giving the tempo back (`quiet`) always sends: the editor's own change may still be on
-        // its way, and would land after a skipped restore.
-        if !quiet && (p.speed - speed).abs() < 1e-6 {
-            return;
-        }
-        let (semitones, reverb) = (p.semitones, p.reverb);
-        let st = self.state.clone();
-        nav::fetch(
-            cx,
-            async move { st.set_playback_params(speed, semitones, reverb).await },
-            move |this, r, cx| {
-                let Err(e) = r else { return };
-                if quiet {
-                    return;
-                }
-                if super::together::model(cx).read(cx).in_room() {
-                    // A room keeps everyone on one clock: the editor waits for it to end.
-                    this.blocked = Some(Blocked::Room);
-                    this.engaged = false;
-                    this.home_speed = None;
-                    cx.notify();
-                } else {
-                    // Any other refusal is the engine's to word; blaming a room locked the
-                    // editor for good when the saved tempo was the one refused.
-                    toast::error(cx, e);
-                }
-            },
-        );
+    fn apply_speed(&mut self, cx: &mut Context<Self>) {
+        nav::fetch(cx, self.state.hold_tempo(Some(self.speed as f64)), |this, r, cx| {
+            let Err(e) = r else { return };
+            if super::together::model(cx).read(cx).in_room() {
+                // A room keeps everyone on one clock: the editor waits for it to end.
+                this.blocked = Some(Blocked::Room);
+                this.engaged = false;
+                cx.notify();
+            } else {
+                // Any other refusal is the engine's to word; blaming a room locked the
+                // editor for good when the saved tempo was the one refused.
+                toast::error(cx, e);
+            }
+        });
     }
 
     fn commit_speed(&mut self, v: f32, cx: &mut Context<Self>) {
         self.speed = ((v * 20.).round() / 20.).clamp(SPEED_MIN, SPEED_MAX);
         self.state.db.set_setting(SPEED_KEY, &self.speed.to_string());
         if self.engaged {
-            self.apply_speed(self.speed as f64, false, cx);
+            self.apply_speed(cx);
         }
         cx.notify();
     }
