@@ -1583,7 +1583,6 @@ impl Shell {
             }))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 let key = ev.keystroke.key.as_str();
-                let alt = ev.keystroke.modifiers.alt;
                 let v = this.videos.read(cx);
                 let (cinema, playing) = (v.cinema, this.models.playback.read(cx).now.clone());
                 let on_stage = v.on_stage(playing.as_ref());
@@ -1622,10 +1621,6 @@ impl Shell {
                         window.focus(&this.focus, cx);
                         cx.stop_propagation();
                     }
-                } else if (key == "left" && alt && nav::back(cx))
-                    || (key == "right" && alt && nav::forward(cx))
-                {
-                    cx.stop_propagation();
                 }
             }))
             // The mouse's back and forward buttons, as in a browser.
