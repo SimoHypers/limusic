@@ -66,6 +66,8 @@ pub(super) enum Shortcut {
     Theater,
     Refresh,
     Palette,
+    Back,
+    Forward,
     Quit,
     List,
     /// Fold the sidebar to its rail or open it (D73).
@@ -106,7 +108,9 @@ const PLAYBACK: [Entry; 11] = [
     entry(Shortcut::Volume(-VOLUME_STEP), "volume_down", &["down", "secondary-<"]),
 ];
 
-const GENERAL: [Entry; 11] = [
+const GENERAL: [Entry; 13] = [
+    entry(Shortcut::Back, "back", if MAC { &["cmd-[", "alt-left"] } else { &["alt-left"] }),
+    entry(Shortcut::Forward, "forward", if MAC { &["cmd-]", "alt-right"] } else { &["alt-right"] }),
     entry(Shortcut::Refresh, "refresh", &["f5"]),
     entry(Shortcut::Zoom(1), "zoom_in", &["secondary-+"]),
     entry(Shortcut::Zoom(-1), "zoom_out", &["secondary--"]),
@@ -144,6 +148,8 @@ fn title(s: Shortcut) -> Option<String> {
         Theater => t("player.theater_mode"),
         Refresh => t("dialogs.shortcuts.refresh_page"),
         Palette => t("dialogs.shortcuts.search_anywhere"),
+        Back => t("common.back"),
+        Forward => t("common.forward"),
         Quit => t("dialogs.shortcuts.quit_app"),
         List => t("dialogs.shortcuts.show_this_list"),
         Sidebar => t("dialogs.shortcuts.toggle_sidebar"),
@@ -361,6 +367,13 @@ fn shortcut(k: &Keystroke, typing: bool, owned: bool, playing: bool) -> Option<S
     }
     let cmd = if MAC { m.platform } else { m.control };
     if !cmd {
+        if m.alt && !m.control && !m.shift && !typing {
+            return match key {
+                "left" => Some(Back),
+                "right" => Some(Forward),
+                _ => None,
+            };
+        }
         if typing || m.modified() {
             return None;
         }
@@ -388,6 +401,8 @@ fn shortcut(k: &Keystroke, typing: bool, owned: bool, playing: bool) -> Option<S
         "k" => Palette,
         "b" => Sidebar,
         "f" if m.shift => FindLibrary,
+        "[" if MAC && !m.shift => Back,
+        "]" if MAC && !m.shift => Forward,
         // `=` is the key `+` is on in most layouts, so Ctrl+= zooms in as in a browser; `+` is a
         // layout's own plus (or Shift+=) and the keypad's.
         "=" | "+" => Zoom(1),
@@ -430,12 +445,19 @@ pub(super) fn init(shell: WeakEntity<Shell>, cx: &mut App) -> gpui::Subscription
             return;
         }
         let typing = ev.context_stack.iter().any(|c| c.contains("Input"));
-        let owned = !cx
+        // On macOS, gpui-base binds ⌘[ / ⌘] to Outdent / Indent on every Input (even single-line
+        // ones); let those pass so ⌘[ / ⌘] still navigate from a text field.
+        let owned = cx
             .key_bindings()
             .borrow()
             .bindings_for_input(&[ev.keystroke.clone()], &ev.context_stack)
             .0
-            .is_empty();
+            .iter()
+            .any(|b| {
+                !(MAC
+                    && (b.action().as_any().is::<gpui_component::input::Indent>()
+                        || b.action().as_any().is::<gpui_component::input::Outdent>()))
+            });
         let playing = shell.read(cx).models.playback.read(cx).now.is_some();
         // The lyric editor's keys come first while it is the page (F/J, ↑/↓, Ctrl+Z ...), unless
         // a dialog is over it or the player view covers it.
@@ -480,6 +502,8 @@ pub(super) fn init(shell: WeakEntity<Shell>, cx: &mut App) -> gpui::Subscription
             && matches!(
                 s,
                 Shortcut::Refresh
+                    | Shortcut::Back
+                    | Shortcut::Forward
                     | Shortcut::PlayerView
                     | Shortcut::Theater
                     | Shortcut::List
@@ -549,6 +573,12 @@ fn run(shell: &mut Shell, s: Shortcut, window: &mut Window, cx: &mut gpui::Conte
         }),
         Theater => theater::set_open(!shell.panels.read(cx).theater, window, cx),
         Refresh => shell.refresh(window, cx),
+        Back => {
+            nav::back(cx);
+        }
+        Forward => {
+            nav::forward(cx);
+        }
         List => toggle_list(window, cx),
         Palette => super::palette::toggle(window, cx),
         Sidebar => shell.sidebar.update(cx, |s, cx| s.toggle_rail(window, cx)),
@@ -866,7 +896,21 @@ mod tests {
         assert_eq!(shortcut(&key("space"), true, false, true), None);
         assert_eq!(shortcut(&key("left"), false, true, true), None);
         assert_eq!(shortcut(&key("shift-space"), false, false, true), None);
-        assert_eq!(shortcut(&key("alt-left"), false, false, true), None);
+        assert_eq!(shortcut(&key("alt-left"), false, false, true), Some(Back));
+        assert_eq!(shortcut(&key("alt-right"), false, false, true), Some(Forward));
+        assert_eq!(shortcut(&key("alt-left"), true, false, true), None);
+        assert_eq!(shortcut(&key("shift-alt-left"), false, false, true), None);
+        assert_eq!(shortcut(&key("ctrl-alt-right"), false, false, true), None);
+    }
+
+    #[test]
+    fn back_and_forward_bracket_keys_are_mac_only_and_work_in_fields() {
+        let back = shortcut(&key("cmd-["), true, false, false);
+        let forward = shortcut(&key("cmd-]"), true, false, false);
+        assert_eq!(back, if MAC { Some(Back) } else { None });
+        assert_eq!(forward, if MAC { Some(Forward) } else { None });
+        assert_eq!(shortcut(&key("cmd-shift-["), false, false, false), None);
+        assert_eq!(shortcut(&key("cmd-shift-]"), false, false, false), None);
     }
 
     #[test]
