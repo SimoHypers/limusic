@@ -1977,7 +1977,9 @@ disagree. Only in theater: the idle timer outlives the view and must hide nothin
 app. macOS hides with Quartz's `CGDisplayHideCursor`/`CGDisplayShowCursor`; Windows with
 `ShowCursor`; Linux keeps GPUI's behaviour (typing only) because neither an X11 nor a Wayland crate
 is one the app depends on. Calm also requires the window to be active: on Windows the cursor count
-is the process's, so a hide that outlived the window would take the pointer from other apps.
+is the process's, so a hide that outlived the window would take the pointer from other apps. And it
+waits while a dialog is open, and hears the pointer for the whole window, not on the view's root,
+which a dialog or a menu covers (`theater::watch`, #1102).
 **Why:** the web app puts `cursor-none` on the theater root while calm (`TheaterMode.svelte`), and
 the native app left the pointer on screen over a picture with no controls. GPUI 0.1.15 and 0.1.20
 have no public hide: `CursorStyle` has no hidden variant, `App::set_cursor_hide_mode` hides on

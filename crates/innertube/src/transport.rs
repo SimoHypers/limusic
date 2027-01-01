@@ -649,7 +649,11 @@ impl InnerTube {
                     tracing::warn!(status = ?e.status(), "InnerTube {path} rejected the session");
                     return Err(self.reject_session());
                 }
-                Err(e) => return Err(e.into()),
+                Err(e) => {
+                    // The window tells the listener in words, so this is where the status is kept.
+                    tracing::warn!(error = %e, "InnerTube {path} failed");
+                    return Err(e.into());
+                }
             }
         }
     }

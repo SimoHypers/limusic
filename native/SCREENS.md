@@ -70,7 +70,7 @@ the pinned crate.
 | Toast | `toast::error` / `success` / `info`, never a kit `Notification` of its own (D76); it shows over an open dialog, so an action in one can toast; an action that can fail runs through `nav::try_run` (D16). One that can be taken back: `toast::success_with(cx, text, label, go)` |
 | A friend's face, or what one sent | `friends::face(face, name, side, cx)`, `friends::told(item, side, cx)`, with how they are on it `status::worn(friend, side, base, cx)`, `base` being the opaque colour it stands on (D205); an engine call with its errors in words: `friends::act` (D204) |
 | `<Skeleton>` | A shape in `ui/skeleton.rs` (`card`, `grid`, `shelves`, `detail`, `band`, `row`); a new screen adds its own. Never a spinner (D15) |
-| ErrorState | `widgets::error_state(id, msg, cx, retry)` (D19) |
+| ErrorState | `widgets::error_state(id, msg, cx, retry)` (D19), with the error as it came: it and `toast::error` put a dead connection and an error status from YouTube into the listener's words (`toast::words`) |
 | `MediaCard` | `cards::card(item, id, cx)` |
 | `PortraitCard` (a shelf picks its card from `mode`) | `cards::portrait`, the photograph clear at rest, the web's scrim coming in with the hover, the name on a soft shadow (D71); a shelf of music videos draws 16:9 cards (`mode` "video"). A playlist and a song are plain `cards::card`s: no sheet stack, no columns of rows in a shelf (D57; Home's Quick picks grid of song tiles is the maintainer's one exception, D61) |
 | A list of cards as rows (Library's list view) | `cards::list_row(item, id, note, cx)`, `cards::LIST_H` tall: a row's hover, the cover plays and the rest opens, `note` before the ⋯. A list a user keeps carries the tools row: filter, sort, grid or list (D84) |

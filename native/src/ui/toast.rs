@@ -29,14 +29,23 @@ pub fn error(cx: &mut App, msg: impl AsRef<str>) {
     show(cx, Kind::Error, words(msg.as_ref()).into());
 }
 
-/// `raw` in the listener's language where we know it: a dead connection, or audio servers that stay
-/// silent while the rest of YouTube answers (the engine's `ResolveError::StreamsUnreachable`).
+/// `raw` in the listener's language where we know it: a dead connection, YouTube answering with an
+/// error, or audio servers that stay silent while the rest of YouTube answers (the engine's
+/// `ResolveError::StreamsUnreachable`).
 pub(super) fn words(raw: &str) -> String {
     if raw.contains("audio servers did not answer") {
         return t("errors.streams_unreachable");
     }
     if raw.contains(NOT_OFFERED) {
         return t("errors.not_offered");
+    }
+    if let Some((at, code)) = youtube_answered(raw) {
+        let key = match code {
+            404 | 410 => "errors.gone",
+            500.. => "errors.youtube_down",
+            _ => "errors.refused",
+        };
+        return instead(&raw[..at], &tf(key, &[("code", &code.to_string())]));
     }
     let said = engine(raw);
     friendly(said.as_deref().unwrap_or(raw), &t("errors.unreachable"))
@@ -210,13 +219,27 @@ fn face(kind: Kind, msg: &SharedString, art: Option<&Art>, cx: &App) -> impl Int
 /// so a real error can still be copied into an issue.
 pub(super) fn friendly(raw: &str, offline: &str) -> String {
     let Some(at) = net_at(raw) else { return raw.to_owned() };
+    instead(&raw[..at], offline)
+}
+
+/// `said` for the transport's words, after what the caller put before them in `head`.
+fn instead(head: &str, said: &str) -> String {
     // The transport's own `http: ` / `json: ` prefix goes with it.
-    let head = raw[..at].trim_end();
+    let head = head.trim_end();
     let head = head.strip_suffix("http:").or_else(|| head.strip_suffix("json:")).unwrap_or(head);
     match head.trim() {
-        "" => offline.to_owned(),
-        head => format!("{head} {offline}"),
+        "" => said.to_owned(),
+        head => format!("{head} {said}"),
     }
+}
+
+/// An error status YouTube answered with, and where the transport's words for it start. Only
+/// YouTube's: another service's (an update, a scrobbler) is not YouTube Music being down.
+fn youtube_answered(raw: &str) -> Option<(usize, u16)> {
+    let at = raw.find("HTTP status ")?;
+    let (_, rest) = raw[at..].split_once('(')?;
+    let code = rest.get(..3)?.parse().ok()?;
+    rest.contains("for url (https://music.youtube.com/").then_some((at, code))
 }
 
 /// A dead connection, rather than a refusal (`isUnreachable` in `neterr.ts`).
@@ -266,6 +289,31 @@ mod tests {
             "Couldn't sort this playlist: Offline."
         );
         assert_eq!(friendly("Sign in first to use this.", OFF), "Sign in first to use this.");
+    }
+
+    #[test]
+    fn an_error_youtube_answers_with_is_said_in_words() {
+        // As reqwest words them.
+        let raw = |kind: &str, host: &str| {
+            format!(
+                "http: HTTP status {kind} for url (https://{host}/youtubei/v1/browse?prettyPrint=false)"
+            )
+        };
+        let ytm = "music.youtube.com";
+        let gone = raw("client error (404 Not Found)", ytm);
+        let down = raw("server error (503 Service Unavailable)", ytm);
+        let busy = raw("client error (429 Too Many Requests)", ytm);
+        let says = |key, code: &str| tf(key, &[("code", code)]);
+        assert_eq!(words(&gone), says("errors.gone", "404"));
+        assert_eq!(words(&down), says("errors.youtube_down", "503"));
+        assert_eq!(words(&busy), says("errors.refused", "429"));
+        assert!(words(&busy).contains("429") && !words(&busy).contains("http"));
+        assert_eq!(
+            words(&format!("Couldn't sort this playlist: {down}")),
+            format!("Couldn't sort this playlist: {}", words(&down))
+        );
+        let other = raw("server error (500 Internal Server Error)", "api.github.com");
+        assert_eq!(words(&other), other, "another service is not YouTube");
     }
 
     /// The engine's outages are told in the listener's words, and not as each other: with only the

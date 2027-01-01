@@ -886,6 +886,8 @@ fn finish(cx: &mut App, out: Outcome, songs: usize, partial: bool) {
             }
             cx.notify();
         });
+        let ids: Vec<&str> = out.added.iter().map(|(id, ..)| id.as_str()).collect();
+        nav::songs_added(&ids, cx);
     }
     if let Some(error) = out.error {
         // One playlist and nothing in it: "0 of 1 playlists" says no more than the reason does.

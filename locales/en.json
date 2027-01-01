@@ -245,6 +245,9 @@
 		"offline_title": "No connection",
 		"offline_body": "Limusic can't reach YouTube Music. Check your internet connection, then try again.",
 		"generic_title": "Something went wrong",
+		"gone": "This isn't on YouTube Music anymore ({code}).",
+		"youtube_down": "YouTube Music has a problem right now ({code}). Try again in a moment.",
+		"refused": "YouTube Music refused this request ({code}). Try again in a moment.",
 		"not_offered": "YouTube Music looks unavailable where you are connecting from, most likely because of your country or a VPN.",
 		"not_offered_skip": "YouTube Music looks unavailable here, most likely because of your country or a VPN. Skipped {title}."
 	},
