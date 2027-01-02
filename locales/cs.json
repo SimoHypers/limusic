@@ -315,7 +315,8 @@
 			"new_releases": "Novinky",
 			"mixed_for_you": "Namixováno pro vás",
 			"daily_discover": "Váš denní objev",
-			"music_videos": "Videoklipy pro vás"
+			"music_videos": "Videoklipy pro vás",
+			"listen_together": "Poslouchat společně"
 		},
 		"all_hidden": "Vše na domovské stránce je vypnuto.",
 		"top_picks": "Nejoblíbenější tipy",
@@ -328,7 +329,29 @@
 		"latest_release": "Nejnovější vydání",
 		"station": "Stanice",
 		"stations": "Stanice",
-		"live_now": "Právě živě"
+		"live_now": "Právě živě",
+		"shortcuts_suggest": "Pár pro začátek z přehrávaných. Kliknutím na ně je připnete.",
+		"shortcuts_empty": "Ať už sáhnete po čemkoli, stačí jedno kliknutí z domova. Připněte si to z menu nebo si vyberte z knihovny.",
+		"edit_hint": "Přetažením sekci posunete. Při vypnutí si zachová svou pozici pro případné vrácení zpět.",
+		"about_shortcuts": "Vaše připnuté, na jedno tlačítko",
+		"about_picks": "Něco málo z každé poličky níže",
+		"about_recent": "Alba a playlisty, které jste v poslední době přehrávali",
+		"about_familiar": "Nejčastěji přehrávaní interpreti",
+		"about_rotation": "Alba, ke kterým se stále vracíte",
+		"about_latest": "Nová hudba od vašich interpretů",
+		"about_hour": "Co hrajete v tuto denní dobu",
+		"from_youtube": "Z YouTube Music",
+		"nothing_yet": "Doplňujete se při poslouchání",
+		"not_in_feed": "V dnešním přehledu ne",
+		"move_up": "Posunout nahoru",
+		"move_down": "Posunout dolu",
+		"move_to_top": "Posunout úplně nahoru",
+		"move_to_bottom": "Posunout úplně dolu",
+		"hide_section": "Skrýt tuto sekci",
+		"show_on_home": "Zobrazit na Domovské stránce",
+		"section_hidden": "{title} sekce je skrytá. Pro vrácení zpět upravte Domovskou stránku.",
+		"undo_change": "Zrušit poslední změnu",
+		"reset_desc": "Vrátí Domovskou stránku do původní podoby"
 	},
 	"history": {
 		"title": "Historie",
@@ -1190,11 +1213,11 @@
 		"text_size_larger": "Větší text",
 		"text_size_smaller": "Menší text",
 		"translation": "Překlad",
-		"translation_hint": "Zobrazit překlad, který některé zdroje přidávají pod každý řádek",
+		"translation_hint": "Zobrazit překlad pod každým řádkem",
 		"about": {
 			"lyricsplus": "Texty z Apple Music, slovo za slovem, s vlastní romanizací od Apple.",
 			"lrclib": "Otevřená knihovna synchronizovaných textů. Největší pokrytí.",
-			"youtube": "Vlastní texty ze služby YouTube Music, pokud jsou licencované.",
+			"youtube": "Vlastní texty ze služby YouTube Music, pokud jsou licencované, nebo vlastní titulky z videa.",
 			"netease": "Rozsáhlý čínský katalog. U mnoha skladeb přidává čínský překlad.",
 			"qq": "Čínský katalog se silným zastoupením Mandopopu a Cantopopu.",
 			"kugou": "Čínský katalog pro vzácnější skladby."
@@ -1281,7 +1304,10 @@
 		"by": "Přidal",
 		"plays": "Přehrání",
 		"mine": "Vaše přehrání",
-		"duration": "Délka"
+		"duration": "Délka",
+		"added_today": "Dnes",
+		"added_yesterday": "Včera",
+		"added_at": "Přidáno {date} v {time}"
 	},
 	"changelog": {
 		"version": "Verze {version}",
@@ -1667,7 +1693,7 @@
 		"when_connected": "Zobrazuje se, když je váš účet připojen",
 		"always_on": "Zobrazuje se, i když je vypnutý",
 		"account_stays": "Vždy na liště, abyste se mohli přihlásit a odhlásit",
-		"search_stays": "Vždy uprostřed. Úzké okénko složené do tlačítka.",
+		"search_stays": "Vždy uprostřed. Při úzkém okně se složí do tlačítka.",
 		"divider_between": "Zobrazí se pouze mezi dvěma ikonami",
 		"narrow": "V úzkém okně se jako první skrývají ikony nejblíže středu.",
 		"search_field": "Vyhledávací pole",
@@ -1676,5 +1702,19 @@
 		"hidden_toast": "{name} už není v horní liště. Přes přizpůsobení rozvržení jej můžete vrátit zpět.",
 		"reset_sidebar": "Vrátí odkazy, sekce a tlačítka do původního stavu",
 		"reset_topbar": "Vrátí horní lištu do původního stavu"
+	},
+	"notifications": {
+		"title": "Oznámení",
+		"empty": "Už jste všechno dohnali",
+		"empty_hint": "Zde se zobrazují nové nahrávky od interpretů, které sledujete, aktualizace aplikace a hodnocení recenzentů ohledně vašich textů skladeb.",
+		"updated_hint": "Podívejte se, co je nového v této verzi",
+		"new_release": "Novinka od {artist}",
+		"updated": "Aktualizováno na {version}",
+		"now": "Nyní",
+		"views_milestone": "Váš text písně pro {title} byl viděn {count} krát",
+		"views_hint": "Posluchači zpívají společně s vaším načasováním.",
+		"unread": "{count} nových",
+		"clear_all": "Vymazat vše",
+		"dismiss": "Zahodit"
 	}
 }
