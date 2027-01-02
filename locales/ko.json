@@ -1783,7 +1783,10 @@
 		"generic_title": "문제가 발생했습니다",
 		"streams_unreachable": "YouTube 오디오 서버가 응답하지 않습니다. 인터넷 연결, VPN 또는 방화벽을 확인한 후 재생을 누르세요.",
 		"not_offered": "현재 접속 중인 지역에서는 국가 제한이나 VPN 때문에 YouTube Music을 이용할 수 없는 것으로 보입니다.",
-		"not_offered_skip": "국가 제한이나 VPN 때문에 현재 위치에서는 YouTube Music을 이용할 수 없는 것으로 보입니다. {title} 항목을 건너뛰었습니다."
+		"not_offered_skip": "국가 제한이나 VPN 때문에 현재 위치에서는 YouTube Music을 이용할 수 없는 것으로 보입니다. {title} 항목을 건너뛰었습니다.",
+		"gone": "YouTube Music에서 더 이상 제공되지 않습니다 ({code}).",
+		"youtube_down": "현재 YouTube Music에 문제가 있습니다 ({code}). 잠시 후 다시 시도하세요.",
+		"refused": "YouTube Music에서 요청을 거부했습니다 ({code}). 잠시 후 다시 시도하세요."
 	},
 	"search": {
 		"recent": "최근 검색어",
