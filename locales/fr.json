@@ -1783,7 +1783,10 @@
 		"generic_title": "Une erreur est survenue",
 		"streams_unreachable": "Les serveurs audio de YouTube n'ont pas répondu. Vérifiez votre connexion, votre VPN ou votre pare-feu, puis appuyez sur lecture.",
 		"not_offered": "YouTube Music semble indisponible depuis votre position actuelle, probablement en raison de votre pays ou d'un VPN.",
-		"not_offered_skip": "YouTube Music semble indisponible ici, probablement en raison de votre pays ou d'un VPN. {title} a été ignoré."
+		"not_offered_skip": "YouTube Music semble indisponible ici, probablement en raison de votre pays ou d'un VPN. {title} a été ignoré.",
+		"gone": "Ce contenu n'est plus sur YouTube Music ({code}).",
+		"youtube_down": "YouTube Music rencontre un problème pour le moment ({code}). Réessayez dans un instant.",
+		"refused": "YouTube Music a refusé cette requête ({code}). Réessayez dans un instant."
 	},
 	"search": {
 		"recent": "Recherches récentes",
